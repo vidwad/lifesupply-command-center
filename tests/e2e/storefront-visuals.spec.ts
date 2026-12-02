@@ -122,26 +122,26 @@ test.describe("Medical Supplies storefront visual system", () => {
     await expect(explorer.getByText("Showing 8 of 8 categories")).toBeVisible();
   });
 
-  test("the demographic chart states geography, dates, sources and the projection distinction", async ({
+  test("links the preserved market anchor to the owning investor chart instead of repeating it", async ({
     page,
   }) => {
     await page.goto("/medical-supply-solutions#market");
     const market = page.locator("#market");
     await expect(market).toBeVisible();
-    for (const text of ["Canada", "United States", "2016", "2021", "2025", "2010", "2020"]) {
-      await expect(market.getByText(text, { exact: true }).first()).toBeVisible();
-    }
-    await expect(market).toContainText("Sources: Statistics Canada");
-    await expect(market).toContainText("U.S. Census Bureau");
-    await expect(market).toContainText("Historical: census counts and population estimates");
-    await expect(market).toContainText("Projection: direction only");
-    await expect(market).toContainText("not a forecast of LifeSupply’s business");
+    const link = market.getByRole("link", { name: "Explore market context in Investor Relations" });
+    await expect(link).toHaveAttribute("href", /investor-relations#market-demand$/);
+    await link.click();
+    const chart = page.locator("#market-demand");
+    await expect(chart).toContainText("Sources: Statistics Canada");
+    await expect(chart).toContainText("U.S. Census Bureau");
+    await expect(chart).toContainText("not a forecast of LifeSupply’s business");
   });
 
   test("the portal concept is labelled as a concept and its views are real tabs", async ({
     page,
   }) => {
     await page.goto("/medical-supply-solutions#portals");
+    await page.getByText("Explore the illustrative portal concept", { exact: true }).click();
     const concept = page.locator("[data-portal-concept]");
     await expect(concept).toBeVisible();
     await expect(concept).toContainText("Illustrative portal concept — proposed capabilities");
@@ -195,23 +195,31 @@ test.describe("Medical Supplies storefront visual system", () => {
     }
   });
 
-  test("states the status once, on the page, before the proposed material", async ({ page }) => {
+  test("puts operating commerce and an email enquiry before explicitly proposed tools", async ({
+    page,
+  }) => {
     await page.goto("/medical-supply-solutions");
     const main = page.locator("main");
     const status = main.getByText("are proposed capabilities in development");
     await expect(status).toHaveCount(1);
-    // The status band sits between the stores and business purchasing.
-    const order = await page.evaluate(() => {
-      const y = (selector: string) =>
-        document.querySelector(selector)?.getBoundingClientRect().top ?? -1;
-      const band = [...document.querySelectorAll("main section")].find((el) =>
-        el.textContent?.includes("are proposed capabilities in development"),
-      );
-      return [y("#stores"), band?.getBoundingClientRect().top ?? -1, y("#professional-buyers")];
-    });
-    const [storesTop = -1, bandTop = -1, buyersTop = -1] = order;
-    expect(storesTop).toBeLessThan(bandTop);
-    expect(bandTop).toBeLessThan(buyersTop);
+    await expect(page.locator("#technology")).toContainText(
+      "are proposed capabilities in development",
+    );
+    const order = await page.evaluate(() =>
+      ["categories", "stores", "professional-buyers", "technology"].map(
+        (id) => document.getElementById(id)?.offsetTop ?? -1,
+      ),
+    );
+    expect(
+      order.every((value, index) => value >= 0 && (index === 0 || value > order[index - 1]!)),
+    ).toBe(true);
+    await expect(page.locator("#professional-buyers")).toContainText(
+      "Opens your email application",
+    );
+    await expect(page.locator("#suppliers")).toContainText(
+      "No enquiry is submitted on this website",
+    );
+    await expect(page.locator("#ordering-support")).toContainText("own customer accounts");
   });
 
   test("keeps the in-page navigation flush under the header, and flush to the top once the header hides", async ({

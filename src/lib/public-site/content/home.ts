@@ -22,7 +22,7 @@ export const homepage = {
    * register; no new claim is introduced.
    */
   eyebrow: "LifeSupply Health Inc.",
-  title: "A health and medical supplies & solutions company.",
+  title: "Medical supplies and clinic solutions, built on experience.",
   /**
    * The product owner proposed the prior site's own line here on
    * 2026-09-12 -- "over 55,000 medical products ... over 45,000 Canadians
@@ -36,7 +36,7 @@ export const homepage = {
    * qualification: it is cumulative, never a count of current customers.
    */
   description:
-    "LifeSupply is an online retailer of more than 50,000 medical products, with more than one million customers served since inception.",
+    "LifeSupply Health brings together online supply businesses in Canada and the United States, alongside clinic-development and equipment services in British Columbia.",
   /**
    * Background footage for the hero: the legacy lifesupplyhealth.com hero
    * video (wp-content/uploads/2021/10/LSHomeVid.mp4, 19 s, 1488×836), cut
@@ -194,6 +194,38 @@ export const homepage = {
     title: "Start the right conversation.",
     lead: "Contact us about investor information, acquisition opportunities, or the group’s supply and clinic services.",
     note: "For assistance with an existing order, please contact the store where you made your purchase.",
+  },
+
+  /** Enterprise slice 1: concise routes, using existing approved business scope. */
+  audiences: {
+    eyebrow: "Who we serve",
+    title: "Find the right place to start.",
+    items: [
+      {
+        title: "Individuals and caregivers",
+        text: "Explore medical and home-care supplies, then shop with the operating store that serves your needs.",
+        action: "medical_supply_stores",
+        label: "Choose a store",
+      },
+      {
+        title: "Clinics and professional purchasers",
+        text: "Find supplies for your practice, explore clinic equipment, or discuss your organization’s purchasing requirements.",
+        action: "institutional_purchasing_section",
+        label: "Explore business purchasing",
+      },
+      {
+        title: "Suppliers and manufacturers",
+        text: "Introduce products that complement the categories carried by our Canadian and U.S. supply businesses.",
+        action: "supplier_page",
+        label: "Supplier information",
+      },
+    ],
+  },
+  direction: {
+    eyebrow: "Our direction",
+    title: "Building on the businesses already in place.",
+    text: "Our strategy combines stronger core commerce, better product and purchasing technology, and selective complementary acquisitions. We aim to build deeper supply relationships around the needs of individuals, clinics, and healthcare organizations.",
+    note: "Pharmacy and metabolic-health supply programs are in development. Regulated healthcare and pharmacy opportunities remain under evaluation.",
   },
 
   /**

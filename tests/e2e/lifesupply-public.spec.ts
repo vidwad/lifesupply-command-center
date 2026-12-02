@@ -127,84 +127,87 @@ test.describe("LifeSupply public site", () => {
     await expect.poll(async () => (await header.boundingBox())?.y ?? -1, { timeout: 8000 }).toBe(0);
   });
 
-  test("carries a decorative photograph in the hero, decoded, with no footage and no control", async ({
+  test("retains the original dark photograph-backed hero, decoded without footage", async ({
     page,
   }) => {
     await page.goto("/");
-    // The background footage was replaced by the photograph on 2026-09-12
-    // (product owner): it reads as a picture rather than as a dark field.
-    // The company video still plays on About, where it is introduced.
     await expect(page.locator("video")).toHaveCount(0);
-    const backdrop = page.locator('[data-hero-band="data"]');
-    await expect(backdrop).toHaveCount(1);
-    // Decorative: hidden from assistive technology, and no alt text.
+    const hero = page.locator("[data-public-hero]");
+    await expect(hero).toHaveCount(1);
+    await expect(hero.locator("h1")).toHaveCount(1);
+    await expect(page.locator("[data-editorial-hero]")).toHaveCount(0);
+    const backdrop = hero.locator('[data-hero-band="data"]');
     await expect(backdrop).toHaveAttribute("aria-hidden", "true");
     const image = backdrop.locator("img");
     await expect(image).toHaveAttribute("alt", "");
-    // It actually decoded; a hero that silently 404s still lays out right.
     await expect
       .poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth), {
-        timeout: 10_000,
+        timeout: 10000,
       })
       .toBeGreaterThan(0);
     await expect(page.getByRole("button", { name: /background video/ })).toHaveCount(0);
   });
 
-  test("counts the reported figures up to exactly the approved text", async ({ page }) => {
+  test("renders the approved figures immediately with group-wide and cumulative scope", async ({
+    page,
+  }) => {
     await page.goto("/");
     const glance = page.getByRole("heading", {
       name: "The scale of our operating businesses.",
     });
     await glance.scrollIntoViewIfNeeded();
-    // The figures band became a definition list in the 2026-09-10 design pass:
-    // the figure is the description, its label the term.
+    // Stable facts are never intermediate animated values.
     const stats = page.locator('main [data-stat="figure"]');
     await expect(stats).toHaveCount(3);
-    await expect(stats.nth(0)).toHaveText("25+", { timeout: 8_000 });
+    expect(await stats.allTextContents()).toEqual(["25+", "50,000+", "1M+"]);
+    await expect(stats.nth(0)).toHaveText("25+");
     await expect(stats.nth(1)).toHaveText("50,000+");
     await expect(stats.nth(2)).toHaveText("1M+");
     // The source line under the three figures came off on 2026-09-14
     // (product owner): the band carries the figures and their labels only.
     const band = page.locator("section", { has: glance });
     await expect(band).not.toContainText("2025 Annual Report");
-    await expect(band).not.toContainText(/cumulative and do not represent/i);
+    await expect(band).toContainText("Reported product range across the group.");
+    await expect(band).toContainText("Cumulative customers served since inception.");
   });
 
-  test("opens the homepage after the hero with Experienced, Growing, and Connected", async ({
+  test("puts stable proof and all four businesses before audience and direction routing", async ({
     page,
   }) => {
     await page.goto("/");
     const main = page.locator("main");
-    // The three-panel statement opens the page. The program architecture
-    // stood second until 2026-09-12, when the product owner moved it to
-    // About; the reported figures follow the panels now.
     const headings = main.getByRole("heading", { level: 2 });
-    // "Who are we and what we do" opens the page above the panels since
-    // 2026-09-12, so the panels are second and the figures third.
-    await expect(headings.nth(0)).toHaveText(homepage.whoWeDo.title);
-    await expect(headings.nth(1)).toHaveText(homepage.whoWeAre.title);
-    await expect(headings.nth(2)).toHaveText(homepage.glance.title);
+    expect(await headings.allTextContents()).toEqual([
+      homepage.glance.title,
+      homepage.brands.title,
+      homepage.audiences.title,
+      homepage.direction.title,
+      homepage.closing.title,
+    ]);
     await expect(main.getByRole("heading", { name: architecture.title })).toHaveCount(0);
-    await expect(main.getByRole("heading", { level: 3, name: "Experienced" })).toBeVisible();
-    await expect(main.getByRole("heading", { level: 3, name: "Growing" })).toBeVisible();
-    await expect(main.getByRole("heading", { level: 3, name: "Connected" })).toBeVisible();
-    // Exact: the third panel's own text now opens with "Our ambition" too.
-    await expect(
-      main.getByText(homepage.whoWeAre.panels[2].eyebrow, { exact: true }),
-    ).toBeVisible();
-    // The About sections that now close the page, in order.
-    const order = await headings.evaluateAll((nodes) =>
-      nodes.map((node) => node.textContent?.trim() ?? ""),
+    await expect(main.locator('[data-band="warehouse"]')).toHaveCount(0);
+    await expect(main.getByRole("heading", { name: homepage.whoWeDo.title })).toHaveCount(0);
+    await expect(main.locator("#businesses a[target='_blank']")).toHaveCount(4);
+    await expect(main.getByRole("link", { name: "Explore our businesses" })).toHaveAttribute(
+      "href",
+      /\/#businesses$/,
     );
-    const at = (text: string) => order.findIndex((h) => h.includes(text));
-    expect(at("Acquisitions, appointments")).toBeGreaterThan(at(homepage.glance.title));
-    expect(at("Build deeper relationships")).toBeGreaterThan(at("Canada and the United States"));
-    expect(at("New supply programs")).toBeGreaterThan(at("Build deeper relationships"));
-    expect(order[order.length - 1]).toBe(homepage.closing.title);
-    // Nothing the owner removed is back.
-    await expect(main.getByRole("heading", { name: "Where to start" })).toHaveCount(0);
-    await expect(main.getByRole("heading", { name: /A clinic project can start/ })).toHaveCount(0);
-    await expect(main.getByText("Explore partner relationships")).toHaveCount(0);
+    await expect(main.getByRole("link", { name: "Choose a store" })).toHaveAttribute(
+      "href",
+      /medical-supply-solutions#stores$/,
+    );
+    await expect(main.getByRole("link", { name: "Explore business purchasing" })).toHaveAttribute(
+      "href",
+      /medical-supply-solutions#professional-buyers$/,
+    );
+    await expect(main.getByRole("link", { name: "Supplier information" })).toHaveAttribute(
+      "href",
+      /medical-supply-solutions#suppliers$/,
+    );
+    await expect(main.getByRole("link", { name: "View all contact options" })).toHaveAttribute(
+      "href",
+      /\/contact\/?$/,
+    );
   });
 
   test("sends each developing card to its own page under Solutions", async ({ page }) => {
@@ -231,7 +234,7 @@ test.describe("LifeSupply public site", () => {
     await expect(page.getByRole("heading", { level: 1, name: about.hero.title })).toBeVisible();
   });
 
-  test("divides About with two decorative legacy photographs that drift on scroll and hold still under reduced motion, behind a photographic hero", async ({
+  test("preserves About history and development boundaries while Home uses a compact summary", async ({
     page,
   }) => {
     await page.goto("/about-us");
@@ -245,7 +248,7 @@ test.describe("LifeSupply public site", () => {
     // with the operating-base section, and is checked there.
     await expect(bands).toHaveCount(1);
     await page.goto("/");
-    await expect(page.locator("main").locator('[data-band="warehouse"]')).toHaveCount(1);
+    await expect(page.locator("main").locator('[data-band="warehouse"]')).toHaveCount(0);
     await page.goto("/about-us");
     for (const index of [0]) {
       const band = bands.nth(index);
@@ -274,9 +277,7 @@ test.describe("LifeSupply public site", () => {
     await expect(
       page.locator("main").getByText("These programs are currently in development."),
     ).toBeVisible();
-    await expect(page.locator("main").locator('[data-band="warehouse"]')).toContainText(
-      "Four operating websites",
-    );
+    await expect(page.locator("main").getByText(homepage.direction.note)).toBeVisible();
     // Retitled "Solutions development" on 2026-09-12 (product owner), with
     // the card details and a plain unavailability line published again. Each
     // card carries its own status, and the section may never read as an offer.
@@ -287,7 +288,9 @@ test.describe("LifeSupply public site", () => {
     for (const item of about.developing.items) {
       await expect(page.locator("main").getByText(item.detail)).toBeVisible();
       await expect(page.locator("main").getByRole("heading", { name: item.title })).toBeVisible();
-      await expect(page.locator("main").getByText(item.cta, { exact: true })).toBeVisible();
+      await expect(
+        page.locator("main").getByRole("link", { name: item.title, exact: true }),
+      ).toBeVisible();
     }
     await expect(page.locator("main").getByText(about.developing.note)).toBeVisible();
     const section = page.locator("section", {
@@ -361,7 +364,7 @@ test.describe("LifeSupply public site", () => {
     expect(Math.abs(stillAfter - stillBefore)).toBeLessThan(0.5);
   });
 
-  test("shows the poster instead of footage for visitors who prefer reduced motion", async ({
+  test("keeps the dark hero photograph and content static under reduced motion", async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -369,7 +372,10 @@ test.describe("LifeSupply public site", () => {
     await expect(page.locator("video")).toHaveCount(0);
     // The hero is a still photograph for everyone since 2026-09-12, so there
     // is nothing left here for reduced motion to turn off.
-    await expect(page.locator('[data-hero-band="data"] img')).toHaveCount(1);
+    const image = page.locator('[data-hero-band="data"] img');
+    await expect(image).toHaveCount(1);
+    expect(await image.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+    expect(await image.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
     // Reveal animations collapse too: a section far below the fold is fully
     // opaque without scrolling to it. The nearest ancestor carrying an inline
     // style is the motion wrapper; with reduced motion there is none.
@@ -423,6 +429,7 @@ test.describe("LifeSupply public site", () => {
     // A group that still has children still opens from the keyboard, so the
     // pattern itself is intact rather than quietly removed with the menu.
     await nav.getByRole("button", { name: /Solutions menu/i }).focus();
+    await page.keyboard.press("Enter");
     const solutions = page.locator("#lsh-menu-solutions");
     await expect(solutions).toBeVisible();
     expect(await solutions.locator("a").count()).toBeGreaterThan(0);
@@ -461,6 +468,8 @@ test.describe("LifeSupply public site", () => {
     await expect(menu.getByRole("link", { name: "Overview" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(trigger).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeHidden();
+    await expect(trigger).toBeFocused();
     // Investors opens on its own page under its own name, then Company News.
     const investorsTrigger = nav.getByRole("button", { name: /Investors menu$/ });
     await investorsTrigger.focus();
@@ -1214,7 +1223,7 @@ test.describe("LifeSupply public site", () => {
     await expect(
       page
         .locator("main")
-        .getByRole("link", { name: /Submit a supplier enquiry/i })
+        .getByRole("link", { name: "Introduce your products by email", exact: true })
         .first(),
     ).toHaveAttribute("href", /^mailto:info@lifesupply\.com\?subject=/);
   });

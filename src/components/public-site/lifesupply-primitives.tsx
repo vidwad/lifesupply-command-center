@@ -70,7 +70,7 @@ export function Eyebrow({
       : tone === "onDark"
         ? "text-[var(--lsh-red-on-ink)]"
         : "text-white";
-  return <Tag className={`lsh-display text-[11px] ${color} ${className}`.trim()}>{children}</Tag>;
+  return <Tag className={`lsh-eyebrow text-xs ${color} ${className}`.trim()}>{children}</Tag>;
 }
 
 /** The legacy red baseline rule. Decorative; hidden from assistive tech. */
@@ -96,6 +96,7 @@ export function PublicHero({
   scrim = "standard",
   status,
   aside,
+  treatment = "default",
 }: {
   eyebrow: string;
   title: string;
@@ -122,20 +123,47 @@ export function PublicHero({
    * narrow screens it follows the actions. Decorative on both.
    */
   aside?: React.ReactNode;
+  /** Editorial media occupies its own column, never behind the text. */
+  treatment?: "default" | "editorial";
 }) {
   const isHome = size === "home";
+  if (treatment === "editorial") {
+    return (
+      <section data-editorial-hero className="lsh-editorial-hero">
+        <Container className="grid items-center gap-5 lg:grid-cols-[1.15fr_0.85fr] lg:gap-16">
+          <div className="pt-8 lg:py-16">
+            <Eyebrow>{eyebrow}</Eyebrow>
+            <h1 className="lsh-editorial-title mt-5">{title}</h1>
+            {(typeof description === "string" ? [description] : (description ?? [])).map(
+              (paragraph) => (
+                <p
+                  key={paragraph}
+                  className="mt-5 max-w-xl text-base leading-7 text-[var(--lsh-muted)] lg:text-lg lg:leading-8"
+                >
+                  {paragraph}
+                </p>
+              ),
+            )}
+            {status ? (
+              <p className="mt-5 text-sm leading-6 text-[var(--lsh-muted)]">{status}</p>
+            ) : null}
+            {actions ? <div className="mt-6 flex flex-wrap gap-3">{actions}</div> : null}
+          </div>
+          {media ? (
+            <div className="relative mb-8 aspect-[16/7] overflow-hidden lg:my-8 lg:aspect-[4/5]">
+              {media}
+            </div>
+          ) : null}
+        </Container>
+      </section>
+    );
+  }
   return (
     <section
+      data-public-hero
       className={`relative overflow-hidden bg-[var(--lsh-ink)] px-5 text-white lg:px-8 ${
         isHome ? "pb-16 pt-12 lg:pb-20 lg:pt-16" : "py-10 sm:py-14 lg:py-20"
-      } ${media ? "flex min-h-[24rem] items-center lg:min-h-[30rem]" : ""} ${
-        // On a phone or tablet every hero fills the first screen below the
-        // sticky header (7rem), in small-viewport units so browser toolbars
-        // never make it jump. A minimum height only: a hero whose copy is
-        // taller than the screen keeps its own height (product owner,
-        // 2026-09-22).
-        "max-lg:min-h-[calc(100svh-7rem)]"
-      }`}
+      } ${media ? "flex items-center lg:min-h-[28rem]" : ""}`}
     >
       {media}
       {/*
@@ -149,9 +177,9 @@ export function PublicHero({
         className={`absolute inset-0 ${
           media
             ? scrim === "light"
-              ? "[background-image:radial-gradient(circle_at_85%_10%,rgba(222,0,0,0.45),transparent_34%),linear-gradient(105deg,rgba(0,0,0,0.88)_0%,rgba(0,0,0,0.62)_45%,rgba(0,0,0,0.3)_100%)]"
-              : "[background-image:radial-gradient(circle_at_85%_10%,rgba(222,0,0,0.5),transparent_32%),linear-gradient(105deg,rgba(0,0,0,0.92)_0%,rgba(0,0,0,0.8)_45%,rgba(0,0,0,0.55)_100%)]"
-            : "[background-image:radial-gradient(circle_at_85%_10%,rgba(222,0,0,0.55),transparent_30%),linear-gradient(120deg,rgba(29,29,29,0.98),rgba(0,0,0,1))]"
+              ? "[background-image:linear-gradient(105deg,rgba(0,0,0,0.88)_0%,rgba(0,0,0,0.62)_45%,rgba(0,0,0,0.3)_100%)]"
+              : "[background-image:linear-gradient(105deg,rgba(0,0,0,0.92)_0%,rgba(0,0,0,0.8)_45%,rgba(0,0,0,0.55)_100%)]"
+            : "bg-[var(--lsh-charcoal)]"
         }`}
         aria-hidden="true"
       />
@@ -186,8 +214,8 @@ export function PublicHero({
           <h1
             className={`lsh-display lsh-enter mt-5 ${
               isHome
-                ? "text-[clamp(2.25rem,5.4vw,4.25rem)] leading-[0.98]"
-                : "text-[clamp(1.875rem,4.2vw,3.25rem)] leading-[1.04]"
+                ? "text-[clamp(2.25rem,5.4vw,4rem)] leading-[1.1]"
+                : "text-[clamp(2rem,4.2vw,3.25rem)] leading-[1.15]"
             }`}
             style={{ "--lsh-enter-delay": "0.08s" } as React.CSSProperties}
           >
@@ -274,7 +302,7 @@ export function SectionHeading({
 }
 
 const ACTION_BASE =
-  "lsh-display inline-flex items-center gap-2 px-5 py-3 text-[11px] transition-colors";
+  "lsh-action inline-flex items-center justify-center gap-2 px-5 py-3 text-sm transition-colors";
 
 /** Brand-red filled action. Internal routes by default; `external` renders a plain anchor. */
 export function PrimaryAction({

@@ -1,0 +1,204 @@
+
+> lifesupply-command-center@0.0.1 build /home/ubuntu/lifesupply-current-review
+> prisma generate && next build
+
+warn The configuration property `package.json#prisma` is deprecated and will be removed in Prisma 7. Please migrate to a Prisma config file (e.g., `prisma.config.ts`).
+For more information, see: https://pris.ly/prisma-config
+
+Prisma schema loaded from prisma/schema.prisma
+
+✔ Generated Prisma Client (v6.19.3) to ./node_modules/.pnpm/@prisma+client@6.19.3_prisma@6.19.3_typescript@5.9.3__typescript@5.9.3/node_modules/@prisma/client in 813ms
+
+Start by importing your Prisma Client (See: https://pris.ly/d/importing-client)
+
+Tip: Want to turn off tips and other hints? https://pris.ly/tip-4-nohints
+
+▲ Next.js 16.2.6 (Turbopack)
+- Experiments (use with caution):
+  · serverActions
+
+  Creating an optimized production build ...
+Browserslist: browsers data (caniuse-lite) is 7 months old. Please run:
+  npx update-browserslist-db@latest
+  Why you should do it regularly: https://github.com/browserslist/update-db#readme
+✓ Compiled successfully in 19.2s
+  Running TypeScript ...
+  Finished TypeScript in 46s ...
+  Collecting page data using 5 workers ...
+  Generating static pages using 5 workers (0/23) ...
+  Generating static pages using 5 workers (5/23)
+  Generating static pages using 5 workers (11/23)
+  Generating static pages using 5 workers (17/23)
+✓ Generating static pages using 5 workers (23/23) in 874ms
+  Finalizing page optimization ...
+
+Route (app)
+┌ ƒ /
+├ ƒ /_not-found
+├ ƒ /about-us
+├ ƒ /accessibility
+├ ƒ /admin
+├ ƒ /admin/ai-settings
+├ ƒ /admin/audit-logs
+├ ƒ /admin/divisions
+├ ƒ /admin/feature-flags
+├ ƒ /admin/import
+├ ƒ /admin/integrations
+├ ƒ /admin/reconciliation
+├ ƒ /admin/roles
+├ ƒ /admin/roles/[id]
+├ ƒ /admin/stores
+├ ƒ /admin/users
+├ ƒ /admin/users/[id]
+├ ƒ /admin/users/new
+├ ƒ /ai-analyst
+├ ƒ /ai-analyst/agents
+├ ƒ /ai-analyst/agents/[id]
+├ ƒ /ai-analyst/outputs
+├ ƒ /analytics
+├ ƒ /api/ai/assistant/budget
+├ ƒ /api/ai/assistant/chat
+├ ƒ /api/ai/assistant/dictate
+├ ƒ /api/ai/assistant/tasks
+├ ƒ /api/ai/assistant/voice/end
+├ ƒ /api/ai/assistant/voice/session
+├ ƒ /api/ai/assistant/voice/tool
+├ ƒ /api/ai/assistant/voice/usage
+├ ƒ /api/auth/[...nextauth]
+├ ƒ /api/auth/quickbooks/callback
+├ ƒ /api/auth/quickbooks/connect
+├ ƒ /api/automation/evidence/[id]
+├ ƒ /api/exports/customers
+├ ƒ /api/exports/financials
+├ ƒ /api/exports/financials/xlsx
+├ ƒ /api/exports/forecast/[id]
+├ ƒ /api/exports/orders
+├ ƒ /api/exports/pricing/recommendations
+├ ƒ /api/exports/pricing/runs/[id]
+├ ƒ /api/exports/pricing/writebacks
+├ ƒ /api/exports/products
+├ ƒ /api/health
+├ ƒ /api/integrations/[id]/export/customers/csv
+├ ƒ /api/integrations/[id]/test
+├ ƒ /api/product-studio/assets/[id]
+├ ƒ /api/product-studio/image-candidates/[id]
+├ ƒ /api/product-studio/report
+├ ƒ /api/public/v1/documents
+├ ƒ /api/public/v1/documents/[id]/file
+├ ƒ /api/public/v1/inquiries
+├ ƒ /api/public/v1/news
+├ ƒ /api/public/v1/news/[slug]
+├ ƒ /api/public/v1/resources
+├ ƒ /api/public/v1/resources/[slug]
+├ ƒ /api/public/v1/site
+├ ƒ /api/reports/[id]/pdf
+├ ƒ /api/sync/bigcommerce/customers/full
+├ ƒ /api/sync/bigcommerce/customers/incremental
+├ ƒ /api/sync/bigcommerce/orders/full
+├ ƒ /api/sync/bigcommerce/orders/incremental
+├ ƒ /api/sync/bigcommerce/products/full
+├ ƒ /api/sync/bigcommerce/products/incremental
+├ ƒ /api/sync/bigcommerce/reconciliation
+├ ƒ /api/sync/ga4/daily
+├ ƒ /api/sync/jobs/[id]
+├ ƒ /api/sync/mailchimp/members
+├ ƒ /api/sync/quickbooks/reports
+├ ○ /apple-icon.png
+├ ƒ /approvals
+├ ƒ /approvals/[id]
+├ ƒ /automation
+├ ƒ /automation/product-studio
+├ ƒ /automation/product-studio/[id]
+├ ƒ /automation/product-studio/new
+├ ƒ /automation/runs
+├ ƒ /automation/runs/[id]
+├ ƒ /clinic-solutions
+├ ƒ /connected-care
+├ ƒ /contact
+├ ƒ /customers
+├ ƒ /customers/[id]
+├ ƒ /dashboard
+├ ƒ /financials
+├ ƒ /financials/adjustments
+├ ƒ /financials/budgets
+├ ƒ /financials/close
+├ ƒ /financials/forecasting
+├ ƒ /financials/forecasting/[id]
+├ ○ /icon.png
+├ ƒ /investor-relations
+├ ƒ /investors
+├ ƒ /investors/[id]
+├ ƒ /investors/[id]/edit
+├ ƒ /investors/capital-raises
+├ ƒ /investors/capital-raises/[id]
+├ ƒ /investors/capital-raises/new
+├ ƒ /investors/new
+├ ƒ /investors/updates
+├ ƒ /investors/updates/[id]
+├ ƒ /login
+├ ○ /manifest.webmanifest
+├ ƒ /marketing
+├ ƒ /marketing/campaigns
+├ ƒ /marketing/campaigns/[id]
+├ ƒ /marketing/campaigns/builder
+├ ƒ /marketing/reactivation
+├ ƒ /medical-supply-solutions
+├ ƒ /metabolic-health
+├ ƒ /news
+├ ƒ /news/[slug]
+├ ƒ /operations
+├ ƒ /operations/exceptions
+├ ƒ /opportunities
+├ ƒ /opportunities/[id]
+├ ƒ /opportunities/[id]/diligence
+├ ƒ /opportunities/[id]/edit
+├ ƒ /opportunities/new
+├ ƒ /orders
+├ ƒ /orders/[id]
+├ ƒ /partners/acquisitions
+├ ƒ /pharmacy-solutions
+├ ƒ /privacy
+├ ƒ /products
+├ ƒ /products/[id]
+├ ƒ /products/pricing
+├ ƒ /products/pricing/competitors
+├ ƒ /products/pricing/operations
+├ ƒ /products/pricing/recommendations
+├ ƒ /products/pricing/recommendations/[id]
+├ ƒ /products/pricing/rules
+├ ƒ /products/pricing/runs
+├ ƒ /products/pricing/runs/[id]
+├ ƒ /products/pricing/runs/new
+├ ƒ /products/pricing/upload
+├ ƒ /products/studio
+├ ƒ /products/studio/[id]
+├ ƒ /products/studio/new
+├ ƒ /public-web
+├ ƒ /public-web-preview/[id]
+├ ƒ /public-web/content
+├ ƒ /public-web/content/[id]
+├ ƒ /public-web/content/new
+├ ƒ /public-web/documents
+├ ƒ /public-web/documents/[id]
+├ ƒ /public-web/documents/new
+├ ƒ /public-web/inquiries
+├ ƒ /public-web/inquiries/[id]
+├ ƒ /reports
+├ ƒ /reports/[id]
+├ ƒ /reports/[id]/print
+├ ƒ /reports/new
+├ ƒ /resources/[slug]
+├ ○ /robots.txt
+├ ○ /sitemap.xml
+├ ƒ /suppliers
+├ ƒ /suppliers/[id]
+├ ƒ /tasks
+├ ƒ /tasks/[id]
+├ ƒ /tasks/new
+└ ƒ /terms
+
+
+ƒ Proxy (Middleware)
+
+○  (Static)   prerendered as static content
+ƒ  (Dynamic)  server-rendered on demand

@@ -25,10 +25,9 @@
 export const businesses = {
   hub: {
     eyebrow: "Medical Supply Solutions",
-    title: "Medical supplies for everyday care and professional practice.",
+    title: "Medical supplies for home and practice.",
     description: [
       "LifeSupply connects individuals, caregivers, and healthcare businesses with medical, home-care, and practice supplies through its Canadian and U.S. operating stores.",
-      "We are building on that foundation to support more coordinated purchasing, recurring supply needs, and dedicated ordering capabilities for clinics and healthcare organizations.",
     ],
     /** Hero actions, in order of weight: primary, secondary, utility. */
     actions: {
@@ -47,14 +46,10 @@ export const businesses = {
     },
     /** The in-page navigation, and the order the sections run in. */
     sections: [
-      { href: "#customers", label: "Customers" },
       { href: "#categories", label: "Supply categories" },
-      { href: "#market", label: "Market context" },
       { href: "#stores", label: "Our stores" },
       { href: "#professional-buyers", label: "Business purchasing" },
-      { href: "#technology", label: "Supply planning" },
-      { href: "#portals", label: "Supply portals" },
-      { href: "#foundation", label: "Foundation" },
+      { href: "#technology", label: "In development" },
       { href: "#suppliers", label: "Suppliers" },
     ],
 
@@ -112,7 +107,7 @@ export const businesses = {
      */
     categories: {
       eyebrow: "Supply categories",
-      title: "Supplies that support care at home and across the practice.",
+      title: "Find supplies by category.",
       intro:
         "Products are organized here by recognizable needs rather than by store. Each category shows which operating stores carry relevant products, and every link goes to that store’s own category page.",
       filterLabel: "Show",
@@ -275,7 +270,7 @@ export const businesses = {
 
     stores: {
       eyebrow: "Operating stores",
-      title: "Established stores. Access to products today.",
+      title: "Choose your store.",
       intro: [
         "LifeSupply and Wellmart Medical serve Canadian customers. Balkowitsch Worldwide serves the U.S. market.",
         "Each store manages its own catalogue, pricing, accounts, and customer service. Purchases are completed on the store’s website.",
@@ -286,7 +281,7 @@ export const businesses = {
       eyebrow: "Ordering & support",
       title: "Ordering and support, through your store.",
       intro:
-        "Browse and purchase on the operating store’s website. For an existing order, contact the store where you purchased.",
+        "Each store has its own customer accounts, checkout, delivery terms, returns, and order support. LifeSupply and Wellmart Medical price in CAD; Balkowitsch Worldwide prices in USD. For an existing order, contact the store where you purchased.",
       disclosures: [
         {
           question: "Where do I place an order?",
@@ -315,7 +310,7 @@ export const businesses = {
     /** Clinic and institutional purchasing: the problems, the direction, the proposed capabilities, and what to bring. */
     professional: {
       eyebrow: "Clinic & institutional purchasing",
-      title: "From individual orders to coordinated purchasing.",
+      title: "Discuss purchasing for your organization.",
       problemsTitle: "Familiar purchasing problems",
       problems: [
         "Different staff ordering similar items under different descriptions.",
@@ -372,6 +367,8 @@ export const businesses = {
       actionLabel: "Request a supply review",
       supportingAction: "clinic_ongoing_supplies",
       supportingLabel: "Explore clinic supplies & equipment",
+      emailNote:
+        "Opens your email application with a prepared subject. No enquiry is submitted on this website.",
       /**
        * What the conversation is, and is not. It starts a purchasing
        * discussion; it does not create pricing, credit, billing, integration,
@@ -388,7 +385,7 @@ export const businesses = {
      */
     technology: {
       eyebrow: "Technology & supply planning",
-      title: "Better supply decisions start with better information.",
+      title: "Purchasing tools in development.",
       paragraphs: [
         "We aim to use purchasing patterns and supplier information to identify emerging supply risks earlier and help customers plan their requirements.",
         "Order history can help estimate demand. Identifying shortage risk also depends on dependable supplier availability and lead-time information, so these capabilities are being developed in that order: product data first, then supplier inputs, then reporting and automation.",
@@ -578,7 +575,7 @@ export const businesses = {
         },
       ],
       action: "supplier_inquiry",
-      actionLabel: "Submit a supplier enquiry",
+      actionLabel: "Introduce your products by email",
       /** An introduction is reviewed for fit; it is not an acceptance. */
       note: "Initial enquiries are reviewed for fit; submitting information does not establish a supply agreement.",
     },
@@ -586,7 +583,7 @@ export const businesses = {
     /** Audience-specific closing actions: shop, discuss purchasing, discuss a portal. */
     closing: {
       title: "Where would you like to start?",
-      text: "Shop with a store today, or talk to us about purchasing for your organization. A portal enquiry concerns a proposed capability, not an existing product.",
+      text: "Shop with the right store today, or start a conversation about your organization’s supply needs.",
       shopHref: "#stores",
       shopLabel: "Shop products",
       purchasingAction: "institutional_purchasing",

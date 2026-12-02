@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 
 /**
  * An illustrative supply portal on Medical Supply Solutions (product owner,
@@ -15,9 +15,9 @@ import { useId, useState } from "react";
  * change what the concept displays; nothing is a disabled or decorative
  * form control.
  *
- * Every view is in the document; the tabs set `hidden` on the two not
- * selected. With JavaScript disabled all three stack, which is also a
- * readable presentation.
+ * Every view is visible in the server-rendered document, with the interactive
+ * controls hidden. After hydration the controls appear and the tabs set
+ * `hidden` on the two unselected views. Without JavaScript all three stack.
  *
  * Two demonstration sets since 2026-09-13: the clinic one on Medical Supply
  * Solutions, switched by location, and a pharmacy purchasing example on
@@ -27,6 +27,11 @@ import { useId, useState } from "react";
  */
 const VIEW_KEYS = ["catalogue", "purchasing", "reporting"] as const;
 type ViewKey = (typeof VIEW_KEYS)[number];
+
+// Hydration is the only change: no external updates or effect-driven state.
+const subscribeToEnhancement = () => () => {};
+const getEnhancedSnapshot = () => true;
+const getServerEnhancedSnapshot = () => false;
 
 interface DemoData {
   catalogue: readonly { name: string; unit: string; status: string }[];
@@ -310,6 +315,11 @@ export function PortalConcept({
   viewsLabel: string;
   views: readonly { key: string; label: string }[];
 }) {
+  const enhanced = useSyncExternalStore(
+    subscribeToEnhancement,
+    getEnhancedSnapshot,
+    getServerEnhancedSnapshot,
+  );
   const set = DEMOS[demo];
   const [view, setView] = useState<ViewKey>("catalogue");
   const [location, setLocation] = useState<string>(set.locations[0]?.key ?? "");
@@ -336,6 +346,7 @@ export function PortalConcept({
   return (
     <div
       data-portal-concept
+      data-enhanced={enhanced || undefined}
       className="border border-[var(--lsh-rule-strong)] bg-[var(--lsh-surface)]"
     >
       {/* The label, always visible, above everything the concept shows. */}
@@ -345,7 +356,11 @@ export function PortalConcept({
       </div>
 
       {/* The portal's own chrome: the location switch and the three views. */}
-      <div className="flex flex-col gap-4 border-b border-[var(--lsh-rule)] px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+      <div
+        data-portal-controls
+        hidden={!enhanced}
+        className={`${enhanced ? "flex" : "hidden"} flex-col gap-4 border-b border-[var(--lsh-rule)] px-5 py-4 lg:flex-row lg:items-center lg:justify-between`}
+      >
         {/*
          * Below the large breakpoint the switch and the tab strip are each one
          * line that scrolls sideways rather than wrapping; from lg up they wrap
@@ -414,8 +429,11 @@ export function PortalConcept({
           id={`${id}-panel-catalogue`}
           role="tabpanel"
           aria-labelledby={`${id}-tab-catalogue`}
-          hidden={view !== "catalogue"}
-          className={view === "catalogue" ? "grid gap-5 lg:grid-cols-[1.5fr_1fr]" : "hidden"}
+          tabIndex={0}
+          hidden={enhanced && view !== "catalogue"}
+          className={
+            enhanced && view !== "catalogue" ? "hidden" : "grid gap-5 lg:grid-cols-[1.5fr_1fr]"
+          }
         >
           <Block title={`Approved catalogue · ${here}`}>
             <div className="overflow-x-auto">
@@ -452,7 +470,10 @@ export function PortalConcept({
           <Block title="Saved order lists">
             <ul className="divide-y divide-[var(--lsh-rule)]">
               {data.lists.map((list) => (
-                <li key={list.name} className={`${CELL} flex justify-between gap-4`}>
+                <li
+                  key={list.name}
+                  className={`${CELL} flex flex-wrap justify-between gap-x-4 gap-y-1`}
+                >
                   <span className="text-[var(--lsh-charcoal)]">{list.name}</span>
                   <span className="shrink-0 text-[var(--lsh-muted)]">{list.items}</span>
                 </li>
@@ -466,14 +487,15 @@ export function PortalConcept({
           id={`${id}-panel-purchasing`}
           role="tabpanel"
           aria-labelledby={`${id}-tab-purchasing`}
-          hidden={view !== "purchasing"}
-          className={view === "purchasing" ? "grid gap-5 lg:grid-cols-3" : "hidden"}
+          tabIndex={0}
+          hidden={enhanced && view !== "purchasing"}
+          className={enhanced && view !== "purchasing" ? "hidden" : "grid gap-5 lg:grid-cols-3"}
         >
           <Block title="Approval queue">
             <ul className="divide-y divide-[var(--lsh-rule)]">
               {data.approvals.map((row) => (
                 <li key={row.ref} className={CELL}>
-                  <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <span className="lsh-display text-[11px] text-[var(--lsh-charcoal)]">
                       {row.ref}
                     </span>
@@ -490,7 +512,7 @@ export function PortalConcept({
             <ul className="divide-y divide-[var(--lsh-rule)]">
               {data.history.map((row) => (
                 <li key={row.ref} className={CELL}>
-                  <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                     <span className="lsh-display text-[11px] text-[var(--lsh-charcoal)]">
                       {row.ref}
                     </span>
@@ -506,7 +528,10 @@ export function PortalConcept({
           <Block title="Replenishment reminders">
             <ul className="divide-y divide-[var(--lsh-rule)]">
               {data.reminders.map((row) => (
-                <li key={row.item} className={`${CELL} flex items-baseline justify-between gap-3`}>
+                <li
+                  key={row.item}
+                  className={`${CELL} flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1`}
+                >
                   <span className="text-[var(--lsh-charcoal)]">{row.item}</span>
                   <Status value={row.note} />
                 </li>
@@ -520,8 +545,11 @@ export function PortalConcept({
           id={`${id}-panel-reporting`}
           role="tabpanel"
           aria-labelledby={`${id}-tab-reporting`}
-          hidden={view !== "reporting"}
-          className={view === "reporting" ? "grid gap-5 lg:grid-cols-[1fr_1.5fr]" : "hidden"}
+          tabIndex={0}
+          hidden={enhanced && view !== "reporting"}
+          className={
+            enhanced && view !== "reporting" ? "hidden" : "grid gap-5 lg:grid-cols-[1fr_1.5fr]"
+          }
         >
           <Block title={`Activity · ${here}`}>
             <dl className="divide-y divide-[var(--lsh-rule)]">
@@ -541,9 +569,14 @@ export function PortalConcept({
           <Block title="Spending summary, share by category">
             <dl className="grid gap-3 px-4 py-4">
               {data.byCategory.map((row) => (
-                <div key={row.label} className="grid grid-cols-[9rem_1fr_3rem] items-center gap-3">
-                  <dt className="text-sm text-[var(--lsh-charcoal)]">{row.label}</dt>
-                  <dd className="m-0">
+                <div
+                  key={row.label}
+                  className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 sm:grid-cols-[minmax(0,9rem)_minmax(0,1fr)_auto]"
+                >
+                  <dt className="col-span-2 min-w-0 text-sm text-[var(--lsh-charcoal)] sm:col-span-1">
+                    {row.label}
+                  </dt>
+                  <dd className="m-0 min-w-0">
                     <span
                       aria-hidden="true"
                       className="block h-3 bg-[var(--lsh-charcoal)]"

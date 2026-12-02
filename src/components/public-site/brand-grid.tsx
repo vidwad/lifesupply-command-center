@@ -1,6 +1,7 @@
 import Image from "next/image";
 import { ExternalLink } from "lucide-react";
 import { measurementAttributes } from "@/lib/public-site/measurement";
+import { getGraphic } from "@/lib/public-site/graphics";
 
 import { BrandImage } from "@/components/public-site/brand-image";
 import { Stagger, StaggerItem } from "@/components/public-site/motion";
@@ -18,7 +19,8 @@ import {
  * link is the brand's verified canonical URL, opened in a new tab because
  * it is a separate site with its own accounts and checkout.
  */
-export function BrandGrid() {
+export function BrandGrid({ compact = false }: { compact?: boolean }) {
+  const products = getGraphic("balkowitschProducts");
   return (
     <Stagger className="grid gap-x-8 gap-y-12 sm:grid-cols-2 xl:grid-cols-4">
       {OPERATING_BRANDS.map((record) => (
@@ -37,12 +39,23 @@ export function BrandGrid() {
              * on hover in place of the border that used to sit there always.
              */}
             <div className="relative overflow-hidden bg-[var(--lsh-ink)]">
-              <BrandImage
-                brand={record.key as OperatingBrandKey}
-                presentation="portrait"
-                decorative
-                className="transition-transform duration-700 ease-out group-hover:scale-[1.04] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
-              />
+              {compact && record.key === "balkowitsch" ? (
+                <Image
+                  src={products.src}
+                  alt=""
+                  width={products.width}
+                  height={products.height}
+                  sizes="(min-width: 1280px) 300px, (min-width: 640px) 50vw, 100vw"
+                  className="aspect-video w-full object-cover"
+                />
+              ) : (
+                <BrandImage
+                  brand={record.key as OperatingBrandKey}
+                  presentation={compact ? "landscape" : "portrait"}
+                  decorative
+                  className="transition-transform duration-200 ease-out group-hover:scale-[1.02] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+                />
+              )}
             </div>
             <span
               aria-hidden="true"
@@ -68,7 +81,7 @@ export function BrandGrid() {
             <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">
               {record.card ? record.card.summary : record.purpose}
             </p>
-            <span className="lsh-display mt-auto inline-flex items-center gap-2 pt-5 text-[11px] text-[var(--lsh-brand-red)]">
+            <span className="lsh-action mt-auto inline-flex items-center gap-2 pt-5 text-sm text-[var(--lsh-brand-red)]">
               {record.card ? record.card.cta : `Visit ${record.name}`}{" "}
               <ExternalLink
                 size={15}

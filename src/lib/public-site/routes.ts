@@ -108,12 +108,12 @@ export const CONSOLIDATED_ROUTES = {
  * this same table, so the two cannot drift.
  */
 export const SECTION_ANCHORS: Readonly<Record<string, readonly string[]>> = {
+  [LIFE_SUPPLY_ROUTES.home]: ["businesses"],
   /*
-   * Medical Supply Solutions, consolidated on 2026-09-12 and expanded on
-   * 2026-09-13: the nine navigable sections in page order, the compact
-   * ordering block inside the stores section, and one anchor per store so
-   * a retired brand page lands on its own profile rather than at the top of
-   * the comparison.
+   * Medical Supplies retains all historical section and store fragments.
+   * Enterprise slice 1 reduces its navigation to five commercial jobs;
+   * this registry preserves redirect and inbound-link contracts regardless
+   * of which fragments appear in that local navigation.
    */
   [LIFE_SUPPLY_ROUTES.operations]: [
     "customers",
