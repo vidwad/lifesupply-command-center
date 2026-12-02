@@ -1,0 +1,179 @@
+
+> lifesupply-command-center@0.0.1 test /home/ubuntu/lifesupply-current-review
+> vitest run
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv4.1.5 [39m[90m/home/ubuntu/lifesupply-current-review[39m
+
+ [32m✓[39m src/server/services/product-studio/publish-canaries.test.ts [2m([22m[2m17 tests[22m[2m)[22m[33m 447[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/pricing.test.ts [2m([22m[2m87 tests[22m[2m)[22m[32m 296[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/writeback-canaries.test.ts [2m([22m[2m25 tests[22m[2m)[22m[33m 601[2mms[22m[39m
+ [32m✓[39m src/server/integrations/openai/metering.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 195[2mms[22m[39m
+ [32m✓[39m src/server/services/products/store-removal.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 280[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/rollback-canaries.test.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 252[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/report.test.ts [2m([22m[2m9 tests[22m[2m)[22m[33m 394[2mms[22m[39m
+     [33m[2m✓[22m[39m shrinks a large PNG to a report-sized JPEG and converts WebP [33m 365[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/graphics.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 94[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/public-boundary.test.ts [2m([22m[2m151 tests[22m[2m)[22m[33m 738[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/openai-only.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 157[2mms[22m[39m
+ [32m✓[39m src/server/security/qbo-read-only.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 254[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/catalog-publish.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 62[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/collector.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 115[2mms[22m[39m
+{"level":"info","time":"2026-12-02T06:52:06.422Z","env":"test","service":"lifesupply-command-center","measurement":"inquiry_submitted","intent":"supplier","brand":"corporate","msg":"measurement.server_event"}
+{"level":"info","time":"2026-12-02T06:52:06.430Z","env":"test","service":"lifesupply-command-center","measurement":"inquiry_submitted","intent":"supplier","brand":"corporate","msg":"measurement.server_event"}
+{"level":"info","time":"2026-12-02T06:52:06.432Z","env":"test","service":"lifesupply-command-center","measurement":"inquiry_submitted","intent":"supplier","brand":"corporate","msg":"measurement.server_event"}
+{"level":"info","time":"2026-12-02T06:52:06.433Z","env":"test","service":"lifesupply-command-center","measurement":"inquiry_submitted","intent":"supplier","brand":"corporate","msg":"measurement.server_event"}
+{"level":"info","time":"2026-12-02T06:52:06.444Z","env":"test","service":"lifesupply-command-center","measurement":"inquiry_submitted","intent":"supplier","brand":"corporate","msg":"measurement.server_event"}
+{"level":"info","time":"2026-12-02T06:52:06.445Z","env":"test","service":"lifesupply-command-center","measurement":"inquiry_submitted","intent":"supplier","brand":"corporate","msg":"measurement.server_event"}
+ [32m✓[39m src/server/public-inquiry/intake.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 98[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/assistant/voice.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 166[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/registry.test.ts [2m([22m[2m31 tests[22m[2m)[22m[32m 88[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/published.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 97[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/price-writeback.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 66[2mms[22m[39m
+ [32m✓[39m src/server/services/exports/csv.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 49[2mms[22m[39m
+ [32m✓[39m src/server/public-inquiry/abuse.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 51[2mms[22m[39m
+ [32m✓[39m src/server/services/products/performance.test.ts [2m([22m[2m19 tests[22m[2m)[22m[32m 53[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/autopilot-settings.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 62[2mms[22m[39m
+ [32m✓[39m src/proxy.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 37[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/product-studio.test.ts [2m([22m[2m30 tests[22m[2m)[22m[32m 118[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/budget.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 36[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/list-builder.test.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 43[2mms[22m[39m
+ [32m✓[39m src/components/public-site/pages/brands.test.tsx [2m([22m[2m6 tests[22m[2m)[22m[32m 76[2mms[22m[39m
+ [32m✓[39m src/server/public-web/workflow.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 103[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/supplier-logos.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 59[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/competitor-images.test.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 33[2mms[22m[39m
+ [32m✓[39m src/server/public-inquiry/contract.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 30[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/reconciliation-canaries.test.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 71[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/assistant/tools.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 34[2mms[22m[39m
+ [32m✓[39m src/components/public-site/metabolic-visuals.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[32m 31[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/recommendation.test.ts [2m([22m[2m36 tests[22m[2m)[22m[32m 37[2mms[22m[39m
+ [32m✓[39m src/server/services/products/list-filters.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 43[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/autopilot-canaries.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 45[2mms[22m[39m
+ [32m✓[39m src/server/services/customers/list-sort.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 26[2mms[22m[39m
+ [32m✓[39m src/server/public-inquiry/route.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 27[2mms[22m[39m
+ [32m✓[39m src/components/ai/assistant/page-registrations.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 29[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/assistant/answer.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/publish-eligibility.test.ts [2m([22m[2m20 tests[22m[2m)[22m[32m 56[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/order-mapper.test.ts [2m([22m[2m24 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m src/server/services/products/pagination.test.ts [2m([22m[2m32 tests[22m[2m)[22m[32m 60[2mms[22m[39m
+ [32m✓[39m src/server/public-web/routes.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 51[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/eligibility.test.ts [2m([22m[2m27 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/server/cache/ttl-cache.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 31[2mms[22m[39m
+ [32m✓[39m src/server/public-web/families.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 45[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/approval.test.ts [2m([22m[2m52 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/server/public-web/readers.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 43[2mms[22m[39m
+ [32m✓[39m src/components/public-site/graphic-backdrop.test.tsx [2m([22m[2m1 test[22m[2m)[22m[32m 38[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/agents/guardrails.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/server/services/marketing/marketing-eligibility.test.ts [2m([22m[2m22 tests[22m[2m)[22m[32m 29[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/upload-parser.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 29[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/prompt-controls.test.ts [2m([22m[2m25 tests[22m[2m)[22m[32m 52[2mms[22m[39m
+ [32m✓[39m src/server/services/sync/bigcommerce-dispatch.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/server/services/sales-intelligence/read-only.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m src/lib/permissions.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/extraction.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/components/shell/shell-mobile.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/project-photography.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/server/automation/suppliers/comparison.test.ts [2m([22m[2m21 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/staging-preflight.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 39[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/workflow-progress.test.ts [2m([22m[2m17 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/rollback-eligibility.test.ts [2m([22m[2m31 tests[22m[2m)[22m[32m 34[2mms[22m[39m
+ [32m✓[39m src/server/services/imports/csv.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 44[2mms[22m[39m
+ [32m✓[39m src/server/services/financials/forecast-engine.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/server/security/chokepoints.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 28[2mms[22m[39m
+ [32m✓[39m src/server/services/sales-intelligence/policy.test.ts [2m([22m[2m28 tests[22m[2m)[22m[32m 32[2mms[22m[39m
+ [32m✓[39m src/server/security/secrets.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/server/public-inquiry/queue.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 40[2mms[22m[39m
+ [32m✓[39m scripts/sales-intelligence/plan-historical-backfill.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/components/ai/assistant/page-context.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m scripts/pricing/bootstrap-pricing-production.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/writeback-eligibility.test.ts [2m([22m[2m33 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/reconciliation.test.ts [2m([22m[2m18 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/autopilot-policy.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 33[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/actions.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 40[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/site-screens.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 41[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/assistant/sql-guard.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/shipment-mapper.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/bulk.test.ts [2m([22m[2m14 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/pricing.test.ts [2m([22m[2m12 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/legacy-bands.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 25[2mms[22m[39m
+ [32m✓[39m src/server/services/dashboard/dashboard.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/measurement.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/customer-mapper.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 36[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/variant-mapper.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/listing-copy.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/product-mapper.test.ts [2m([22m[2m15 tests[22m[2m)[22m[32m 24[2mms[22m[39m
+ [32m✓[39m src/server/public-inquiry/delivery.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/server/security/route-permissions.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 28[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/guest-customer.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/depiction.test.ts [2m([22m[2m16 tests[22m[2m)[22m[32m 21[2mms[22m[39m
+ [32m✓[39m src/lib/feature-flags.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/server/services/marketing/campaign-streams.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/server/services/operations/delay-rules.test.ts [2m([22m[2m13 tests[22m[2m)[22m[32m 24[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/icon-map.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m scripts/ai/set-live-voice.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 28[2mms[22m[39m
+ [32m✓[39m src/components/ai/assistant/assistant-drawer.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/timestamps.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/order-item-mapper.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/agents/registry.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 31[2mms[22m[39m
+ [32m✓[39m src/server/automation/suppliers/best-buy-medical.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 23[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/ai-filters.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/product-projection.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 28[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/listing-format.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/components/ai/assistant/voice-events.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 24[2mms[22m[39m
+ [32m✓[39m src/app/layout-fonts.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m scripts/catalog/retire-removed-listings.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 20[2mms[22m[39m
+ [32m✓[39m src/server/integrations/mailchimp/member-mapper.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 32[2mms[22m[39m
+ [32m✓[39m src/server/integrations/ga4/metrics-mapper.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/server/services/products/counts.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/reconciliation-evaluator.test.ts [2m([22m[2m10 tests[22m[2m)[22m[32m 31[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/recompile.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 19[2mms[22m[39m
+ [32m✓[39m src/server/public-web/contracts.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/server/services/orders/sale-rule.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m src/server/security/reliability-canaries.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 17[2mms[22m[39m
+ [32m✓[39m src/server/integrations/quickbooks/report-extractor.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/server/services/orders/open-exceptions.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/catalog-retirement.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/link.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/server/services/marketing/reactivation.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 12[2mms[22m[39m
+ [32m✓[39m src/server/services/orders/timeline.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/server/services/audit-logs/retention.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/category-mapper.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/generation-chain.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/assistant/budget-summary.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/video.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 11[2mms[22m[39m
+ [32m✓[39m src/server/measurement/events.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/server/services/pricing/recommendations.test.ts [2m([22m[2m9 tests[22m[2m)[22m[32m 10[2mms[22m[39m
+ [32m✓[39m src/server/services/integrations/store-mapping.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/server/services/saved-views/saved-views.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/image-model.test.ts [2m([22m[2m7 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/description-reformat.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/store-price.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/list-filters.test.ts [2m([22m[2m5 tests[22m[2m)[22m[32m 8[2mms[22m[39m
+ [32m✓[39m src/server/services/orders/division-filter.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/components/ai/assistant/sse.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/contrast.test.ts [2m([22m[2m11 tests[22m[2m)[22m[32m 27[2mms[22m[39m
+ [32m✓[39m src/server/services/approvals/approvals.test.ts [2m([22m[2m8 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/server/services/customers/lifetime-metrics.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 7[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/assistant/task-draft.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/server/integrations/openai/client.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/server/integrations/openai/models.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/server/services/exceptions/task-routing.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 22[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/agents/accept.test.ts [2m([22m[2m3 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/command-center.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/lib/public-site/host.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 15[2mms[22m[39m
+ [32m✓[39m src/server/integrations/bigcommerce/sync/catalog-request.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/server/services/sync/stuck-syncs.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/server/services/finance/budgets.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 14[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/call.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 16[2mms[22m[39m
+ [32m✓[39m src/server/services/automation/runs.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 6[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/mutation-guard.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/server/services/ai/output-schemas.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 13[2mms[22m[39m
+ [32m✓[39m src/server/services/prompt-templates/prompt-templates.test.ts [2m([22m[2m6 tests[22m[2m)[22m[32m 5[2mms[22m[39m
+ [32m✓[39m src/server/services/products/image-count.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 18[2mms[22m[39m
+ [32m✓[39m src/server/services/product-studio/autopilot-publish.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 9[2mms[22m[39m
+ [32m✓[39m src/server/services/strategic/investor-updates.test.ts [2m([22m[2m1 test[22m[2m)[22m[32m 8[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m160 passed[39m[22m[90m (160)[39m
+[2m      Tests [22m [1m[32m1839 passed[39m[22m[90m (1839)[39m
+[2m   Start at [22m 06:52:02
+[2m   Duration [22m 19.16s[2m (transform 8.33s, setup 0ms, import 32.32s, tests 7.83s, environment 33ms)[22m
