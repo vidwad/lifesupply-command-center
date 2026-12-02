@@ -265,7 +265,7 @@ test.describe("Medical Supplies storefront visual system", () => {
     await page.goto("/medical-supply-solutions");
 
     const animationNames = await page.evaluate(() => {
-      const hero = document.querySelector("[data-editorial-hero] img");
+      const hero = document.querySelector('[data-hero-graphic="suppliesFlatlay"] img');
       const profile = document.querySelector("#stores img");
       return [hero, profile].map((element) =>
         element ? getComputedStyle(element).animationName : null,

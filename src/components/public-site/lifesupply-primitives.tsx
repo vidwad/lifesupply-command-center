@@ -160,6 +160,7 @@ export function PublicHero({
   }
   return (
     <section
+      data-public-hero
       className={`relative overflow-hidden bg-[var(--lsh-ink)] px-5 text-white lg:px-8 ${
         isHome ? "pb-16 pt-12 lg:pb-20 lg:pt-16" : "py-10 sm:py-14 lg:py-20"
       } ${media ? "flex items-center lg:min-h-[28rem]" : ""}`}

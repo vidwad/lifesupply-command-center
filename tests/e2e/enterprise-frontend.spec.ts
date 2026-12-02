@@ -41,6 +41,8 @@ test.describe("Enterprise frontend slice 1", () => {
     const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
     const page = await context.newPage();
     await page.goto("/");
+    await expect(page.locator('[data-public-hero] [data-hero-band="data"] img')).toBeVisible();
+    await expect(page.locator("[data-public-hero] h1")).toBeVisible();
     expect(await page.locator('main [data-stat="figure"]').allTextContents()).toEqual([
       "25+",
       "50,000+",
@@ -48,6 +50,10 @@ test.describe("Enterprise frontend slice 1", () => {
     ]);
     await expect(page.locator("#businesses")).toBeVisible();
     await page.goto("/medical-supply-solutions#portals");
+    await expect(
+      page.locator('[data-public-hero] [data-hero-graphic="suppliesFlatlay"] img'),
+    ).toBeVisible();
+    await expect(page.locator("[data-public-hero] h1")).toBeVisible();
     await expect(page.locator("#portals")).toBeVisible();
     await page.getByText("Explore the illustrative portal concept", { exact: true }).click();
     const concept = page.locator("[data-portal-concept]");
@@ -71,11 +77,23 @@ test.describe("Enterprise frontend slice 1", () => {
       for (const route of ["/", "/medical-supply-solutions"]) {
         await page.goto(route);
         await expect(page.locator("h1")).toHaveCount(1);
-        const hero = page.locator("[data-editorial-hero]");
+        const hero = page.locator("[data-public-hero]");
+        await expect(hero).toHaveCount(1);
+        await expect(page.locator("[data-editorial-hero]")).toHaveCount(0);
         expect(await hero.locator("h1").evaluate((el) => getComputedStyle(el).textTransform)).toBe(
           "none",
         );
-        expect(await hero.evaluate((el) => getComputedStyle(el).minHeight)).toBe("0px");
+        expect(await hero.locator("h1").evaluate((el) => getComputedStyle(el).color)).toBe(
+          "rgb(255, 255, 255)",
+        );
+        expect(await hero.evaluate((el) => getComputedStyle(el).minHeight)).toBe(
+          width >= 1024 ? "448px" : "0px",
+        );
+        await expect(
+          hero.locator(
+            route === "/" ? '[data-hero-band="data"]' : '[data-hero-graphic="suppliesFlatlay"]',
+          ),
+        ).toHaveAttribute("aria-hidden", "true");
         if (route !== "/") {
           await page.getByText("Explore the illustrative portal concept", { exact: true }).click();
           await page

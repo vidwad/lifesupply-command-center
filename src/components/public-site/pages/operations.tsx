@@ -3,6 +3,7 @@ import { ChevronDown, ExternalLink } from "lucide-react";
 
 import { ActionLink } from "@/components/public-site/action-link";
 import { CategoryExplorer, type ExplorerItem } from "@/components/public-site/category-explorer";
+import { GraphicBackdrop } from "@/components/public-site/graphic-backdrop";
 import { LifeSupplyLayout } from "@/components/public-site/lifesupply-layout";
 import {
   Container,
@@ -96,7 +97,6 @@ export function StoreProfile({ record }: { record: BrandRecord }) {
 /** Five primary jobs, retaining all historical fragments as visible targets. */
 export function MedicalSupplySolutionsPage() {
   const { hub } = LIFE_SUPPLY_CONTENT.businesses;
-  const hero = getGraphic("suppliesFlatlay");
   const stores = OPERATING_BRANDS.filter((record) =>
     STORE_KEYS.includes(record.key as OperatingBrandKey),
   );
@@ -123,24 +123,14 @@ export function MedicalSupplySolutionsPage() {
   return (
     <LifeSupplyLayout>
       <PublicHero
-        treatment="editorial"
         eyebrow={hub.eyebrow}
         title={hub.title}
         description={hub.description}
-        media={
-          <Image
-            src={hero.src}
-            alt={hero.alt}
-            fill
-            priority
-            sizes="(min-width: 1024px) 45vw, 100vw"
-            className="object-cover object-[80%_50%]"
-          />
-        }
+        media={<GraphicBackdrop graphic="suppliesFlatlay" position="80% 50%" />}
         actions={
           <>
             <PrimaryAction href="#categories">{hub.actions.categories}</PrimaryAction>
-            <SecondaryAction href="#stores" tone="onLight">
+            <SecondaryAction href="#stores" tone="onDark">
               {hub.actions.stores}
             </SecondaryAction>
           </>

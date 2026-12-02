@@ -20,7 +20,9 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { GraphicBackdrop } from "@/components/public-site/graphic-backdrop";
 import { PublicHero } from "@/components/public-site/lifesupply-primitives";
+import { HeroBackdrop } from "@/components/public-site/parallax-band";
 import { PortalConcept } from "@/components/public-site/portal-concept";
 import { SupplierMarquee } from "@/components/public-site/supplier-marquee";
 import { ACTIONS } from "@/lib/public-site/actions";
@@ -460,6 +462,77 @@ describe("brand tokens", () => {
     expect(declarations(".lsh-eyebrow")).toContain("font-family: var(--lsh-display-font)");
     expect(declarations(".lsh-eyebrow")).toContain("text-transform: uppercase");
     expect(declarations(".lsh-action")).toContain("min-height: 44px");
+  });
+
+  it("keeps active Home and Medical heroes dark, image-backed and server-readable", () => {
+    // The owner retained the original registered imagery and dark treatment,
+    // not the dormant editorial column, while keeping the enterprise copy.
+    expect(pages()).not.toMatch(/treatment\s*=\s*["']editorial["']/);
+    const heroes = [
+      {
+        name: "LifeSupplyHome",
+        source: stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`)),
+        backdrop: 'media={<HeroBackdrop band="data" prominence="full" position="72% 50%" />}',
+        marker: 'data-hero-band="data"',
+        position: "72% 50%",
+        size: "home" as const,
+        scrim: "light" as const,
+        copy: homepage,
+        copySource: "homepage",
+        media: createElement(HeroBackdrop, {
+          band: "data",
+          prominence: "full",
+          position: "72% 50%",
+        }),
+      },
+      {
+        name: "MedicalSupplySolutionsPage",
+        source: stripComments(read(`${PUBLIC_DIR}/pages/operations.tsx`)),
+        backdrop: 'media={<GraphicBackdrop graphic="suppliesFlatlay" position="80% 50%" />}',
+        marker: 'data-hero-graphic="suppliesFlatlay"',
+        position: "80% 50%",
+        size: "page" as const,
+        scrim: "standard" as const,
+        copy: businesses.hub,
+        copySource: "hub",
+        media: createElement(GraphicBackdrop, { graphic: "suppliesFlatlay", position: "80% 50%" }),
+      },
+    ];
+    for (const hero of heroes) {
+      const source = bodyOf(hero.source, hero.name);
+      expect(source, hero.name).toContain(hero.backdrop);
+      expect(source, hero.name).toContain(`title={${hero.copySource}.title}`);
+      expect(source, hero.name).toContain(`description={${hero.copySource}.description}`);
+      if (hero.scrim === "light") expect(source, hero.name).toContain('scrim="light"');
+      const markup = renderToStaticMarkup(
+        createElement(PublicHero, {
+          eyebrow: hero.copy.eyebrow,
+          title: hero.copy.title,
+          description: hero.copy.description,
+          size: hero.size,
+          scrim: hero.scrim,
+          media: hero.media,
+        }),
+      );
+      expect(markup, hero.name).toMatch(/<section\b[^>]*data-public-hero/);
+      expect(markup, hero.name).toContain("bg-[var(--lsh-ink)]");
+      expect(markup, hero.name).toContain("text-white");
+      expect(markup, hero.name).toContain("linear-gradient(105deg,rgba(0,0,0,");
+      expect(markup, hero.name).not.toContain("data-editorial-hero");
+      expect(markup, hero.name).toContain(hero.marker);
+      expect(markup, hero.name).toContain(`object-position:${hero.position}`);
+      expect(markup, hero.name).toMatch(/<div aria-hidden="true"[^>]*data-hero-(?:band|graphic)=/);
+      expect(markup, hero.name).toMatch(/<img\b[^>]*alt=""/);
+      expect(markup.indexOf(hero.marker), hero.name).toBeLessThan(markup.indexOf("<h1"));
+      expect(markup.match(/<h1\b/g), hero.name).toHaveLength(1);
+      expect(markup, hero.name).toContain(hero.copy.title);
+      for (const paragraph of typeof hero.copy.description === "string"
+        ? [hero.copy.description]
+        : hero.copy.description) {
+        expect(markup, hero.name).toContain(paragraph);
+      }
+      expect(markup, hero.name).not.toMatch(/opacity:0(?:[;"\s])|visibility:hidden/);
+    }
   });
 
   it("keeps editorial heroes compact and server-readable, with illustrative media separate from the title", () => {
@@ -2177,11 +2250,12 @@ describe("restructure of 2026-09-08: sections, redirects, leadership, and Pharma
     // from the registry, never a path literal. The warehouse band moved to
     // the homepage with the operating-base section.
     expect(page).toContain('media={<GraphicBackdrop graphic="aboutMedtech" position="62% 50%" />}');
-    // Home uses an existing registered still life in a separate editorial
-    // column, with no warehouse/history band or documentary-photo claim.
-    expect(home).toContain('getGraphic("brandLifeSupply")');
-    expect(home).toContain('treatment="editorial"');
-    expect(home).not.toContain("<HeroBackdrop");
+    // Home retains its original registered hero photograph, not a separate
+    // editorial still life; the removed warehouse/history section stays gone.
+    expect(home).toContain(
+      'media={<HeroBackdrop band="data" prominence="full" position="72% 50%" />}',
+    );
+    expect(home).not.toContain('treatment="editorial"');
     expect(home).not.toContain("<OperatingBaseBand");
     expect((page.match(/<ParallaxBand\b/g) ?? []).length).toBe(1);
     expect(page).toMatch(

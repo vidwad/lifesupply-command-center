@@ -1,4 +1,3 @@
-import Image from "next/image";
 import Link from "next/link";
 
 import { ActionLink } from "@/components/public-site/action-link";
@@ -10,8 +9,8 @@ import {
   PublicHero,
   SectionHeading,
 } from "@/components/public-site/lifesupply-primitives";
+import { HeroBackdrop } from "@/components/public-site/parallax-band";
 import type { ActionKey } from "@/lib/public-site/actions";
-import { getGraphic } from "@/lib/public-site/graphics";
 import { LIFE_SUPPLY_CONTENT } from "@/lib/public-site/lifesupply-content";
 import { METABOLIC_ROUTES, PHARMACY_ROUTES } from "@/lib/public-site/routes";
 
@@ -23,29 +22,19 @@ const DEVELOPING_ROUTES = {
 /** Approved enterprise slice: operating businesses first, detailed history on About. */
 export function LifeSupplyHome() {
   const { homepage, about } = LIFE_SUPPLY_CONTENT;
-  const hero = getGraphic("brandLifeSupply");
   return (
     <LifeSupplyLayout>
       <PublicHero
-        treatment="editorial"
         size="home"
         eyebrow={homepage.eyebrow}
         title={homepage.title}
         description={homepage.description}
-        media={
-          <Image
-            src={hero.src}
-            alt={hero.alt}
-            fill
-            priority
-            sizes="(min-width: 1024px) 45vw, 100vw"
-            className="object-cover"
-          />
-        }
+        media={<HeroBackdrop band="data" prominence="full" position="72% 50%" />}
+        scrim="light"
         actions={
           <>
             <ActionLink action="home_businesses" />
-            <ActionLink action="investor_information" variant="onLight">
+            <ActionLink action="investor_information" variant="onDark">
               Investor information
             </ActionLink>
           </>

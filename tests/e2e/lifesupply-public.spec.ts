@@ -127,15 +127,19 @@ test.describe("LifeSupply public site", () => {
     await expect.poll(async () => (await header.boundingBox())?.y ?? -1, { timeout: 8000 }).toBe(0);
   });
 
-  test("carries an illustrative still life in a separate editorial hero column, decoded without footage", async ({
+  test("retains the original dark photograph-backed hero, decoded without footage", async ({
     page,
   }) => {
     await page.goto("/");
     await expect(page.locator("video")).toHaveCount(0);
-    const hero = page.locator("[data-editorial-hero]");
+    const hero = page.locator("[data-public-hero]");
     await expect(hero).toHaveCount(1);
-    const image = hero.locator("img");
-    await expect(image).toHaveAttribute("alt", /.+/);
+    await expect(hero.locator("h1")).toHaveCount(1);
+    await expect(page.locator("[data-editorial-hero]")).toHaveCount(0);
+    const backdrop = hero.locator('[data-hero-band="data"]');
+    await expect(backdrop).toHaveAttribute("aria-hidden", "true");
+    const image = backdrop.locator("img");
+    await expect(image).toHaveAttribute("alt", "");
     await expect
       .poll(() => image.evaluate((img) => (img as HTMLImageElement).naturalWidth), {
         timeout: 10000,
@@ -360,7 +364,7 @@ test.describe("LifeSupply public site", () => {
     expect(Math.abs(stillAfter - stillBefore)).toBeLessThan(0.5);
   });
 
-  test("keeps the editorial still image and content static under reduced motion", async ({
+  test("keeps the dark hero photograph and content static under reduced motion", async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -368,7 +372,10 @@ test.describe("LifeSupply public site", () => {
     await expect(page.locator("video")).toHaveCount(0);
     // The hero is a still photograph for everyone since 2026-09-12, so there
     // is nothing left here for reduced motion to turn off.
-    await expect(page.locator("[data-editorial-hero] img")).toHaveCount(1);
+    const image = page.locator('[data-hero-band="data"] img');
+    await expect(image).toHaveCount(1);
+    expect(await image.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+    expect(await image.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
     // Reveal animations collapse too: a section far below the fold is fully
     // opaque without scrolling to it. The nearest ancestor carrying an inline
     // style is the motion wrapper; with reduced motion there is none.
