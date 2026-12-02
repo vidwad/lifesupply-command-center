@@ -26,6 +26,8 @@ import {
 
 export type ActionKey =
   | "explore_businesses"
+  | "home_businesses"
+  | "market_context_section"
   | "about_group"
   | "plan_clinic"
   | "equipment_quote"
@@ -136,6 +138,22 @@ export const ACTIONS: Record<ActionKey, ActionRecord> = {
     label: "Explore medical supply solutions",
     intent: "navigation",
     destination: internal(LIFE_SUPPLY_ROUTES.operations),
+    ownerChannel: null,
+    verifiedAt: null,
+  },
+  home_businesses: {
+    key: "home_businesses",
+    label: "Explore our businesses",
+    intent: "navigation",
+    destination: internal(sectionRoute(LIFE_SUPPLY_ROUTES.home, "businesses")),
+    ownerChannel: null,
+    verifiedAt: null,
+  },
+  market_context_section: {
+    key: "market_context_section",
+    label: "Explore market context in Investor Relations",
+    intent: "navigation",
+    destination: internal(sectionRoute(LIFE_SUPPLY_ROUTES.investorRelations, "market-demand")),
     ownerChannel: null,
     verifiedAt: null,
   },

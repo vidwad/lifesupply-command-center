@@ -4,13 +4,14 @@ import { ArrowRight, ExternalLink, Mail } from "lucide-react";
 import { getAction, actionHref, type ActionKey } from "@/lib/public-site/actions";
 import { actionMeasurement } from "@/lib/public-site/measurement";
 
-const BASE = "lsh-display inline-flex items-center gap-2 px-5 py-3 text-[11px] transition-colors";
+const BASE =
+  "lsh-action inline-flex items-center justify-center gap-2 px-5 py-3 text-sm transition-colors";
 
 const VARIANTS = {
   primary: `${BASE} lsh-primary-action`,
   onDark: `${BASE} border border-white/45 text-white hover:border-white hover:bg-white hover:text-black`,
   onLight: `${BASE} border border-[var(--lsh-rule-strong)] text-[var(--lsh-charcoal)] hover:border-black hover:bg-black hover:text-white`,
-  text: "lsh-display inline-flex items-center gap-2 text-[11px] text-[var(--lsh-brand-red)] transition-colors hover:text-[var(--lsh-red-hover)]",
+  text: "lsh-action inline-flex items-center gap-2 text-sm text-[var(--lsh-brand-red)] transition-colors hover:text-[var(--lsh-red-hover)]",
 } as const;
 
 /**

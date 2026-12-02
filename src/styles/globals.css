@@ -169,6 +169,7 @@
     --lsh-charcoal: #1d1d1d;
     --lsh-paper: #ffffff;
     --lsh-surface: #f1f1f1; /* one step lighter than the legacy #f0f0f0 so brand-red eyebrows clear 4.5:1 (Stage 9) */
+    --lsh-warm: #f6f6f3;
     --lsh-muted: #5f5f5f;
     /* Hairlines between editorial panels and card borders. */
     --lsh-rule: #d6d6d6;
@@ -185,17 +186,69 @@
 
   .lsh-shell h1,
   .lsh-shell h2,
-  .lsh-shell h3 {
-    font-family: var(--lsh-display-font);
-    font-weight: 700;
-    letter-spacing: 0.01em;
+  .lsh-shell h3,
+  .lsh-shell h4 {
+    font-family: var(--lsh-body-font);
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    text-transform: none;
   }
 
   .lsh-display {
+    font-family: var(--lsh-body-font);
+    font-weight: 500;
+    letter-spacing: 0;
+    text-transform: none;
+  }
+
+  .lsh-eyebrow {
     font-family: var(--lsh-display-font);
     font-weight: 700;
-    letter-spacing: 0.045em;
+    letter-spacing: 0.08em;
     text-transform: uppercase;
+  }
+
+  .lsh-action {
+    min-height: 44px;
+    font-family: var(--lsh-body-font);
+    font-weight: 500;
+    line-height: 1.4;
+    text-transform: none;
+    transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .lsh-action:active {
+    transform: scale(0.98);
+  }
+
+  .lsh-editorial-hero {
+    border-bottom: 1px solid var(--lsh-rule);
+    background: var(--lsh-warm);
+  }
+
+  .lsh-editorial-title {
+    max-width: 12em;
+    font-size: clamp(2.25rem, 4.5vw, 3.75rem);
+    line-height: 1.1;
+    text-wrap: balance;
+  }
+
+  .lsh-section {
+    padding-block: clamp(3rem, 6vw, 5rem);
+  }
+
+  .lsh-proof-value {
+    font-size: clamp(2.25rem, 4vw, 3.5rem);
+    font-weight: 600;
+    letter-spacing: -0.035em;
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Images on the refreshed pages are illustrative, not perpetual motion. */
+  .lsh-shell [data-editorial-hero] img {
+    animation: none;
+    transform: none;
   }
 
   /*
@@ -935,7 +988,7 @@
   }
 
   /* Keyboard focus: a red ring, visible on paper, surface, and ink. */
-  .lsh-shell :is(a, button):focus-visible {
+  .lsh-shell :is(a, button, summary, [role="tabpanel"]):focus-visible {
     outline: 3px solid var(--lsh-brand-red);
     outline-offset: 3px;
   }
@@ -965,6 +1018,20 @@
     background: var(--lsh-red-hover);
   }
 
+  .lsh-shell [data-supplier-marquee] img {
+    max-width: 100%;
+    object-fit: contain;
+  }
+
+  .lsh-shell [data-portal-concept]:not([data-enhanced]) [role="tabpanel"] {
+    display: grid;
+    margin-top: 1.25rem;
+  }
+
+  .lsh-shell [data-portal-concept]:not([data-enhanced]) [data-portal-controls] {
+    display: none;
+  }
+
   /*
    * Hover elevation for editorial cards. The colour/shadow feedback is not
    * motion, so it stays on under prefers-reduced-motion; only the lift itself
@@ -977,16 +1044,11 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
-    .lsh-graphic-backdrop-image {
-      animation: lsh-hero-graphic-breathe 24s ease-in-out infinite alternate;
-    }
-
     /* The Connected Care connectors appear once, and never move afterwards. */
     .lsh-cc-lines {
       animation: lsh-cc-reveal 0.9s ease-out both;
     }
 
-    .lsh-graphic-backdrop-accent,
     .lsh-storefront-category-rule {
       animation: lsh-editorial-rule-travel 7s cubic-bezier(0.23, 1, 0.32, 1) infinite alternate;
     }
@@ -1133,62 +1195,6 @@
   }
 
   /*
-   * The footer brand band (2026-09-13). The belt holds the logo list twice
-   * and travels half its own width, so the second copy takes over exactly
-   * where the first leaves off and the loop has no seam. That only happens
-   * under a no-preference motion setting: otherwise the copy is not shown at
-   * all, the belt is as wide as the band, and the single list wraps into
-   * rows. A pointer or keyboard focus on the band pauses it.
-   */
-  .lsh-marquee-belt {
-    width: 100%;
-  }
-
-  /* The track's display is set here rather than by a utility class, so the
-     copy below can actually be hidden: a utility would win the cascade. */
-  .lsh-marquee-track {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    row-gap: 1.5rem;
-  }
-
-  .lsh-marquee-copy {
-    display: none;
-  }
-
-  @media (prefers-reduced-motion: no-preference) {
-    .lsh-marquee-belt {
-      width: max-content;
-      animation: lsh-marquee 90s linear infinite;
-      will-change: transform;
-    }
-
-    .lsh-marquee-track {
-      flex-wrap: nowrap;
-      flex-shrink: 0;
-    }
-
-    .lsh-marquee-copy {
-      display: flex;
-    }
-
-    .lsh-marquee:hover .lsh-marquee-belt,
-    .lsh-marquee:focus-within .lsh-marquee-belt {
-      animation-play-state: paused;
-    }
-  }
-
-  @keyframes lsh-marquee {
-    from {
-      transform: translate3d(0, 0, 0);
-    }
-    to {
-      transform: translate3d(-50%, 0, 0);
-    }
-  }
-
-  /*
    * Horizontal sub-menu row (2026-10-11, owner direction). Below the large
    * breakpoint a row of short labels (the in-page navigation, the category
    * filter chips, the portal demo's switch and tabs) scrolls sideways in one
@@ -1313,6 +1319,10 @@
     .lsh-shell *::after {
       scroll-behavior: auto !important;
       transition-duration: 0.01ms !important;
+    }
+
+    .lsh-action:active {
+      transform: none;
     }
   }
 }

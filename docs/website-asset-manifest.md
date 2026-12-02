@@ -108,3 +108,13 @@ Since 2026-09-11 every page hero carries a conceptual graphic from the registry 
 | --- | --- | --- |
 | `graphics/diagrams/pharmacy-care-pathway.jpg` | 2026-09-09 | A generated raster whose text was pixels; replaced by the typeset care-pathway component |
 | `lifesupply-portfolio-lockup.png`, `operations-timeline.jpg` | 2026-09-08 | Named brands that are no longer operational, and rendered figures as pixels. Moved to `docs/website-development/legacy-assets/` |
+
+## Enterprise frontend slice 1 — December 2, 2026
+
+This entry supersedes earlier placement descriptions for Home, Medical Supplies, the supplier band and the shared graphic-hero motion. No new image binaries were added. Existing registry dimensions, conceptual alt text and provenance remain authoritative.
+
+Home now uses `brandLifeSupply` (`graphics/brands/lifesupply-greyscale-v1.jpg`) in a separate editorial media column. Medical Supplies uses `suppliesFlatlay` in the same treatment. They illustrate the business/category, not owned facilities, stocked products or operational performance. Home's four compact business cards retain the existing images, except Balkowitsch uses the registered `balkowitschProducts` still life rather than the synthetic packing-person image; Medical's store profiles use that same product illustration.
+
+The captioned legacy Home introduction and old hero/media assets remain archived in the repository but are not rendered on Home. Medical's audience photographs and portal-monitor render remain registered but are not needed in the simplified page. The portal demo is now inside a native disclosure; with JavaScript disabled its three text panels stack after opening the disclosure. The demographic chart is rendered on Investors only, with a registered link from Medical's preserved `#market` target.
+
+The shared supplier band displays a static six-mark selection from the existing 29-mark registry, once each, under the unchanged “Brands carried across our stores” label. The other assets remain registered. No partner or customer endorsement is implied. Perpetual shared graphic-hero breathing and moving marquee-belt styles were removed. Existing real clinic photographs, leadership portraits, About video and other owned-page media were not replaced.

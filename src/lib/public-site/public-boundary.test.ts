@@ -9,14 +9,24 @@
  * type check. These assert them against the shipped source so a future
  * styling PR cannot loosen them without a deliberate edit here.
  *
- * There is no DOM test environment in this repository, so these scan source
- * rather than render — the same approach the pricing canaries use.
+ * There is no DOM test environment in this repository, so most canaries scan
+ * source — the same approach the pricing canaries use. Server-rendered hero,
+ * portal and supplier markup also verifies the no-JavaScript presentation.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
+import { PublicHero } from "@/components/public-site/lifesupply-primitives";
+import { PortalConcept } from "@/components/public-site/portal-concept";
+import { SupplierMarquee } from "@/components/public-site/supplier-marquee";
+import { ACTIONS } from "@/lib/public-site/actions";
+import { businesses } from "@/lib/public-site/content/businesses";
+import { homepage } from "@/lib/public-site/content/home";
+import { SUPPLIER_LOGOS } from "@/lib/public-site/supplier-logos";
 import {
   CONSOLIDATED_ROUTES,
   LIFE_SUPPLY_ROUTES,
@@ -431,6 +441,54 @@ describe("brand tokens", () => {
       expect(shell, token).toContain(token);
     }
   });
+
+  it("shares sentence-case body typography for headings and actions, with display labels reserved for eyebrows", () => {
+    const css = read(CSS);
+    const declarations = (selector: string) => {
+      const start = css.indexOf(`${selector} {`);
+      expect(start, selector).toBeGreaterThan(-1);
+      return css.slice(start, css.indexOf("}", start));
+    };
+    for (const selector of [".lsh-shell h4", ".lsh-display", ".lsh-action"]) {
+      const block = declarations(selector);
+      expect(block, selector).toContain("font-family: var(--lsh-body-font)");
+      expect(block, selector).toContain("text-transform: none");
+    }
+    expect(css).toMatch(
+      /\.lsh-shell h1,\s*\.lsh-shell h2,\s*\.lsh-shell h3,\s*\.lsh-shell h4\s*\{/,
+    );
+    expect(declarations(".lsh-eyebrow")).toContain("font-family: var(--lsh-display-font)");
+    expect(declarations(".lsh-eyebrow")).toContain("text-transform: uppercase");
+    expect(declarations(".lsh-action")).toContain("min-height: 44px");
+  });
+
+  it("keeps editorial heroes compact and server-readable, with illustrative media separate from the title", () => {
+    const source = bodyOf(primitives(), "PublicHero");
+    const editorial = source.slice(
+      source.indexOf('if (treatment === "editorial")'),
+      source.indexOf("\n  return (", source.indexOf('if (treatment === "editorial")')),
+    );
+    expect(editorial).toContain("lg:grid-cols-[1.15fr_0.85fr]");
+    expect(editorial).toContain("aspect-[16/7]");
+    expect(editorial).toContain("lg:aspect-[4/5]");
+    expect(source).not.toMatch(/min-h-\[(?:100|90|95)(?:dvh|svh|vh)\]|min-h-screen/);
+    expect(editorial).not.toMatch(/<Reveal|<Stagger|<motion\.|opacity-0|useEffect/);
+    const markup = renderToStaticMarkup(
+      createElement(PublicHero, {
+        treatment: "editorial",
+        eyebrow: "Group",
+        title: homepage.title,
+        description: homepage.description,
+        media: createElement("span", { "data-test-media": true }, "Illustrative media"),
+      }),
+    );
+    expect(markup).toContain(homepage.title);
+    expect(markup).toContain(homepage.description);
+    expect(markup.indexOf("data-test-media")).toBeGreaterThan(markup.indexOf("</h1>"));
+    expect(read(CSS)).toMatch(
+      /\.lsh-shell \[data-editorial-hero\] img\s*\{[^}]*animation: none;[^}]*transform: none;/,
+    );
+  });
 });
 
 describe("motion and focus", () => {
@@ -462,9 +520,10 @@ describe("motion and focus", () => {
 
   it("gives keyboard focus a visible ring, including on red surfaces", () => {
     const source = css();
-    expect(source).toContain(".lsh-shell :is(a, button):focus-visible");
+    // Native disclosures and enhanced portal panels join the link/button ring.
+    expect(source).toContain('.lsh-shell :is(a, button, summary, [role="tabpanel"]):focus-visible');
     expect(source).toMatch(
-      /\.lsh-primary-action[^{]*:focus-visible[\s\S]*?box-shadow: 0 0 0 6px var\(--lsh-brand-red\)/,
+      /\.lsh-shell :is\(\.lsh-primary-action, \.lsh-on-red a, \.lsh-on-red button\):focus-visible\s*\{[^}]*outline: 3px solid var\(--lsh-paper\);[^}]*box-shadow: 0 0 0 6px var\(--lsh-brand-red\)/,
     );
   });
 });
@@ -512,7 +571,7 @@ describe("document structure", () => {
     expect(code).toContain("motion-reduce:after:transition-none");
     // Active: a short bar under the first letters; inactive: none.
     expect(code).toContain('"text-white after:w-5"');
-    expect(code).toContain('"text-white/75 after:w-0 hover:text-white"');
+    expect(code).toContain('"text-white/85 after:w-0 hover:text-white"');
   });
 
   it("carries no Investor information button in the header or the panel (product owner, 2026-09-09)", () => {
@@ -533,9 +592,19 @@ describe("document structure", () => {
     expect(heroes).toBe(exportedPages);
     expect(pageSource).not.toContain("<h1");
     expect(layout()).not.toContain("<h1");
-    // The heading element lives in PublicHero, written once, as a plain h1
-    // (round four, change 2). No page and no other primitive may render one.
-    expect((primitives().match(/<h1\b/g) ?? []).length).toBe(1);
+    // Editorial and legacy treatments are exclusive branches of PublicHero;
+    // count the rendered landmark, not the number of h1 literals in its source.
+    const heroSource = bodyOf(primitives(), "PublicHero");
+    expect(primitives().replace(heroSource, "")).not.toContain("<h1");
+    for (const treatment of ["default", "editorial"] as const) {
+      for (const size of ["home", "page"] as const) {
+        const markup = renderToStaticMarkup(
+          createElement(PublicHero, { eyebrow: "Group", title: "Public page", treatment, size }),
+        );
+        expect(markup.match(/<h1\b/g), `${treatment}/${size}`).toHaveLength(1);
+        expect(markup).toContain("Public page</h1>");
+      }
+    }
     expect(motionPrimitives()).not.toContain("<motion.h1");
   });
 
@@ -1602,28 +1671,77 @@ describe("Stage 2 registries and navigation", () => {
     }
   });
 
+  it("renders static homepage proof with group-wide product scope and cumulative customer scope", () => {
+    const source = stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`));
+    expect(source).not.toMatch(/CountUp|useInView|IntersectionObserver|requestAnimationFrame/);
+    expect((source.match(/homepage\.publicMetrics\.map/g) ?? []).length).toBe(1);
+    expect(source).toMatch(
+      /<dl\b[\s\S]*?homepage\.publicMetrics\.map[\s\S]*?<dt\b[^>]*>\{metric\.label\}<\/dt>[\s\S]*?<dd\b[\s\S]*?\{metric\.value\}[\s\S]*?\{metric\.unit\}[\s\S]*?<\/dl>/,
+    );
+    expect(homepage.publicMetrics).toEqual([
+      { value: "25+", unit: "years", label: "Operating history across the group’s businesses." },
+      { value: "50,000+", unit: "products", label: "Reported product range across the group." },
+      {
+        value: "1M+",
+        unit: "customers served",
+        label: "Cumulative customers served since inception.",
+      },
+    ]);
+    // If the hero later mentions a figure, the approved metric scope must
+    // travel with it rather than attributing the group's catalogue to one store.
+    const heroCopy = `${homepage.title} ${homepage.description}`;
+    if (/50,000|product range|catalogue/i.test(heroCopy))
+      expect(heroCopy).toMatch(/group|businesses/i);
+    if (/1M\+|million customers/i.test(heroCopy))
+      expect(heroCopy).toMatch(/cumulative|since inception/i);
+    expect(heroCopy).not.toMatch(/(?:active|current|existing) customers/i);
+    expect(read(CSS)).toMatch(/\.lsh-proof-value\s*\{[^}]*font-variant-numeric: tabular-nums;/);
+  });
+
+  it("routes the new Home and market pointers directly to published owning fragments", () => {
+    expect(ACTIONS.home_businesses.destination).toEqual({
+      kind: "internal",
+      path: "/#businesses",
+    });
+    expect(ACTIONS.market_context_section.destination).toEqual({
+      kind: "internal",
+      path: "/investor-relations/#market-demand",
+    });
+    expect(SECTION_ANCHORS[LIFE_SUPPLY_ROUTES.home]).toContain("businesses");
+    expect(SECTION_ANCHORS[LIFE_SUPPLY_ROUTES.investorRelations]).toContain("market-demand");
+  });
+
   it("builds the Home and About contracts from the content model and the brand registry", () => {
     const source = pages();
-    // One brand grid since 2026-09-11: the homepage's. About ends on the team.
-    expect((source.match(/<BrandGrid \/>/g) ?? []).length).toBe(1);
-    // The homepage order the product owner set on 2026-09-11, and the About
-    // sections it shares through `about-sections.tsx`.
+    // Enterprise slice 1 supersedes the long Home sequence, not the four
+    // brands, approved history, development statuses or destinations.
+    expect((source.match(/<BrandGrid\b/g) ?? []).length).toBe(1);
     const home = stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`));
-    for (const block of [
-      "homepage.whoWeAre.panels.map",
-      "homepage.operatingContext",
+    const sequence = [
+      "<PublicHero",
       "homepage.publicMetrics.map",
-      "<FootprintAndMilestones />",
-      "<OperatingBaseBand />",
-      "<BrandGrid />",
-      "<GrowthDirection />",
-      "<DevelopingOpportunities />",
+      "<BrandGrid compact",
+      "homepage.audiences.items.map",
+      "homepage.direction",
+      "about.developing.items.map",
       "homepage.closing",
-    ]) {
+    ];
+    for (const [index, block] of sequence.entries()) {
       expect(home, block).toContain(block);
+      if (index > 0)
+        expect(home.indexOf(block), block).toBeGreaterThan(home.indexOf(sequence[index - 1]!));
     }
     for (const gone of [
-      "homepage.audiences",
+      "homepage.whoWeAre",
+      "homepage.whoWeDo",
+      "homepage.operatingContext",
+      "<SectionVideo",
+      "<FootprintAndMilestones",
+      "<OperatingBaseBand",
+      "<GrowthDirection",
+      "<DevelopingOpportunities",
+      "<ParallaxBand",
+      "contact.channels",
       "homepage.introduction",
       "clinicLifecycle",
       "homepage.metabolic",
@@ -1663,9 +1781,12 @@ describe("Stage 2 registries and navigation", () => {
     for (const gone of ["<TeamIntro />", "<Leadership />", "<BoardOfDirectors />"]) {
       expect(about, gone).not.toContain(gone);
     }
-    // Primary actions are registry keys rendered through ActionLink.
-    expect(source).toContain('<ActionLink action="explore_businesses"');
-    // The consultation action reaches the homepage lifecycle through the content model.
+    // The hero's primary action lands on the brand grid; all business and
+    // inquiry destinations still resolve through the approved registries.
+    expect(home).toContain('<ActionLink action="home_businesses"');
+    expect(home).toContain('id="businesses"');
+    expect(home).toContain('action="contact_directory"');
+    expect(home).toContain("action={item.action as ActionKey}");
     expect(content()).toContain('action: "plan_clinic"');
     expect(source).toContain('<ActionLink action="investor_information"');
   });
@@ -1719,17 +1840,32 @@ describe("Stage 2 registries and navigation", () => {
     const placements = publicComponentFiles().filter((file) => read(file).includes("<BrandImage"));
     expect(placements.length).toBeGreaterThan(0);
     for (const file of placements) {
-      expect(read(file), file).toMatch(/presentation="(square|portrait|landscape)"/);
+      // Compact Home selects a registered landscape crop; legacy placements
+      // retain their registered portrait/square treatments.
+      expect(read(file), file).toMatch(
+        /presentation=(?:"(?:square|portrait|landscape)"|\{compact \? "landscape" : "portrait"\})/,
+      );
     }
+    expect(brandGrid()).toContain('getGraphic("balkowitschProducts")');
+    expect(brandGrid()).toContain('compact && record.key === "balkowitsch"');
     expect(brandImage()).toContain('presentation === "portrait"');
   });
 
   it("keeps the grouped navigation keyboard-operable and the panel hover-free", () => {
     const code = layout();
-    expect(code).toContain("group-focus-within:visible");
+    // CSS focus/hover must not reopen a panel after its state says closed.
+    const menu = bodyOf(code, "NavGroupMenu");
+    expect(menu).not.toMatch(/group-(hover|focus-within):(visible|opacity-100|rotate-180)/);
     expect(code).toContain("aria-expanded={open}");
     expect(code).toMatch(/aria-controls=\{`lsh-menu-\$\{group\.key\}`\}/);
-    expect(code).toContain('if (event.key === "Escape") setOpen(false);');
+    expect(menu).toContain('event.key !== "Escape" || !open');
+    expect(menu).toMatch(/const closePanel = \(\) => \{[^}]*setOpen\(false\)/);
+    expect(menu).toMatch(
+      /event\.key !== "Escape"[\s\S]*?closePanel\(\);[\s\S]*?triggerRef\.current\?\.focus\(\)/,
+    );
+    expect(menu).toMatch(/open \? "visible opacity-100" : "invisible opacity-0/);
+    expect(menu).toContain("hidden={!open}");
+    expect(menu).toContain("inert={!open}");
     // Every dropdown and expanded mobile group opens with the group's own
     // page, named by the page's own label since 2026-09-13 ("Investor Info").
     expect((code.match(/label=\{group\.hubLabel \?\? "Overview"\}/g) ?? []).length).toBe(2);
@@ -1740,10 +1876,11 @@ describe("Stage 2 registries and navigation", () => {
     // one open at a time, the current page's group first; never hover.
     expect(code).toContain("aria-expanded={expandedGroup === group.key}");
     expect(code).toContain("aria-controls={`lsh-mobile-group-${group.key}`}");
-    // Collapsed through the display class, not the attribute: a `grid` utility
-    // outranks the preflight [hidden] rule and would keep the list visible.
+    // Keep the display-class switch as well as semantic hidden/inert: a grid
+    // utility can outrank preflight [hidden], but the closed class cannot.
     expect(code).toMatch(/expandedGroup === group\.key\s*\?\s*"grid[^"]*"\s*:\s*"hidden"/);
-    expect(code).not.toContain("hidden={expandedGroup");
+    expect(code).toContain("hidden={expandedGroup !== group.key}");
+    expect(code).toContain("inert={expandedGroup !== group.key}");
     expect(code).toContain("setExpandedGroup(activeGroup?.key ?? null)");
   });
 });
@@ -1900,9 +2037,9 @@ describe("restructure of 2026-09-08: sections, redirects, leadership, and Pharma
     }
   });
 
-  it("opens the homepage after the hero with the three-panel statement, stated as record, strategy, and ambition", () => {
+  it("retains the record, strategy and ambition copy without restoring the retired homepage panels", () => {
     const home = stripComments(read("src/lib/public-site/content/home.ts"));
-    // Exactly three panels, framed as record, then strategy, then ambition.
+    // Archived panels remain exactly three: record, strategy, then ambition.
     // The eyebrows were rewritten in the product owner's copy pass on
     // 2026-09-11; the framing and its order are the rule, not the wording.
     const whoWeAre = home.slice(home.indexOf("whoWeAre: {"));
@@ -1942,14 +2079,13 @@ describe("restructure of 2026-09-08: sections, redirects, leadership, and Pharma
     ]) {
       expect(home, String(banned)).not.toMatch(banned);
     }
-    // The panels sit between the hero and the red operating-context band.
-    // The program architecture stood between them until 2026-09-12, when the
-    // product owner moved it to About.
+    // Enterprise slice 1 opens with static scoped proof, not the archived
+    // panels or red restatement of the business.
     const page = stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`));
-    expect(page.indexOf("homepage.whoWeAre")).toBeGreaterThan(page.indexOf("<PublicHero"));
-    expect(page.indexOf("homepage.whoWeAre")).toBeLessThan(
-      page.indexOf("homepage.operatingContext"),
-    );
+    expect(page).not.toContain("homepage.whoWeAre");
+    expect(page).not.toContain("homepage.operatingContext");
+    expect(page.indexOf("homepage.publicMetrics.map")).toBeGreaterThan(page.indexOf("<PublicHero"));
+    expect(page.indexOf("homepage.publicMetrics.map")).toBeLessThan(page.indexOf("<BrandGrid"));
   });
 
   it("closes About on the developing opportunities, carries no group or capabilities section, and divides it with decorative legacy bands", () => {
@@ -1973,9 +2109,19 @@ describe("restructure of 2026-09-08: sections, redirects, leadership, and Pharma
     // sections file About and the homepage share.
     const shared = stripComments(read(`${PUBLIC_DIR}/pages/about-sections.tsx`));
     expect(shared).toContain("{about.developing.lead}");
-    expect(stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`))).toContain(
-      "<DevelopingOpportunities />",
-    );
+    const home = stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`));
+    // Home now renders a compact list from the same approved development
+    // records; each status, detail and registry destination must survive.
+    for (const field of [
+      "about.developing.items.map",
+      "{about.developing.note}",
+      "{item.status}",
+      "{item.detail}",
+      "href={DEVELOPING_ROUTES[item.key]}",
+      "aria-label={item.title}",
+    ]) {
+      expect(home, field).toContain(field);
+    }
     // The approved growth-strategy paragraph left this section when it was
     // rewritten on 2026-09-12. It is kept on the record as `growthStrategy`
     // and renders nowhere, so this asserts that rather than its presence in
@@ -2031,11 +2177,12 @@ describe("restructure of 2026-09-08: sections, redirects, leadership, and Pharma
     // from the registry, never a path literal. The warehouse band moved to
     // the homepage with the operating-base section.
     expect(page).toContain('media={<GraphicBackdrop graphic="aboutMedtech" position="62% 50%" />}');
-    // The photograph About used is now the homepage hero, carried at full
-    // density behind the thinner scrim (product owner, 2026-09-12).
-    expect(stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`))).toContain(
-      '<HeroBackdrop band="data" prominence="full" position="72% 50%" />',
-    );
+    // Home uses an existing registered still life in a separate editorial
+    // column, with no warehouse/history band or documentary-photo claim.
+    expect(home).toContain('getGraphic("brandLifeSupply")');
+    expect(home).toContain('treatment="editorial"');
+    expect(home).not.toContain("<HeroBackdrop");
+    expect(home).not.toContain("<OperatingBaseBand");
     expect((page.match(/<ParallaxBand\b/g) ?? []).length).toBe(1);
     expect(page).toMatch(
       /<ParallaxBand\s+band="desk"\s+tone="redLight"\s+eyebrow=\{about\.bands\.desk\.eyebrow\}/,
@@ -2668,6 +2815,7 @@ describe("Stage 7 inquiry capture stays unpublished until its decisions are reco
  */
 describe("website consolidation: sections, redirects and deep links", () => {
   const PAGES_BY_ROUTE: Record<string, string> = {
+    [LIFE_SUPPLY_ROUTES.home]: `${PUBLIC_DIR}/pages/home.tsx`,
     [LIFE_SUPPLY_ROUTES.operations]: `${PUBLIC_DIR}/pages/operations.tsx`,
     [STAGE_3_ROUTES.clinicSolutions]: `${PUBLIC_DIR}/pages/clinic-solutions.tsx`,
     [PHARMACY_ROUTES.hub]: `${PUBLIC_DIR}/pages/pharmacy.tsx`,
@@ -2693,15 +2841,20 @@ describe("website consolidation: sections, redirects and deep links", () => {
         // own content, so a reader who follows a redirect lands on the block.
         // The eight pathway anchors come from one mapped component rather
         // than eight literals, so that form counts too.
-        const literal =
-          source.includes(`<AnchoredSection id="${anchor}"`) ||
-          // A store profile on Medical Supply Solutions is an <article> with
-          // its own anchor, inside the stores section (2026-09-12).
-          source.includes(`<article id={anchor}`);
+        // Consolidation can nest a visible target inside its owning section.
+        // It must remain a real container, never an anchor on closed content.
+        const literal = new RegExp(
+          `<(?:AnchoredSection|section|article|div)\\b[^>]*\\bid="${anchor}"`,
+        ).test(source);
         const mapped =
           ((KIT_SLUGS as readonly string[]).includes(anchor) &&
             source.includes("id={kit.slug}") &&
             /metabolic\.kits\.(map|filter)/.test(source)) ||
+          (route === LIFE_SUPPLY_ROUTES.operations &&
+            ["lifesupply", "wellmart-medical", "balkowitsch"].includes(anchor) &&
+            source.includes(`: "${anchor}"`) &&
+            source.includes("id={STORE_ANCHORS[key]}") &&
+            source.includes("<StoreProfile record={record}")) ||
           // The four profile anchors likewise come from one mapped component.
           ((PROFILE_ANCHORS as readonly string[]).includes(anchor) &&
             source.includes("id={profile.anchor}") &&
@@ -2714,6 +2867,29 @@ describe("website consolidation: sections, redirects and deep links", () => {
         }
         expect(literal || mapped, `${route}#${anchor}`).toBe(true);
       }
+    }
+  });
+
+  it("keeps every Medical fragment target outside closed details after consolidation", () => {
+    const source = stripComments(read(`${PUBLIC_DIR}/pages/operations.tsx`));
+    let disclosureDepth = 0;
+    const anchors = new Set<string>();
+    for (const token of source.matchAll(
+      /<details\b|<\/details>|<(?:AnchoredSection|section|article|div)\b[^>]*\bid=(?:"([^"]+)"|\{STORE_ANCHORS\[key\]\})[^>]*>/g,
+    )) {
+      if (token[0].startsWith("<details")) disclosureDepth += 1;
+      else if (token[0] === "</details>") disclosureDepth -= 1;
+      else {
+        expect(disclosureDepth, token[1] ?? "store profile").toBe(0);
+        if (token[1]) anchors.add(token[1]);
+        else
+          for (const anchor of ["lifesupply", "wellmart-medical", "balkowitsch"])
+            anchors.add(anchor);
+      }
+    }
+    expect(disclosureDepth).toBe(0);
+    for (const anchor of SECTION_ANCHORS[LIFE_SUPPLY_ROUTES.operations] ?? []) {
+      expect(anchors.has(anchor), anchor).toBe(true);
     }
   });
 
@@ -2814,8 +2990,11 @@ describe("website consolidation: sections, redirects and deep links", () => {
     expect((layout.match(/aria-expanded=\{/g) ?? []).length).toBeGreaterThanOrEqual(3);
     expect(layout).toContain("aria-controls={`lsh-menu-${group.key}`}");
     expect(layout).toContain("aria-controls={`lsh-mobile-group-${group.key}`}");
-    // Escape closes the desktop panel.
-    expect(layout).toContain('if (event.key === "Escape") setOpen(false)');
+    // Escape closes the actual desktop state and returns focus to its trigger.
+    const desktop = bodyOf(layout, "NavGroupMenu");
+    expect(desktop).toMatch(
+      /event\.key !== "Escape"[\s\S]*?closePanel\(\);[\s\S]*?triggerRef\.current\?\.focus\(\)/,
+    );
     // No `/solutions` route file was created for a menu that is only a menu.
     expect(existsSync(join(ROOT, "src/app/solutions"))).toBe(false);
   });
@@ -2902,14 +3081,59 @@ describe("Medical Supply Solutions as the commercial proposition (2026-09-13)", 
   };
 
   it("states the current-versus-proposed status once, and renders it once", () => {
-    // One clear statement, rendered on the band between the operating
-    // stores and the proposed material; nothing else on the page restates it.
+    // One visible statement introduces the consolidated proposed-tool block,
+    // before any closed capability or portal disclosure. The earlier supply
+    // review retains its own conditional description and separate-terms note.
     const statement = "are proposed capabilities in development";
     expect((content().match(new RegExp(statement, "g")) ?? []).length).toBe(1);
     expect((page().match(/hub\.status\.text/g) ?? []).length).toBe(1);
-    expect(page().indexOf("hub.status.text")).toBeGreaterThan(page().indexOf('id="stores"'));
-    expect(page().indexOf("hub.status.text")).toBeLessThan(
-      page().indexOf('id="professional-buyers"'),
+    const proposed = page().slice(page().indexOf('id="technology"'));
+    expect(proposed.indexOf("hub.status.text")).toBeGreaterThan(-1);
+    expect(proposed.indexOf("hub.status.text")).toBeLessThan(proposed.indexOf("<details"));
+    expect(page()).toContain("description={hub.professional.paragraphs}");
+    expect(page()).toContain("{hub.professional.note}");
+    expect(blockOf("professional")).toContain("looking to develop purchasing arrangements");
+    expect(blockOf("professional")).toContain("must be agreed separately");
+  });
+
+  it("prioritizes five commercial navigation jobs before subordinate development detail", () => {
+    expect(businesses.hub.sections.map((item) => item.href)).toEqual([
+      "#categories",
+      "#stores",
+      "#professional-buyers",
+      "#technology",
+      "#suppliers",
+    ]);
+    const sequence = [
+      'id="categories"',
+      'id="stores"',
+      'id="professional-buyers"',
+      'id="technology"',
+      'id="suppliers"',
+    ];
+    for (const [index, anchor] of sequence.entries()) {
+      expect(page().indexOf(anchor), anchor).toBeGreaterThan(-1);
+      if (index > 0)
+        expect(page().indexOf(anchor), anchor).toBeGreaterThan(
+          page().indexOf(sequence[index - 1]!),
+        );
+    }
+    expect(page()).toContain("<SectionNav items={hub.sections}");
+    const portalSection = page().slice(
+      page().indexOf('id="portals"'),
+      page().indexOf('id="foundation"'),
+    );
+    expect(portalSection.indexOf("{hub.portal.title}")).toBeLessThan(
+      portalSection.indexOf("<details"),
+    );
+    expect(portalSection.indexOf("<PortalConcept")).toBeGreaterThan(
+      portalSection.indexOf("<details"),
+    );
+    expect(portalSection.indexOf("<PortalConcept")).toBeLessThan(
+      portalSection.indexOf("</details>"),
+    );
+    expect(portalSection.indexOf("action={hub.portal.action")).toBeGreaterThan(
+      portalSection.indexOf("</details>"),
     );
   });
 
@@ -2979,6 +3203,15 @@ describe("Medical Supply Solutions as the commercial proposition (2026-09-13)", 
     const projection = market.match(/projection: \{[^}]*\}/)?.[0] ?? "";
     expect(projection).not.toBe("");
     expect(projection).not.toMatch(/value:|\d+(\.\d+)?\s?%/);
+    // The owning Investors page draws the chart. Medical retains the market
+    // fragment and a registered pointer, not a second copy of its figures.
+    expect(page()).not.toContain("<DemographicChart");
+    expect(page()).not.toContain("hub.market.chart");
+    expect(page()).toContain('id="market"');
+    expect(page()).toContain('action="market_context_section"');
+    expect(stripComments(read(`${PUBLIC_DIR}/pages/investors.tsx`))).toContain(
+      "<DemographicChart data={ir.market.chart} />",
+    );
   });
 
   it("resolves every explorer category from the registry, in the document, without a details list on the profiles", () => {
@@ -2999,7 +3232,7 @@ describe("Medical Supply Solutions as the commercial proposition (2026-09-13)", 
     expect(page()).toContain("label={hub.portal.concept.label}");
     expect(portal()).toContain('role="tablist"');
     expect((portal().match(/role="tabpanel"/g) ?? []).length).toBe(3);
-    expect((portal().match(/hidden=\{view !== "/g) ?? []).length).toBe(3);
+    expect((portal().match(/hidden=\{enhanced && view !== "/g) ?? []).length).toBe(3);
     for (const banned of [
       /\$\s?\d/,
       /patient/i,
@@ -3017,32 +3250,105 @@ describe("Medical Supply Solutions as the commercial proposition (2026-09-13)", 
     expect(blockOf("portal")).toContain("would be developed and agreed separately");
   });
 
-  it("closes on three audience-specific actions, with the portal enquiry marked as proposed", () => {
+  it("server-renders all three portal views without inert tab controls in both demonstration sets", () => {
+    for (const demo of ["clinic", "pharmacy"] as const) {
+      const markup = renderToStaticMarkup(
+        createElement(PortalConcept, {
+          demo,
+          ...businesses.hub.portal.concept,
+        }),
+      );
+      expect(markup).not.toContain("data-enhanced=");
+      const panels = [...markup.matchAll(/<div\b[^>]*role="tabpanel"[^>]*>/g)].map(
+        (match) => match[0],
+      );
+      expect(panels, demo).toHaveLength(3);
+      for (const panel of panels) {
+        expect(panel, demo).not.toMatch(/\bhidden(?:=|\s|>)/);
+        expect(panel, demo).not.toMatch(/class="hidden(?:\s|")/);
+        expect(panel, demo).toContain('class="grid');
+      }
+      expect(markup).toMatch(
+        /<div\b[^>]*data-portal-controls="(?:true)?"[^>]*hidden=""[^>]*class="hidden/,
+      );
+      for (const heading of [
+        "Approved catalogue",
+        "Approval queue",
+        "Order history",
+        "Activity",
+        "Spending summary",
+      ]) {
+        expect(markup, `${demo}: ${heading}`).toContain(heading);
+      }
+      expect(markup).toContain(businesses.hub.portal.concept.label);
+      expect(markup).toContain(businesses.hub.portal.concept.note);
+    }
+    expect(portal()).toContain("useSyncExternalStore(");
+    expect(portal()).toContain("const getEnhancedSnapshot = () => true;");
+    expect(portal()).toContain("const getServerEnhancedSnapshot = () => false;");
+    expect(portal()).toContain("data-enhanced={enhanced || undefined}");
+  });
+
+  it("retains keyboard tab selection and focus after the portal is enhanced", () => {
+    const source = portal();
+    for (const key of ["ArrowRight", "ArrowLeft", "Home", "End"])
+      expect(source).toContain(`${key}:`);
+    expect(source).toContain("event.preventDefault()");
+    expect(source).toContain("setView(target)");
+    expect(source).toContain("document.getElementById(`${id}-tab-${target}`)?.focus()");
+    expect(source).toContain("aria-selected={selected}");
+    expect(source).toContain("aria-controls={`${id}-panel-${key}`}");
+    expect(source).toContain("tabIndex={selected ? 0 : -1}");
+    for (const view of ["catalogue", "purchasing", "reporting"]) {
+      expect(source).toContain(`aria-labelledby={\`\${id}-tab-${view}\`}`);
+    }
+    expect((source.match(/tabIndex=\{0\}/g) ?? []).length).toBe(3);
+  });
+
+  it("closes on shop and purchasing actions, with the proposed portal enquiry beside its explanation", () => {
     const closing = blockOf("closing");
     expect(closing).toContain('shopHref: "#stores"');
     expect(closing).toContain('purchasingAction: "institutional_purchasing"');
-    expect(closing).toContain('portalAction: "portal_inquiry"');
-    expect(closing).toContain(
-      "A portal enquiry concerns a proposed capability, not an existing product.",
+    expect(page()).toContain("href={hub.closing.shopHref}");
+    expect(page()).toContain("action={hub.closing.purchasingAction as ActionKey}");
+    expect(page()).not.toContain("hub.closing.portalAction");
+    expect(blockOf("portal")).toContain('action: "portal_inquiry"');
+    expect(blockOf("portal")).toContain("proposed next step");
+    expect(page()).toContain("{hub.portal.paragraphs[0]}");
+    expect(page()).toContain("action={hub.portal.action as ActionKey}");
+    expect(blockOf("portal")).toContain(
+      "No live product, organization, account, or order is shown.",
     );
     const actions = stripComments(read("src/lib/public-site/actions.ts"));
     expect(actions).toContain('"Dedicated supply portal (proposed capability)"');
   });
 });
 
-describe("footer brand band (2026-09-13)", () => {
+describe("static footer brand selection (enterprise slice 1)", () => {
   const marquee = () => stripComments(read(`${PUBLIC_DIR}/supplier-marquee.tsx`));
   const css = () => read("src/styles/globals.css");
 
   it("renders the registry through next/image, announces each brand once, and says carried rather than partners", () => {
     expect(marquee()).toContain('from "next/image"');
     expect(marquee()).not.toMatch(/<img[\s>]/);
-    expect(marquee()).toContain("SUPPLIER_LOGOS.map(");
-    // The looping copy is hidden from assistive technology and its images
-    // carry empty alt text, so a screen reader hears each brand once.
-    expect(marquee()).toContain('aria-hidden={hidden ? "true" : undefined}');
-    expect(marquee()).toContain('alt={hidden ? "" : logo.name}');
-    expect((marquee().match(/<Track/g) ?? []).length).toBe(2);
+    expect(marquee()).toContain("SUPPLIER_LOGOS.slice(0, 6).map(");
+    expect(marquee()).toContain("alt={logo.name}");
+    const markup = renderToStaticMarkup(
+      createElement(SupplierMarquee, {
+        label: "Brands carried across our stores",
+      }),
+    );
+    expect(markup.match(/<li\b/g)).toHaveLength(6);
+    expect(markup.match(/<img\b/g)).toHaveLength(6);
+    for (const logo of SUPPLIER_LOGOS.slice(0, 6)) {
+      const encodedName = logo.name.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+      expect(markup.split(`alt="${encodedName}"`).length - 1, logo.name).toBe(1);
+      expect(marquee()).toContain("width={logo.width}");
+      expect(marquee()).toContain("height={logo.height}");
+    }
+    expect(markup).not.toContain('aria-hidden="true"');
+    expect(marquee()).not.toMatch(/<Track\b|function Track\b/);
+    expect(marquee()).not.toContain("/lsh/logos/");
     // The label is the layout's, and it never claims a partnership.
     expect(layout()).toContain('label="Brands carried across our stores"');
     for (const source of [marquee(), layout()]) {
@@ -3054,19 +3360,19 @@ describe("footer brand band (2026-09-13)", () => {
     expect(footer.indexOf("<SupplierMarquee")).toBeLessThan(footer.indexOf("Operating brands"));
   });
 
-  it("loops by CSS only when motion is welcome, and wraps still otherwise", () => {
-    // The animation lives inside the no-preference query, so a reduced-motion
-    // visitor gets a static, wrapped list and never a hidden second copy.
-    const block = css().slice(css().indexOf(".lsh-marquee-copy"));
-    expect(css()).toMatch(
-      /@media \(prefers-reduced-motion: no-preference\)\s*\{[\s\S]{0,400}\.lsh-marquee-belt\s*\{[^}]*animation: lsh-marquee/,
+  it("reflows the same static selection for every motion preference, without a duplicate belt", () => {
+    expect(marquee()).toContain("grid-cols-3");
+    expect(marquee()).toContain("sm:grid-cols-6");
+    expect(marquee()).toContain("min-w-0");
+    expect(marquee()).toContain("max-w-full");
+    expect(marquee()).not.toMatch(
+      /lsh-marquee-(belt|copy)|animate-|motion\.|useEffect|requestAnimationFrame/,
     );
-    expect(css()).toContain("@keyframes lsh-marquee");
-    expect(css()).toMatch(/\.lsh-marquee-copy\s*\{\s*display: none;/);
-    expect(block).toContain("translate3d(-50%, 0, 0)");
-    // Pauses under the pointer or keyboard focus.
+    expect(css()).not.toMatch(
+      /@keyframes lsh-marquee|animation:\s*lsh-marquee|\.lsh-marquee-(belt|copy)/,
+    );
     expect(css()).toMatch(
-      /\.lsh-marquee:hover \.lsh-marquee-belt,\s*\.lsh-marquee:focus-within \.lsh-marquee-belt\s*\{\s*animation-play-state: paused;/,
+      /\.lsh-shell \[data-supplier-marquee\] img\s*\{[^}]*max-width: 100%;[^}]*object-fit: contain;/,
     );
   });
 });
@@ -3200,10 +3506,11 @@ describe("Connected Care Vision (2026-09-13)", () => {
   });
 });
 
-describe("the homepage section clip (2026-09-14)", () => {
+describe("the archived homepage section clip (enterprise slice 1)", () => {
   // The prior site's home-page video, cut to its first fourteen seconds at
-  // the product owner's direction, plays once beside "Who are we and what we
-  // do" and stops. Silent, decorative, never looped, poster for reduced motion.
+  // the product owner's direction, remains archived with its content record.
+  // It is no longer on active Home; the reusable clip remains silent,
+  // decorative, never looped, with a poster for reduced motion if reused.
   const ASSETS = {
     webm: "public/lsh/video/home-intro.webm",
     mp4: "public/lsh/video/home-intro.mp4",
@@ -3217,10 +3524,13 @@ describe("the homepage section clip (2026-09-14)", () => {
     expect(fileSize(ASSETS.poster)).toBeLessThan(400_000);
     const c = stripComments(read("src/lib/public-site/content/home.ts"));
     for (const rel of Object.values(ASSETS)) expect(c).toContain(`"${rel.replace(/^public/, "")}"`);
-    expect({ width: 1280, height: 720 }).toEqual(jpegSize(ASSETS.poster));
+    expect({
+      width: homepage.whoWeDoVideo.posterWidth,
+      height: homepage.whoWeDoVideo.posterHeight,
+    }).toEqual(jpegSize(ASSETS.poster));
   });
 
-  it("plays once, silently and decoratively, and never from a path literal on the page", () => {
+  it("retains silent one-shot playback and reduced-motion protection but is not rendered on active Home", () => {
     const code = stripComments(read(`${PUBLIC_DIR}/section-video.tsx`));
     expect(code).toContain('aria-hidden="true"');
     expect(code).toMatch(/<video[\s\S]*?\bautoPlay\b[\s\S]*?\bmuted\b[\s\S]*?\bplaysInline\b/);
@@ -3228,7 +3538,8 @@ describe("the homepage section clip (2026-09-14)", () => {
     expect(code).not.toMatch(/\bcontrols\b/);
     expect(code).toContain("prefers-reduced-motion: reduce");
     const page = stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`));
-    expect(page).toContain("<SectionVideo");
+    expect(page).not.toContain("<SectionVideo");
+    expect(page).not.toContain("homepage.whoWeDoVideo");
     expect(page).not.toContain("/lsh/video/");
   });
 });

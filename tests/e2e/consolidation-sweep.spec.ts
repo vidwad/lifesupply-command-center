@@ -167,6 +167,9 @@ test("F. no internal link on any retained page points at a retired address", asy
 });
 
 test("D. no retained page scrolls sideways at 360, 390, 768, 1280 or 1440", async ({ page }) => {
+  // This is 70 real page navigations; preserve the entire route/width sweep
+  // without treating the default 30-second test budget as a layout defect.
+  test.setTimeout(90_000);
   const offenders: string[] = [];
   for (const width of [360, 390, 768, 1280, 1440]) {
     await page.setViewportSize({ width, height: 900 });
