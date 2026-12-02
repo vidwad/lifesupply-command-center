@@ -13,6 +13,7 @@ import {
   SecondaryAction,
   SectionHeading,
 } from "@/components/public-site/lifesupply-primitives";
+import { Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
 import { AnchoredSection } from "@/components/public-site/on-this-page";
 import { PortalConcept } from "@/components/public-site/portal-concept";
 import { SectionNav } from "@/components/public-site/section-nav";
@@ -140,11 +141,13 @@ export function MedicalSupplySolutionsPage() {
 
       <AnchoredSection id="categories" offset="sectionNav" className="lsh-section">
         <Container>
-          <SectionHeading
-            eyebrow={hub.categories.eyebrow}
-            title={hub.categories.title}
-            description={hub.categories.intro}
-          />
+          <Reveal>
+            <SectionHeading
+              eyebrow={hub.categories.eyebrow}
+              title={hub.categories.title}
+              description={hub.categories.intro}
+            />
+          </Reveal>
           <div className="mt-10">
             <CategoryExplorer
               items={explorerItems}
@@ -164,18 +167,20 @@ export function MedicalSupplySolutionsPage() {
         className="lsh-section border-y border-[var(--lsh-rule)] bg-[var(--lsh-warm)]"
       >
         <Container>
-          <SectionHeading
-            eyebrow={hub.stores.eyebrow}
-            title={hub.stores.title}
-            description={hub.stores.intro}
-          />
-          <ul className="mt-10 grid gap-10 md:grid-cols-3 md:gap-8">
+          <Reveal>
+            <SectionHeading
+              eyebrow={hub.stores.eyebrow}
+              title={hub.stores.title}
+              description={hub.stores.intro}
+            />
+          </Reveal>
+          <Stagger as="ul" className="mt-10 grid gap-10 md:grid-cols-3 md:gap-8">
             {stores.map((record) => (
-              <li key={record.key}>
+              <StaggerItem as="li" key={record.key}>
                 <StoreProfile record={record} />
-              </li>
+              </StaggerItem>
             ))}
-          </ul>
+          </Stagger>
           <div
             id="ordering-support"
             className="mt-10 scroll-mt-44 border-t border-[var(--lsh-rule)] pt-7"
@@ -205,7 +210,9 @@ export function MedicalSupplySolutionsPage() {
 
       <AnchoredSection id="customers" offset="sectionNav" className="lsh-section">
         <Container>
-          <SectionHeading eyebrow={hub.customers.eyebrow} title={hub.customers.title} />
+          <Reveal>
+            <SectionHeading eyebrow={hub.customers.eyebrow} title={hub.customers.title} />
+          </Reveal>
           <ul className="mt-8 grid gap-8 md:grid-cols-2">
             {hub.customers.panels.map((panel) => (
               <li key={panel.key} className="border-t border-[var(--lsh-rule)] pt-5">
@@ -233,7 +240,7 @@ export function MedicalSupplySolutionsPage() {
         className="lsh-section border-y border-[var(--lsh-rule)] bg-[var(--lsh-warm)]"
       >
         <Container className="grid gap-8 lg:grid-cols-2 lg:gap-16">
-          <div>
+          <Reveal>
             <SectionHeading
               eyebrow={hub.professional.eyebrow}
               title={hub.professional.title}
@@ -253,7 +260,7 @@ export function MedicalSupplySolutionsPage() {
             <p className="mt-4 text-sm leading-6 text-[var(--lsh-muted)]">
               {hub.professional.note}
             </p>
-          </div>
+          </Reveal>
           <div className="border-l-2 border-[var(--lsh-rule)] pl-6">
             <h3 className="text-xl leading-7">{hub.professional.checklistTitle}</h3>
             <ol className="mt-4 list-decimal space-y-3 pl-5 text-base leading-7 text-[var(--lsh-muted)]">
@@ -267,7 +274,9 @@ export function MedicalSupplySolutionsPage() {
 
       <AnchoredSection id="technology" offset="sectionNav" className="lsh-section">
         <Container>
-          <SectionHeading eyebrow={hub.technology.eyebrow} title={hub.technology.title} />
+          <Reveal>
+            <SectionHeading eyebrow={hub.technology.eyebrow} title={hub.technology.title} />
+          </Reveal>
           <p className="mt-5 max-w-3xl border-l-2 border-[var(--lsh-brand-red)] pl-5 text-base leading-7 text-[var(--lsh-muted)]">
             {hub.status.text}
           </p>
@@ -367,7 +376,7 @@ export function MedicalSupplySolutionsPage() {
 
       <AnchoredSection id="suppliers" offset="sectionNav" className="lsh-section">
         <Container className="grid gap-8 lg:grid-cols-2 lg:gap-16">
-          <div>
+          <Reveal>
             <SectionHeading
               eyebrow={hub.suppliers.eyebrow}
               title={hub.suppliers.title}
@@ -382,7 +391,7 @@ export function MedicalSupplySolutionsPage() {
               {hub.professional.emailNote}
             </p>
             <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">{hub.suppliers.note}</p>
-          </div>
+          </Reveal>
           <div>
             <SupplierProcess title={hub.suppliers.processTitle} steps={hub.suppliers.process} />
             <details className="lsh-disclosure group mt-6 border-t border-[var(--lsh-rule)] pt-4">

@@ -1,5 +1,5 @@
-import Link from "next/link";
-import { ArrowRight, ExternalLink } from "lucide-react";
+import { ChevronDown, ExternalLink } from "lucide-react";
+import Image from "next/image";
 
 import { ActionLink } from "@/components/public-site/action-link";
 import { GraphicBackdrop } from "@/components/public-site/graphic-backdrop";
@@ -10,57 +10,28 @@ import {
   PublicHero,
   SectionHeading,
 } from "@/components/public-site/lifesupply-primitives";
-import { Reveal, SpotlightCard, Stagger, StaggerItem } from "@/components/public-site/motion";
+import { Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
+import { FootprintAndMilestones } from "@/components/public-site/pages/about-sections";
 import {
   LeadershipAndGovernance,
   ProfileDialogs,
 } from "@/components/public-site/pages/team-sections";
-import { ParallaxBand } from "@/components/public-site/parallax-band";
-import { IconBadge } from "@/components/public-site/sections";
 import { VideoEmbed } from "@/components/public-site/video-embed";
-import { iconForTitle } from "@/lib/public-site/icon-map";
+import { getLegacyBand } from "@/lib/public-site/legacy-bands";
 import { LIFE_SUPPLY_CONTENT } from "@/lib/public-site/lifesupply-content";
 import { METABOLIC_ROUTES, PHARMACY_ROUTES } from "@/lib/public-site/routes";
 import { ABOUT_VIDEO, youtubeWatchUrl } from "@/lib/public-site/video";
 
-/**
- * About — `/about-us/`, rewritten on 2026-09-12 at the product owner's
- * direction:
- *
- *   1. Hero — what the group is, and what it is building on that
- *   2. A message from our Chairman & CEO — the company video
- *   3. Our purpose — the mission and the vision
- *   4. Our foundation — the operating history and the reported figures
- *   5. Our operations — what the group does today, business by business
- *   6. "Since inception" — the band, as a pause between now and next
- *   7. Our development priorities — the two supply programs being built
- *   8. Longer-term opportunities — the regulated activities being assessed
- *   9. Our approach to growth — four things the strategy rests on
- *  10. Leadership and governance — one section, each profile a dialog
- *  11. Connect with LifeSupply
- *
- * The page tells the operating business first, then separates what is being
- * built from what is only being assessed. Each boundary is stated once,
- * beside the activity it applies to, rather than repeated between sections:
- * the stores keep their own accounts and currencies, the clinic business
- * develops premises while the operator keeps patient care, the two programs
- * are not available and exclude medication, and the regulated activities are
- * not offered at all. The program-architecture tiers said the same thing in
- * one block; this says it where each fact belongs, so the tiers and their two
- * clarifying notes no longer render.
- *
- * `/our-team/` redirects here, and the four legacy profile addresses land on
- * the person's dialog rather than on the top of a listing.
- */
-
-/** Where each development card goes, read from the route registry by key. */
 const PRIORITY_ROUTES = {
   metabolic: METABOLIC_ROUTES.hub,
   pharmacy: PHARMACY_ROUTES.hub,
 } as const;
 
+/** About owns the corporate story, dated milestones and legacy profile targets. */
 export function AboutPage() {
   const { about } = LIFE_SUPPLY_CONTENT;
+  const foundationImage = getLegacyBand("desk");
+
   return (
     <LifeSupplyLayout>
       <PublicHero
@@ -78,141 +49,119 @@ export function AboutPage() {
         media={<GraphicBackdrop graphic="aboutMedtech" position="62% 50%" />}
       />
 
-      {/* The chairman's introduction. Nothing is requested from YouTube until
-          the visitor presses play; that is behaviour, and it is asserted in
-          the browser suite rather than explained on the page. */}
-      <section className="px-5 py-20 lg:px-8">
-        {/*
-         * Two open columns rather than a grey box of boxes (product owner,
-         * 2026-09-13): the video on the left under one red rule, and on the
-         * right the purpose line with mission and vision as rule-separated
-         * blocks. No filled panels, no padding boxes.
-         */}
-        <Container className="grid gap-12 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
-          <Reveal className="flex h-full flex-col border-t-4 border-[var(--lsh-brand-red)] pt-6">
-            <div className="flex items-start justify-between gap-4">
-              <Eyebrow as="h2">{about.video.eyebrow}</Eyebrow>
-              <IconBadge icon="play" />
-            </div>
-            <p className="lsh-display mt-5 text-2xl leading-[1.15] text-[var(--lsh-charcoal)] lg:text-3xl lg:leading-[1.1]">
-              {about.video.title}
-            </p>
-            {about.video.intro.map((paragraph) => (
-              <p key={paragraph.slice(0, 40)} className="mt-4 leading-7 text-[var(--lsh-muted)]">
-                {paragraph}
-              </p>
-            ))}
-            <p className="mt-4 text-sm leading-6 text-[var(--lsh-muted)]">
-              {about.video.description}
-            </p>
+      <section className="lsh-section">
+        <Container className="grid gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
+          <Reveal className="min-w-0">
+            <SectionHeading
+              eyebrow={about.video.eyebrow}
+              title={about.video.title}
+              description={about.video.intro}
+            />
             <VideoEmbed video={ABOUT_VIDEO} playLabel={about.video.playLabel} className="mt-6" />
-            <div className="mt-auto flex flex-wrap items-center justify-end gap-3 pt-5">
+            <div className="mt-4 flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+              <p className="max-w-sm text-sm leading-6 text-[var(--lsh-muted)]">
+                {about.video.description}
+              </p>
               <a
                 href={youtubeWatchUrl(ABOUT_VIDEO)}
                 target="_blank"
                 rel="noreferrer"
-                className="lsh-display inline-flex items-center gap-1 text-[11px] text-[var(--lsh-brand-red)] underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors hover:decoration-[var(--lsh-brand-red)]"
+                className="inline-flex min-h-11 items-center gap-2 text-sm text-[var(--lsh-brand-red)] underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors duration-200 hover:decoration-[var(--lsh-brand-red)] motion-reduce:transition-none"
               >
-                {about.video.watchLabel} <ExternalLink size={12} aria-hidden="true" />
+                {about.video.watchLabel} <ExternalLink size={16} aria-hidden="true" />
               </a>
             </div>
           </Reveal>
-          <Stagger className="grid content-start gap-10">
-            <StaggerItem className="border-t-4 border-[var(--lsh-brand-red)] pt-6">
-              <Eyebrow as="h2">{about.purpose.eyebrow}</Eyebrow>
-              <p className="lsh-display mt-5 text-2xl leading-[1.15] text-[var(--lsh-charcoal)] lg:text-3xl lg:leading-[1.1]">
-                {about.purpose.title}
-              </p>
-            </StaggerItem>
-            <StaggerItem className="border-t border-[var(--lsh-rule-strong)] pt-6">
-              <div className="flex items-start justify-between gap-4">
-                <Eyebrow as="h3">{about.labels.mission}</Eyebrow>
-                <IconBadge icon={iconForTitle(about.labels.mission)} />
-              </div>
-              <p className="mt-4 leading-7 text-[var(--lsh-muted)]">{about.mission}</p>
-            </StaggerItem>
-            <StaggerItem className="border-t border-[var(--lsh-rule-strong)] pt-6">
-              <div className="flex items-start justify-between gap-4">
-                <Eyebrow as="h3">{about.labels.vision}</Eyebrow>
-                <IconBadge icon={iconForTitle(about.labels.vision)} />
-              </div>
-              <p className="mt-4 leading-7 text-[var(--lsh-muted)]">{about.vision}</p>
-            </StaggerItem>
+          <div className="border-t-2 border-[var(--lsh-brand-red)] pt-6">
+            <Reveal>
+              <SectionHeading eyebrow={about.purpose.eyebrow} title={about.purpose.title} />
+            </Reveal>
+            <Stagger className="mt-7 divide-y divide-[var(--lsh-rule)]">
+              <StaggerItem className="pb-6">
+                <h3 className="text-lg leading-7">{about.labels.mission}</h3>
+                <p className="mt-3 text-base leading-7 text-[var(--lsh-muted)]">{about.mission}</p>
+              </StaggerItem>
+              <StaggerItem className="pt-6">
+                <h3 className="text-lg leading-7">{about.labels.vision}</h3>
+                <p className="mt-3 text-base leading-7 text-[var(--lsh-muted)]">{about.vision}</p>
+              </StaggerItem>
+            </Stagger>
+          </div>
+        </Container>
+      </section>
+
+      {/* The original desk photograph and crop, now carrying scoped static proof
+          instead of a second copy of the figures and a scroll-driven divider. */}
+      <section
+        data-band="desk"
+        className="lsh-section relative overflow-hidden bg-[var(--lsh-ink)] text-white"
+      >
+        <div aria-hidden="true" className="absolute inset-x-0 top-[-30%] h-[160%]">
+          <Image
+            src={foundationImage.src}
+            alt=""
+            fill
+            sizes="100vw"
+            className="object-cover"
+            draggable={false}
+          />
+        </div>
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 [background-image:linear-gradient(100deg,rgba(20,20,20,0.94)_0%,rgba(20,20,20,0.88)_60%,rgba(222,0,0,0.9)_100%)]"
+        />
+        <Container className="relative">
+          <Reveal className="grid gap-5 lg:grid-cols-[1fr_1fr] lg:items-end lg:gap-16">
+            <SectionHeading
+              tone="onDark"
+              eyebrow={about.foundation.eyebrow}
+              title={about.foundation.title}
+            />
+            <p className="max-w-xl text-base leading-7 text-white/85">{about.foundation.lead}</p>
+          </Reveal>
+          <Stagger as="dl" className="mt-8 grid gap-7 sm:grid-cols-3 sm:gap-8">
+            {about.foundation.metrics.map((metric) => (
+              <StaggerItem key={metric.label} className="border-t border-white/35 pt-5">
+                <dt className="text-sm leading-6 text-white/85">{metric.label}</dt>
+                <dd className="mt-3">
+                  <span
+                    data-stat="figure"
+                    className="block text-3xl font-medium leading-tight sm:text-4xl"
+                  >
+                    {metric.value}
+                  </span>
+                  <span className="mt-2 block text-sm leading-6 text-white/85">
+                    {metric.caption}
+                  </span>
+                </dd>
+              </StaggerItem>
+            ))}
           </Stagger>
+          <p className="mt-7 max-w-3xl text-sm leading-6 text-white/85">
+            {about.foundation.source}
+          </p>
         </Container>
       </section>
 
-      {/* Our foundation: the operating history, then the reported figures with
-          their source and the cumulative qualification beneath them. */}
-      <section className="bg-[var(--lsh-surface)] px-5 py-20 lg:px-8">
-        <Container className="grid gap-12 lg:grid-cols-[0.9fr_1.1fr] lg:gap-16">
-          {/* Sticky while the right column scrolls, as on Our development
-              priorities (product owner, 2026-09-12). */}
-          <div className="lg:sticky lg:top-28 lg:self-start">
-            <Reveal>
-              <SectionHeading
-                eyebrow={about.foundation.eyebrow}
-                title={about.foundation.title}
-                description={about.foundation.lead}
-              />
-            </Reveal>
-          </div>
-          <div>
-            <Stagger className="grid gap-6">
-              {about.foundation.paragraphs.map((paragraph) => (
-                <StaggerItem key={paragraph.slice(0, 40)}>
-                  <p className="leading-8 text-[var(--lsh-muted)]">{paragraph}</p>
-                </StaggerItem>
-              ))}
-            </Stagger>
-            <Stagger as="dl" className="mt-12 grid gap-x-8 gap-y-8 sm:grid-cols-3">
-              {about.foundation.metrics.map((metric) => (
-                <StaggerItem
-                  key={metric.label}
-                  className="border-t-2 border-[var(--lsh-rule-strong)] pt-5"
-                >
-                  <dt className="lsh-display text-[10px] text-[var(--lsh-brand-red)]">
-                    {metric.label}
-                  </dt>
-                  <dd>
-                    <span className="lsh-display mt-3 block text-2xl leading-none text-[var(--lsh-charcoal)]">
-                      {metric.value}
-                    </span>
-                    <span className="mt-2 block text-sm leading-6 text-[var(--lsh-muted)]">
-                      {metric.caption}
-                    </span>
-                  </dd>
-                </StaggerItem>
-              ))}
-            </Stagger>
-            <Reveal>
-              <p className="mt-8 border-t border-[var(--lsh-rule)] pt-5 text-xs leading-5 text-[var(--lsh-muted)]">
-                {about.foundation.source}
-              </p>
-            </Reveal>
-          </div>
-        </Container>
-      </section>
+      <FootprintAndMilestones />
 
-      {/* Our operations: each business, then the boundary that applies to it. */}
-      <section className="px-5 py-20 lg:px-8">
+      <section className="lsh-section border-y border-[var(--lsh-rule)] bg-[var(--lsh-warm)]">
         <Container>
-          <Reveal className="max-w-3xl">
+          <Reveal>
             <SectionHeading eyebrow={about.operations.eyebrow} title={about.operations.title} />
           </Reveal>
-          <Stagger className="mt-12 grid gap-px bg-[var(--lsh-rule)] lg:grid-cols-2">
+          <Stagger className="mt-8 grid gap-10 lg:grid-cols-2 lg:gap-16">
             {about.operations.blocks.map((block) => (
               <StaggerItem
                 key={block.key}
-                className="flex h-full flex-col border-t-4 border-[var(--lsh-brand-red)] bg-[var(--lsh-paper)] p-8 lg:p-10"
+                as="article"
+                className="flex flex-col border-t border-[var(--lsh-rule-strong)] pt-5"
               >
-                <h3 className="lsh-display text-2xl leading-tight text-[var(--lsh-charcoal)]">
-                  {block.title}
-                </h3>
-                <p className="mt-4 leading-7 text-[var(--lsh-muted)]">{block.lead}</p>
-                <ul className="mt-5 grid gap-3">
+                <h3 className="text-2xl leading-8">{block.title}</h3>
+                <p className="mt-4 text-base leading-7 text-[var(--lsh-muted)]">{block.lead}</p>
+                <ul className="mt-4 grid gap-3">
                   {block.items.map((item) => (
-                    <li key={item.slice(0, 40)} className="lsh-bullet text-[var(--lsh-muted)]">
+                    <li key={item} className="lsh-bullet text-sm leading-6 text-[var(--lsh-muted)]">
                       {item}
                     </li>
                   ))}
@@ -220,166 +169,146 @@ export function AboutPage() {
                 <p className="mt-5 border-t border-[var(--lsh-rule)] pt-4 text-sm leading-6 text-[var(--lsh-muted)]">
                   {block.note}
                 </p>
-                <div className="mt-auto pt-6">
-                  <ActionLink action={block.action}>{block.cta}</ActionLink>
-                </div>
+                <ActionLink action={block.action} variant="text" className="mt-auto pt-5">
+                  {block.cta}
+                </ActionLink>
               </StaggerItem>
             ))}
           </Stagger>
         </Container>
       </section>
 
-      {/* A pause between what runs today and what is being built. */}
-      <ParallaxBand
-        band="desk"
-        tone="redLight"
-        eyebrow={about.bands.desk.eyebrow}
-        statement={about.bands.desk.statement}
-      />
-
-      {/* Our development priorities: two programs, each with its own status,
-          its own boundary, and the page it leads to. */}
-      <section className="px-5 py-20 lg:px-8">
-        <Container className="grid gap-12 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
-          <div className="lg:sticky lg:top-28 lg:self-start">
+      <section className="lsh-section">
+        <Container className="grid gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
+          <div>
             <Reveal>
-              <SectionHeading eyebrow={about.priorities.eyebrow} title={about.priorities.title} />
+              <SectionHeading
+                eyebrow={about.approach.eyebrow}
+                title={about.approach.title}
+                description={about.approach.lead}
+              />
             </Reveal>
-            <Reveal delay={0.1}>
-              <p className="mt-7 border-l-4 border-[var(--lsh-brand-red)] pl-6 text-lg leading-8 text-[var(--lsh-charcoal)]">
+            <Stagger as="ol" className="mt-7 divide-y divide-[var(--lsh-rule)]">
+              {about.approach.items.map((item, index) => (
+                <StaggerItem
+                  key={item.title}
+                  as="li"
+                  className="grid grid-cols-[2rem_1fr] gap-3 py-5 first:pt-0"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="pt-1 text-sm font-medium text-[var(--lsh-brand-red)]"
+                  >
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                  <div>
+                    <h3 className="text-lg leading-7">{item.title}</h3>
+                    <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">{item.text}</p>
+                  </div>
+                </StaggerItem>
+              ))}
+            </Stagger>
+            <ActionLink action="growth_strategy" variant="text" className="mt-3">
+              {about.approach.cta}
+            </ActionLink>
+          </div>
+          <div className="min-w-0 border-t-2 border-[var(--lsh-brand-red)] pt-6">
+            <Reveal>
+              <Eyebrow>{about.priorities.eyebrow}</Eyebrow>
+              <h3 className="mt-3 text-2xl leading-8">{about.priorities.title}</h3>
+              <p className="mt-4 text-base leading-7 text-[var(--lsh-muted)]">
                 {about.priorities.lead}
               </p>
-            </Reveal>
-            <Reveal delay={0.15}>
-              <p className="mt-7 text-sm leading-6 text-[var(--lsh-muted)]">
+              <p className="mt-4 border-l-2 border-[var(--lsh-brand-red)] pl-4 text-sm leading-6 text-[var(--lsh-muted)]">
                 {about.priorities.note}
               </p>
             </Reveal>
-          </div>
-          <Stagger as="ul" className="grid gap-5">
-            {about.priorities.items.map((item) => (
-              <StaggerItem key={item.key} as="li" className="h-full">
-                <Link
-                  href={PRIORITY_ROUTES[item.key]}
-                  aria-label={item.title}
-                  className="group block h-full"
-                >
-                  <SpotlightCard
-                    as="article"
-                    className="lsh-lift h-full border-t-2 border-[var(--lsh-rule-strong)] bg-[var(--lsh-paper)] p-7 transition-colors group-hover:border-[var(--lsh-brand-red)] lg:p-8"
-                  >
-                    <span className="lsh-display inline-flex border border-[var(--lsh-brand-red)] px-2 py-0.5 text-[10px] text-[var(--lsh-brand-red)]">
-                      {item.status}
-                    </span>
-                    <h3 className="lsh-display mt-5 text-2xl leading-tight text-[var(--lsh-charcoal)]">
-                      {item.title}
-                    </h3>
-                    <p className="mt-3 leading-7 text-[var(--lsh-muted)]">{item.summary}</p>
-                    <p className="mt-3 border-t border-[var(--lsh-rule)] pt-3 text-sm leading-6 text-[var(--lsh-muted)]">
-                      {item.detail}
-                    </p>
-                    {item.boundary ? (
-                      <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">
-                        {item.boundary}
-                      </p>
-                    ) : null}
-                    <span className="lsh-display mt-5 inline-flex items-center gap-2 text-[11px] text-[var(--lsh-brand-red)]">
-                      {item.cta}
-                      <ArrowRight
-                        size={15}
+            <Stagger as="ul" className="mt-6 divide-y divide-[var(--lsh-rule)]">
+              {about.priorities.items.map((item) => (
+                <StaggerItem key={item.key} as="li" className="py-6 first:pt-0">
+                  <span className="text-sm font-medium text-[var(--lsh-brand-red)]">
+                    {item.status}
+                  </span>
+                  <h4 className="mt-2 text-xl leading-7">{item.title}</h4>
+                  <p className="mt-3 text-base leading-7 text-[var(--lsh-muted)]">{item.summary}</p>
+                  <details className="lsh-disclosure group mt-3">
+                    <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 text-sm font-medium text-[var(--lsh-charcoal)] transition-colors duration-200 hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none">
+                      {about.disclosures.program}
+                      <ChevronDown
+                        size={16}
                         aria-hidden="true"
-                        className="transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none"
+                        className="shrink-0 group-open:rotate-180"
                       />
-                    </span>
-                  </SpotlightCard>
-                </Link>
-              </StaggerItem>
-            ))}
-          </Stagger>
-        </Container>
-      </section>
-
-      {/* Longer-term opportunities: assessed, not offered. */}
-      <section className="bg-[var(--lsh-surface)] px-5 py-20 lg:px-8">
-        <Container>
-          <Reveal className="max-w-3xl">
-            <SectionHeading
-              eyebrow={about.longerTerm.eyebrow}
-              title={about.longerTerm.title}
-              description={about.longerTerm.lead}
-            />
-          </Reveal>
-          <Stagger as="ul" className="mt-12 grid gap-px bg-[var(--lsh-rule)] sm:grid-cols-2">
-            {about.longerTerm.items.map((item) => (
-              <StaggerItem
-                key={item.title}
-                as="li"
-                className="h-full bg-[var(--lsh-paper)] p-7 lg:p-8"
-              >
-                <h3 className="lsh-display text-xl leading-tight text-[var(--lsh-charcoal)]">
-                  {item.title}
-                </h3>
-                <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">{item.text}</p>
-              </StaggerItem>
-            ))}
-          </Stagger>
-          <Reveal className="mt-10 flex flex-col gap-6 border-t border-[var(--lsh-rule-strong)] pt-8 lg:flex-row lg:items-start lg:justify-between">
-            <p className="max-w-3xl text-sm leading-6 text-[var(--lsh-muted)]">
-              {about.longerTerm.note}
-            </p>
-            <div className="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-3">
-              <ActionLink action="advanced_therapeutics">{about.longerTerm.cta}</ActionLink>
-              <ActionLink action="connected_care" variant="onLight">
-                {about.longerTerm.visionCta}
-              </ActionLink>
+                    </summary>
+                    <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">{item.detail}</p>
+                  </details>
+                  {item.boundary ? (
+                    <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">
+                      {item.boundary}
+                    </p>
+                  ) : null}
+                  <a
+                    href={PRIORITY_ROUTES[item.key]}
+                    className="lsh-action mt-3 inline-flex min-h-11 items-center gap-2 text-sm text-[var(--lsh-brand-red)] underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors duration-200 hover:decoration-[var(--lsh-brand-red)] motion-reduce:transition-none"
+                  >
+                    {item.cta}
+                    <span aria-hidden="true">→</span>
+                  </a>
+                </StaggerItem>
+              ))}
+            </Stagger>
+            <div className="mt-4 border-t border-[var(--lsh-rule-strong)] pt-6">
+              <Eyebrow>{about.longerTerm.eyebrow}</Eyebrow>
+              <h3 className="mt-3 text-xl leading-7">{about.longerTerm.title}</h3>
+              <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">
+                {about.longerTerm.lead}
+              </p>
+              <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">
+                {about.longerTerm.note}
+              </p>
+              <details className="lsh-disclosure group mt-3">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 text-sm font-medium transition-colors duration-200 hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none">
+                  {about.disclosures.opportunities}
+                  <ChevronDown
+                    size={16}
+                    aria-hidden="true"
+                    className="shrink-0 group-open:rotate-180"
+                  />
+                </summary>
+                <ul className="mt-4 grid gap-5 sm:grid-cols-2">
+                  {about.longerTerm.items.map((item) => (
+                    <li key={item.title}>
+                      <h4 className="text-base font-medium leading-6">{item.title}</h4>
+                      <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">{item.text}</p>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+              <div className="mt-4 flex flex-wrap gap-x-6 gap-y-2">
+                <ActionLink action="advanced_therapeutics" variant="text">
+                  {about.longerTerm.cta}
+                </ActionLink>
+                <ActionLink action="connected_care" variant="text">
+                  {about.longerTerm.visionCta}
+                </ActionLink>
+              </div>
             </div>
-          </Reveal>
-        </Container>
-      </section>
-
-      {/* Our approach to growth. */}
-      <section className="px-5 py-20 lg:px-8">
-        <Container>
-          <Reveal className="max-w-3xl">
-            <SectionHeading
-              eyebrow={about.approach.eyebrow}
-              title={about.approach.title}
-              description={about.approach.lead}
-            />
-          </Reveal>
-          <Stagger as="ol" className="mt-12 grid gap-8 sm:grid-cols-2 lg:grid-cols-4">
-            {about.approach.items.map((item, index) => (
-              <StaggerItem key={item.title} as="li" className="flex h-full flex-col">
-                <span aria-hidden="true" className="block h-1 w-full bg-[var(--lsh-brand-red)]" />
-                <span className="lsh-display mt-5 text-[11px] text-[var(--lsh-rule-strong)]">
-                  {String(index + 1).padStart(2, "0")}
-                </span>
-                <h3 className="lsh-display mt-2 text-xl leading-tight text-[var(--lsh-charcoal)]">
-                  {item.title}
-                </h3>
-                <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">{item.text}</p>
-              </StaggerItem>
-            ))}
-          </Stagger>
-          <Reveal className="mt-10">
-            <ActionLink action="growth_strategy">{about.approach.cta}</ActionLink>
-          </Reveal>
+          </div>
         </Container>
       </section>
 
       <LeadershipAndGovernance />
 
-      {/* Where to go next. */}
-      <section className="bg-[var(--lsh-ink)] px-5 py-20 text-white lg:px-8">
+      <section className="lsh-section bg-[var(--lsh-charcoal)] text-white">
         <Container>
-          <Reveal className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
+          <Reveal className="grid gap-7 lg:grid-cols-[1.4fr_0.6fr] lg:items-end lg:gap-12">
             <SectionHeading
               tone="onDark"
               eyebrow={about.connect.eyebrow}
               title={about.connect.title}
               description={about.connect.lead}
             />
-            <div className="flex shrink-0 flex-wrap gap-3">
+            <div className="flex flex-wrap gap-3 lg:justify-end">
               <ActionLink action="general_inquiry">Contact LifeSupply</ActionLink>
               <ActionLink action="investor_information" variant="onDark">
                 Investor information

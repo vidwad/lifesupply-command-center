@@ -1,9 +1,13 @@
 import { ActionLink } from "@/components/public-site/action-link";
+import { GraphicBackdrop } from "@/components/public-site/graphic-backdrop";
 import { LifeSupplyLayout } from "@/components/public-site/lifesupply-layout";
-import { Container, Eyebrow, PublicHero } from "@/components/public-site/lifesupply-primitives";
+import {
+  Container,
+  PublicHero,
+  SectionHeading,
+} from "@/components/public-site/lifesupply-primitives";
 import { Reveal } from "@/components/public-site/motion";
 import { IconBadge } from "@/components/public-site/sections";
-import { GraphicBackdrop } from "@/components/public-site/graphic-backdrop";
 import type { ActionKey } from "@/lib/public-site/actions";
 import { policies, type PolicyKey } from "@/lib/public-site/content/policies";
 
@@ -27,24 +31,26 @@ export function PolicyPage({ policy }: { policy: PolicyKey }) {
         title={p.title}
         description={p.intro}
       />
-      <section className="py-20">
-        <Container className="grid gap-12 lg:grid-cols-[0.7fr_1.3fr]">
-          {/* In-page contents, sticky on wide screens. */}
-          <Reveal as="div" className="lg:sticky lg:top-28 lg:self-start">
+      <section className="lsh-section">
+        <Container className="grid items-start gap-9 lg:grid-cols-[17rem_minmax(0,1fr)] lg:gap-16">
+          {/* Keep navigation static and visible; sticky only on wide screens. */}
+          <aside className="min-w-0 border-t-2 border-[var(--lsh-brand-red)] bg-[var(--lsh-warm)] p-5 lg:sticky lg:top-32 lg:p-6">
             <div className="flex items-center gap-4">
               <IconBadge icon={POLICY_ICONS[policy]} />
-              <p className="lsh-display text-[10px] text-[var(--lsh-muted)]">
-                Effective {p.effective}
-              </p>
+              <p className="text-sm leading-6 text-[var(--lsh-muted)]">Effective {p.effective}</p>
             </div>
-            <nav aria-label="On this page" className="mt-8">
-              <Eyebrow as="h2">On this page</Eyebrow>
-              <ol className="mt-4 grid gap-2 border-l-2 border-[var(--lsh-rule)]">
+            <nav aria-label="On this page" className="mt-6">
+              <SectionHeading
+                eyebrow=""
+                title="On this page"
+                className="[&_h2]:text-xl [&_h2]:leading-7"
+              />
+              <ol className="mt-3 divide-y divide-[var(--lsh-rule)]">
                 {p.sections.map((section) => (
                   <li key={section.title}>
                     <a
                       href={`#${anchor(section.title)}`}
-                      className="-ml-0.5 block border-l-2 border-transparent pl-4 text-sm leading-6 text-[var(--lsh-muted)] transition-colors hover:border-[var(--lsh-brand-red)] hover:text-[var(--lsh-charcoal)]"
+                      className="flex min-h-11 items-center border-l-2 border-transparent py-2 pl-3 text-sm leading-6 text-[var(--lsh-charcoal)] transition-colors duration-150 hover:border-[var(--lsh-brand-red)] hover:text-[var(--lsh-brand-red)] focus-visible:border-[var(--lsh-brand-red)] motion-reduce:transition-none"
                     >
                       {section.title}
                     </a>
@@ -52,41 +58,43 @@ export function PolicyPage({ policy }: { policy: PolicyKey }) {
                 ))}
               </ol>
             </nav>
-          </Reveal>
-          <div className="max-w-3xl">
-            <div className="grid gap-12">
+          </aside>
+          <div className="min-w-0 max-w-[68ch]">
+            <div className="grid gap-8 lg:gap-10">
               {p.sections.map((section) => (
-                <Reveal
+                <section
                   key={section.title}
-                  as="section"
-                  className="scroll-mt-28 border-t border-[var(--lsh-rule)] pt-8"
+                  id={anchor(section.title)}
+                  className="scroll-mt-32 border-t border-[var(--lsh-rule)] pt-6 lg:pt-7"
                 >
-                  <h2
-                    id={anchor(section.title)}
-                    className="lsh-display text-2xl text-[var(--lsh-charcoal)]"
-                  >
-                    {section.title}
-                  </h2>
-                  {section.paragraphs.map((paragraph) => (
-                    <p key={paragraph} className="mt-4 leading-7 text-[var(--lsh-muted)]">
-                      {paragraph}
-                    </p>
-                  ))}
-                  {"items" in section && section.items ? (
-                    <ul className="mt-4 grid gap-2 text-sm leading-6 text-[var(--lsh-charcoal)]">
-                      {section.items.map((item) => (
-                        <li key={item} className="lsh-bullet">
-                          {item}
-                        </li>
+                  {/* The fragment target stays outside the animated content. */}
+                  <Reveal>
+                    <SectionHeading
+                      eyebrow=""
+                      title={section.title}
+                      className="[&_h2]:text-2xl [&_h2]:leading-8"
+                    />
+                    <div className="mt-4 space-y-4 text-base leading-7 text-[var(--lsh-muted)] lg:leading-8">
+                      {section.paragraphs.map((paragraph) => (
+                        <p key={paragraph}>{paragraph}</p>
                       ))}
-                    </ul>
-                  ) : null}
-                </Reveal>
+                    </div>
+                    {"items" in section && section.items ? (
+                      <ul className="mt-5 grid gap-3 text-base leading-7 text-[var(--lsh-charcoal)]">
+                        {section.items.map((item) => (
+                          <li key={item} className="lsh-bullet">
+                            {item}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </Reveal>
+                </section>
               ))}
             </div>
-            <Reveal className="mt-12 border-t border-[var(--lsh-rule)] pt-8">
+            <div className="mt-8 border-t border-[var(--lsh-rule)] pt-6 lg:mt-10 lg:pt-7">
               <ActionLink action={p.action as ActionKey} />
-            </Reveal>
+            </div>
           </div>
         </Container>
       </section>

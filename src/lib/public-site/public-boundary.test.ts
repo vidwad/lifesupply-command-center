@@ -865,7 +865,10 @@ describe("design-pass graphics and section primitives", () => {
       // sections are carried by photographs, rules and numerals instead.
       // Since 2026-09-13 Acquisitions renders no content icon either:
       // numerals, rules and status labels.
-      if (!["home", "operations", "partners"].includes(name)) {
+      // The complete enterprise refresh can use editorial rules/photographs
+      // rather than content icons. A rendered content-icon primitive still
+      // has to come from the shared registry-backed module.
+      if (/<(?:IconBadge|CapabilityRows|Steps|EditorialRows)\b/.test(page)) {
         expect(page, name).toMatch(/@\/components\/public-site\/(sections|icons)/);
       }
       // Only interface affordances may come straight from lucide.
@@ -874,6 +877,7 @@ describe("design-pass graphics and section primitives", () => {
         // The marker on a native disclosure, which several pages now use.
         "ChevronDown",
         "ArrowRight",
+        "ArrowDown",
         "ArrowUp",
         "ExternalLink",
         "Mail",
@@ -1150,7 +1154,7 @@ describe("round three: architecture, placement and voice", () => {
     // It used to sit below the page's closing actions and disclosures.
     const page = stripComments(read(`${PUBLIC_DIR}/pages/metabolic.tsx`));
     const body = page.slice(page.indexOf("export function MetabolicHealthPage("));
-    const model = body.indexOf("<CommercialModel");
+    const model = body.indexOf("<SupplyModelSection");
     expect(model).toBeGreaterThan(-1);
     // It explains who buys what, so it comes before the pathways and before
     // the closing, and after the description of the offer it prices.
@@ -2257,13 +2261,19 @@ describe("restructure of 2026-09-08: sections, redirects, leadership, and Pharma
     );
     expect(home).not.toContain('treatment="editorial"');
     expect(home).not.toContain("<OperatingBaseBand");
-    expect((page.match(/<ParallaxBand\b/g) ?? []).length).toBe(1);
+    // Original registered photographs now carry static, decorative bands;
+    // the scoped proof and source remain readable without scroll-driven media.
+    expect(page).not.toContain("<ParallaxBand");
+    expect(page).toContain('getLegacyBand("desk")');
+    expect(page).toContain('data-band="desk"');
     expect(page).toMatch(
-      /<ParallaxBand\s+band="desk"\s+tone="redLight"\s+eyebrow=\{about\.bands\.desk\.eyebrow\}/,
+      /<div aria-hidden="true"[\s\S]*?src=\{foundationImage\.src\}[\s\S]*?alt=""/,
     );
-    expect(shared).toMatch(
-      /<ParallaxBand\s+band="warehouse"\s+tone="ink"\s+eyebrow=\{about\.bands\.warehouse\.eyebrow\}/,
-    );
+    expect(page).toContain("about.foundation.metrics.map");
+    expect(page).toContain("{about.foundation.source}");
+    expect(shared).toContain('getLegacyBand("warehouse")');
+    expect(shared).toContain('data-band="warehouse"');
+    expect(shared).toMatch(/<div aria-hidden="true"[\s\S]*?src=\{image\.src\}[\s\S]*?alt=""/);
     // The band lines repeat approved copy only: the three cited figures and
     // the brand count.
     expect(aboutContent).toContain(

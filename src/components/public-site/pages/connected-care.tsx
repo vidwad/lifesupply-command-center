@@ -18,35 +18,27 @@ import type { ActionKey } from "@/lib/public-site/actions";
 import { iconForTitle } from "@/lib/public-site/icon-map";
 import { LIFE_SUPPLY_CONTENT } from "@/lib/public-site/lifesupply-content";
 
-/**
- * `/connected-care/` (product owner, 2026-09-13), simplified the same day
- * after a design review: nine parts, each doing one job, with the diagram
- * as the centrepiece.
- *
- *   hero            the vision and its status
- *   #challenge      the separate steps, the intended benefits as objectives,
- *                   and the ownership point
- *   #model          the Connected Care diagram
- *   #example        one illustrative metabolic-health journey
- *   band            the three statuses in one line, on a photograph
- *   #principles     three rules that hold at every step
- *   #pharmacy       acquisitions and partnerships beside compounding, with
- *                   the regulatory distinction behind a disclosure
- *   #sequence       six staged steps, nothing claimed as begun
- *   #value          the commercial value, never added together
- *   closing         the actions for the four audiences
- *
- * The two central-message statements and the six-layer technology table
- * left the page: the hero and the diagram already carry them.
- */
-function StatusLine({ value }: { value: string }) {
+/** A written status stays readable independently of its colour or placement. */
+function StatusLine({ value, onDark = false }: { value: string; onDark?: boolean }) {
   return (
-    <p className="lsh-display mt-5 inline-block border border-[var(--lsh-brand-red)] px-2 py-1 text-[10px] text-[var(--lsh-brand-red)]">
+    <p
+      className={`inline-block border px-3 py-1.5 text-sm font-medium leading-6 ${
+        onDark
+          ? "border-[var(--lsh-red-on-ink)] text-[var(--lsh-red-on-ink)]"
+          : "border-[var(--lsh-rule-strong)] text-[var(--lsh-charcoal)]"
+      }`}
+    >
       {value}
     </p>
   );
 }
 
+/**
+ * A development vision, not an integrated clinical service. The operating
+ * foundation is visible before the model; every existing fragment remains
+ * outside disclosures, and the model keeps its typed, progressively enhanced
+ * content. Shared motion supplies once-only rises without hiding server text.
+ */
 export function ConnectedCarePage() {
   const {
     hero,
@@ -60,6 +52,9 @@ export function ConnectedCarePage() {
     value,
     closing,
   } = LIFE_SUPPLY_CONTENT.connectedCare;
+  const existingNodes = diagram.nodes.filter((node) => node.statusKind === "existing");
+  const proposedNodes = diagram.nodes.filter((node) => node.statusKind !== "existing");
+
   return (
     <LifeSupplyLayout>
       <PublicHero
@@ -67,7 +62,7 @@ export function ConnectedCarePage() {
         scrim="light"
         eyebrow={hero.eyebrow}
         title={hero.title}
-        description={hero.intro}
+        description={hero.intro[0]}
         status={hero.status}
         actions={
           <>
@@ -86,61 +81,116 @@ export function ConnectedCarePage() {
 
       <SectionNav items={LIFE_SUPPLY_CONTENT.connectedCare.sections} />
 
-      {/* 1. The problem, the intended benefits as objectives, and the ownership point. */}
-      <AnchoredSection id="challenge" offset="sectionNav" className="px-5 py-20 lg:px-8">
-        <Container className="grid gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
+      <section
+        aria-labelledby="connected-care-status"
+        className="border-b border-[var(--lsh-rule)] bg-[var(--lsh-warm)] py-8 lg:py-10"
+      >
+        <Container>
+          <Reveal>
+            <h2 id="connected-care-status" className="text-xl leading-7 sm:text-2xl">
+              What operates today, and what is proposed.
+            </h2>
+          </Reveal>
+          <Stagger as="dl" className="mt-6 grid gap-7 md:grid-cols-3 md:gap-8">
+            <StaggerItem className="border-l-2 border-[var(--lsh-charcoal)] pl-5">
+              <dt className="text-sm font-medium leading-6 text-[var(--lsh-charcoal)]">
+                {diagram.nodes[0].status}
+              </dt>
+              <dd className="mt-3 space-y-2 text-base leading-7">
+                {existingNodes.map((node) => (
+                  <p key={node.key}>{node.title}</p>
+                ))}
+              </dd>
+            </StaggerItem>
+            <StaggerItem className="border-l-2 border-[var(--lsh-rule-strong)] pl-5">
+              <dt className="text-sm font-medium leading-6 text-[var(--lsh-brand-red)]">
+                {sequence.steps[1].status}
+              </dt>
+              <dd className="mt-3 text-base leading-7">
+                Organizational purchasing and supply portals.
+              </dd>
+            </StaggerItem>
+            <StaggerItem className="border-l-2 border-dashed border-[var(--lsh-brand-red)] pl-5">
+              <dt className="text-sm font-medium leading-6 text-[var(--lsh-brand-red)]">
+                Proposed and under evaluation
+              </dt>
+              <dd className="mt-3 space-y-2 text-base leading-7">
+                {proposedNodes.map((node) => (
+                  <p key={node.key}>
+                    {node.title}
+                    <span className="block text-sm leading-6 text-[var(--lsh-muted)]">
+                      {node.status}
+                    </span>
+                  </p>
+                ))}
+                <p>
+                  {diagram.technology.title}
+                  <span className="block text-sm leading-6 text-[var(--lsh-muted)]">
+                    {diagram.technology.status}
+                  </span>
+                </p>
+              </dd>
+            </StaggerItem>
+          </Stagger>
+        </Container>
+      </section>
+
+      <AnchoredSection id="challenge" offset="sectionNav" className="lsh-section">
+        <Container className="grid gap-9 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
           <Reveal>
             <SectionHeading
               eyebrow={challenge.eyebrow}
               title={challenge.title}
               description={challenge.paragraphs}
             />
-            <p className="mt-6 max-w-2xl border-l-2 border-[var(--lsh-brand-red)] pl-4 text-sm leading-6 text-[var(--lsh-charcoal)]">
+            <p className="mt-6 max-w-2xl border-l-2 border-[var(--lsh-brand-red)] pl-5 text-sm leading-6 text-[var(--lsh-charcoal)]">
               {challenge.ownership}
             </p>
           </Reveal>
-          <Reveal delay={0.05} className="lg:pt-10">
-            <Eyebrow as="h3">{challenge.benefitsTitle}</Eyebrow>
-            <ul className="mt-5 grid gap-3 text-[var(--lsh-charcoal)]">
+          <Reveal>
+            <h3 className="text-xl leading-7">{challenge.benefitsTitle}</h3>
+            <ul className="mt-4 divide-y divide-[var(--lsh-rule)] border-y border-[var(--lsh-rule)]">
               {challenge.benefits.map((benefit) => (
-                <li key={benefit} className="lsh-bullet leading-7">
+                <li key={benefit} className="py-3 text-base leading-7 text-[var(--lsh-charcoal)]">
                   {benefit}
                 </li>
               ))}
             </ul>
-            <p className="mt-5 text-sm leading-6 text-[var(--lsh-muted)]">
+            <p className="mt-4 text-sm leading-6 text-[var(--lsh-muted)]">
               {challenge.benefitsNote}
             </p>
           </Reveal>
         </Container>
       </AnchoredSection>
 
-      {/* 2. The diagram: the principal explanation of how the businesses and proposed capabilities could work together. */}
       <AnchoredSection
         id="model"
         offset="sectionNav"
-        className="bg-[var(--lsh-surface)] px-5 py-20 lg:px-8"
+        className="lsh-section border-y border-[var(--lsh-rule)] bg-[var(--lsh-warm)]"
       >
         <Container>
-          <Reveal className="max-w-3xl">
+          <Reveal>
             <SectionHeading
               eyebrow={diagram.eyebrow}
               title={diagram.title}
               description={diagram.intro}
             />
+            <p className="mt-4 max-w-3xl text-base leading-7 text-[var(--lsh-muted)]">
+              {hero.intro[1]}
+            </p>
           </Reveal>
-          <Reveal delay={0.05} className="mt-10">
+          {/* Local readability overrides leave shared diagram logic and layout intact. */}
+          <Reveal className="mt-8 [&_.lsh-cc-note]:text-sm [&_.lsh-cc_.lsh-display:not(h3):not(button)]:text-sm [&_.lsh-cc_button.lsh-display]:text-base [&_.lsh-cc_summary]:text-sm">
             <ConnectedCareSection diagram={diagram} />
           </Reveal>
         </Container>
       </AnchoredSection>
 
-      {/* 3. One illustrative journey, labelled, with compounding as a branch off the third step. */}
-      <AnchoredSection id="example" offset="sectionNav" className="px-5 py-20 lg:px-8">
-        <Container className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
+      <AnchoredSection id="example" offset="sectionNav" className="lsh-section">
+        <Container className="grid gap-9 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
           <Reveal>
             <SectionHeading eyebrow={example.eyebrow} title={example.title} />
-            <p className="mt-5 inline-block border border-[var(--lsh-rule-strong)] px-3 py-2 text-xs leading-5 text-[var(--lsh-muted)]">
+            <p className="mt-5 max-w-md border-l-2 border-[var(--lsh-brand-red)] pl-5 text-sm leading-6 text-[var(--lsh-charcoal)]">
               {example.label}
             </p>
           </Reveal>
@@ -149,27 +199,27 @@ export function ConnectedCarePage() {
               <StaggerItem
                 key={step.title}
                 as="li"
-                className="relative border-l-2 border-[var(--lsh-rule-strong)] pb-8 pl-8 last:pb-0"
+                className="relative border-l border-[var(--lsh-rule-strong)] pb-7 pl-8 last:pb-0 sm:pl-10"
               >
                 <span
                   aria-hidden="true"
-                  className="lsh-display absolute -left-[0.95rem] top-0 inline-flex h-7 w-7 items-center justify-center border border-[var(--lsh-brand-red)] bg-[var(--lsh-paper)] text-[11px] text-[var(--lsh-brand-red)]"
+                  className="absolute -left-4 top-0 inline-flex h-8 w-8 items-center justify-center border border-[var(--lsh-brand-red)] bg-[var(--lsh-paper)] text-sm font-medium text-[var(--lsh-brand-red)]"
                 >
                   {index + 1}
                 </span>
-                <h3 className="lsh-display pt-0.5 text-lg leading-tight text-[var(--lsh-charcoal)]">
+                <h3 className="pt-0.5 text-xl leading-7 text-[var(--lsh-charcoal)]">
                   {step.title}
                 </h3>
-                <p className="mt-2 leading-7 text-[var(--lsh-muted)]">{step.text}</p>
+                <p className="mt-2 text-base leading-7 text-[var(--lsh-muted)]">{step.text}</p>
                 {index + 1 === example.branch.step ? (
-                  <div className="mt-4 border border-dashed border-[var(--lsh-charcoal)] bg-[var(--lsh-surface)] p-4">
-                    <p className="lsh-display text-[10px] text-[var(--lsh-charcoal)]">
+                  <aside className="mt-4 border-l-2 border-dashed border-[var(--lsh-brand-red)] bg-[var(--lsh-warm)] p-5">
+                    <h4 className="text-base font-medium leading-6 text-[var(--lsh-charcoal)]">
                       {example.branch.title}
-                    </p>
+                    </h4>
                     <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">
                       {example.branch.text}
                     </p>
-                  </div>
+                  </aside>
                 ) : null}
               </StaggerItem>
             ))}
@@ -177,109 +227,102 @@ export function ConnectedCarePage() {
         </Container>
       </AnchoredSection>
 
-      {/* The three statuses in one line, on a photograph, before the rules and the pharmacy detail. */}
       <GraphicBand graphic={band.graphic} eyebrow={band.eyebrow} statement={band.statement} />
 
-      {/* 4. Three principles that hold at every step. */}
-      <AnchoredSection id="principles" offset="sectionNav" className="px-5 py-20 lg:px-8">
-        <Container>
-          <Reveal className="max-w-3xl">
+      <AnchoredSection id="principles" offset="sectionNav" className="lsh-section">
+        <Container className="grid gap-9 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
+          <Reveal>
             <SectionHeading eyebrow={principles.eyebrow} title={principles.title} />
           </Reveal>
-          <Stagger as="ul" className="mt-12 grid gap-10 md:grid-cols-3 md:gap-8">
-            {principles.items.map((item, index) => (
-              <StaggerItem
-                key={item.title}
-                as="li"
-                className="border-t-4 border-[var(--lsh-brand-red)] pt-5"
-              >
-                <div className="flex items-center gap-4">
-                  <IconBadge icon={iconForTitle(item.title)} />
-                  <span className="lsh-display text-[11px] text-[var(--lsh-brand-red)]">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
+          <Stagger
+            as="ul"
+            className="divide-y divide-[var(--lsh-rule)] border-y border-[var(--lsh-rule)]"
+          >
+            {principles.items.map((item) => (
+              <StaggerItem key={item.title} as="li" className="flex items-start gap-5 py-6">
+                <IconBadge icon={iconForTitle(item.title)} />
+                <div className="min-w-0">
+                  <h3 className="text-xl leading-7 text-[var(--lsh-charcoal)]">{item.title}</h3>
+                  <p className="mt-2 text-base leading-7 text-[var(--lsh-muted)]">{item.text}</p>
                 </div>
-                <h3 className="lsh-display mt-5 text-xl leading-tight text-[var(--lsh-charcoal)]">
-                  {item.title}
-                </h3>
-                <p className="mt-3 leading-7 text-[var(--lsh-muted)]">{item.text}</p>
               </StaggerItem>
             ))}
           </Stagger>
         </Container>
       </AnchoredSection>
 
-      {/* 5. Pharmacy expansion: acquisitions and partnerships beside compounding, on ink, with the distinction behind a disclosure. */}
       <AnchoredSection
         id="pharmacy"
         offset="sectionNav"
-        className="bg-[var(--lsh-ink)] px-5 py-20 text-white lg:px-8"
+        className="lsh-section bg-[var(--lsh-charcoal)] text-white"
       >
         <Container>
-          <Reveal className="max-w-3xl">
-            <SectionHeading
-              tone="onDark"
-              eyebrow={pharmacy.eyebrow}
-              title={pharmacy.title}
-              description={pharmacy.intro}
-            />
-            <StatusLine value={pharmacy.status} />
+          <Reveal>
+            <Eyebrow tone="onDark">{pharmacy.eyebrow}</Eyebrow>
+            <div className="mt-4 grid gap-5 lg:grid-cols-[1.3fr_0.7fr] lg:items-start lg:gap-12">
+              <SectionHeading
+                tone="onDark"
+                eyebrow=""
+                title={pharmacy.title}
+                description={pharmacy.intro}
+              />
+              <div className="lg:justify-self-end">
+                <StatusLine value={pharmacy.status} onDark />
+                <p className="mt-4 max-w-sm text-sm leading-6 text-white/85">{pharmacy.note}</p>
+              </div>
+            </div>
           </Reveal>
-          <div className="mt-12 grid gap-12 border-t border-white/15 pt-10 lg:grid-cols-2 lg:gap-16">
+          <div className="mt-8 grid gap-9 border-t border-white/20 pt-8 lg:grid-cols-2 lg:gap-16">
             <Reveal>
-              <p className="lsh-display text-[10px] text-[var(--lsh-red-on-ink)]">
-                {pharmacy.addsTitle}
-              </p>
-              <ol className="mt-4 divide-y divide-white/15 border-y border-white/15">
+              <h3 className="text-xl leading-7">{pharmacy.addsTitle}</h3>
+              <ol className="mt-4 divide-y divide-white/20 border-y border-white/20">
                 {pharmacy.adds.map((item, index) => (
-                  <li key={item} className="flex gap-5 py-3">
-                    <span className="lsh-display w-6 shrink-0 pt-1 text-[11px] text-[var(--lsh-red-on-ink)]">
+                  <li key={item} className="flex items-baseline gap-4 py-3">
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 text-sm font-medium text-[var(--lsh-red-on-ink)]"
+                    >
                       {String(index + 1).padStart(2, "0")}
                     </span>
-                    <span className="text-sm leading-7 text-white/85">{item}</span>
+                    <span className="text-base leading-7 text-white/85">{item}</span>
                   </li>
                 ))}
               </ol>
-              <p className="mt-5 border-l-2 border-[var(--lsh-red-on-ink)] pl-4 text-sm leading-6 text-white/85">
+              <p className="mt-5 border-l-2 border-[var(--lsh-red-on-ink)] pl-5 text-sm leading-6 text-white/85">
                 {pharmacy.safeguard}
               </p>
-              <p className="mt-4 text-xs leading-5 text-white/60">{pharmacy.assessment}</p>
+              <p className="mt-4 text-sm leading-6 text-white/75">{pharmacy.assessment}</p>
             </Reveal>
-            <Reveal delay={0.05}>
-              <p className="lsh-display text-[10px] text-[var(--lsh-red-on-ink)]">
-                {pharmacy.compoundingTitle}
-              </p>
-              <div className="mt-4 grid gap-4 text-sm leading-6 text-white/80">
+            <Reveal>
+              <h3 className="text-xl leading-7">{pharmacy.compoundingTitle}</h3>
+              <div className="mt-4 grid gap-4 text-base leading-7 text-white/80">
                 {pharmacy.compounding.map((paragraph) => (
-                  <p key={paragraph.slice(0, 40)}>{paragraph}</p>
+                  <p key={paragraph}>{paragraph}</p>
                 ))}
               </div>
-              <details className="group mt-5 border border-white/20 px-4 py-2">
-                <summary className="lsh-display flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 text-[11px] text-white [&::-webkit-details-marker]:hidden">
+              <details className="lsh-disclosure group mt-6 border-y border-white/25 py-3">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 text-base font-medium leading-6 text-white transition-colors duration-150 hover:text-[var(--lsh-red-on-ink)] motion-reduce:transition-none [&::-webkit-details-marker]:hidden">
                   {pharmacy.distinctionTitle}
                   <ChevronDown
-                    size={14}
+                    size={18}
                     aria-hidden="true"
-                    className="shrink-0 transition-transform group-open:rotate-180 motion-reduce:transition-none"
+                    className="shrink-0 transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none"
                   />
                 </summary>
-                <ul className="mb-2 grid gap-3">
+                <ul className="mb-2 mt-3 grid gap-3">
                   {pharmacy.distinction.map((item) => (
                     <li
-                      key={item.slice(0, 40)}
-                      className="border-t border-white/15 pt-3 text-sm leading-6 text-white/75"
+                      key={item}
+                      className="border-t border-white/20 pt-3 text-sm leading-6 text-white/80"
                     >
                       {item}
                     </li>
                   ))}
                 </ul>
               </details>
-              <p className="mt-5 border-l-2 border-[var(--lsh-red-on-ink)] pl-4 text-sm leading-6 text-white/85">
-                {pharmacy.note}
-              </p>
             </Reveal>
           </div>
-          <Reveal className="mt-10 flex flex-wrap items-center gap-x-6 gap-y-3 border-t border-white/15 pt-8">
+          <Reveal className="mt-8 flex flex-wrap gap-3 border-t border-white/20 pt-6">
             {pharmacy.actions.map((item) => (
               <ActionLink key={item.action} action={item.action as ActionKey} variant="onDark">
                 {item.label}
@@ -289,84 +332,82 @@ export function ConnectedCarePage() {
         </Container>
       </AnchoredSection>
 
-      {/* 6. The development sequence: six numbered stages, each with its status. */}
       <AnchoredSection
         id="sequence"
         offset="sectionNav"
-        className="bg-[var(--lsh-surface)] px-5 py-20 lg:px-8"
+        className="lsh-section border-b border-[var(--lsh-rule)] bg-[var(--lsh-warm)]"
       >
-        <Container>
-          <Reveal className="max-w-3xl">
+        <Container className="grid gap-9 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
+          <Reveal>
             <SectionHeading eyebrow={sequence.eyebrow} title={sequence.title} />
+            <p className="mt-5 max-w-xl text-sm leading-6 text-[var(--lsh-muted)]">
+              {sequence.note}
+            </p>
           </Reveal>
           <Stagger
             as="ol"
-            className="mt-12 grid gap-px bg-[var(--lsh-rule-strong)] md:grid-cols-2 xl:grid-cols-3"
+            className="divide-y divide-[var(--lsh-rule)] border-y border-[var(--lsh-rule)]"
           >
             {sequence.steps.map((step, index) => (
               <StaggerItem
                 key={step.title}
                 as="li"
-                className="flex flex-col gap-4 bg-[var(--lsh-paper)] p-6"
+                className="grid grid-cols-[2rem_1fr] items-start gap-x-4 gap-y-3 py-5 sm:grid-cols-[2rem_1fr_auto] sm:gap-x-5"
               >
-                <div className="flex items-center justify-between gap-4">
-                  <span className="lsh-display inline-flex h-10 w-10 items-center justify-center border border-[var(--lsh-brand-red)] text-sm text-[var(--lsh-brand-red)]">
-                    {String(index + 1).padStart(2, "0")}
-                  </span>
-                  <span className="lsh-display border border-[var(--lsh-rule-strong)] px-2 py-1 text-[9px] text-[var(--lsh-muted)]">
-                    {step.status}
-                  </span>
+                <span
+                  aria-hidden="true"
+                  className="pt-1 text-lg font-medium leading-7 text-[var(--lsh-brand-red)]"
+                >
+                  {String(index + 1).padStart(2, "0")}
+                </span>
+                <h3 className="pt-1 text-lg leading-7 text-[var(--lsh-charcoal)]">{step.title}</h3>
+                <div className="col-start-2 sm:col-start-3">
+                  <StatusLine value={step.status} />
                 </div>
-                <p className="lsh-display text-lg leading-tight text-[var(--lsh-charcoal)]">
-                  {step.title}
-                </p>
               </StaggerItem>
             ))}
           </Stagger>
-          <Reveal className="mt-8">
-            <p className="max-w-3xl text-sm leading-6 text-[var(--lsh-muted)]">{sequence.note}</p>
-          </Reveal>
         </Container>
       </AnchoredSection>
 
-      {/* 7. The commercial value: the one strategic claim, five sources, never added together. */}
-      <AnchoredSection id="value" offset="sectionNav" className="px-5 py-20 lg:px-8">
-        <Container className="grid gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
+      <AnchoredSection id="value" offset="sectionNav" className="lsh-section">
+        <Container className="grid gap-9 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
           <Reveal>
             <SectionHeading eyebrow={value.eyebrow} title={value.title} />
-            <p className="lsh-display mt-6 max-w-2xl border-l-4 border-[var(--lsh-brand-red)] pl-6 text-xl leading-snug text-[var(--lsh-charcoal)]">
+            <p className="mt-5 max-w-2xl text-lg leading-8 text-[var(--lsh-charcoal)]">
               {value.statement}
             </p>
-            <div className="mt-8">
-              <ActionLink action={value.action as ActionKey} variant="onLight">
+            <div className="mt-6">
+              <ActionLink action={value.action as ActionKey} variant="text">
                 {value.actionLabel}
               </ActionLink>
             </div>
           </Reveal>
-          <Reveal delay={0.05} className="lg:pt-10">
-            <ul className="grid gap-3 text-[var(--lsh-charcoal)]">
+          <Reveal>
+            <ul className="divide-y divide-[var(--lsh-rule)] border-y border-[var(--lsh-rule)]">
               {value.items.map((item) => (
-                <li key={item} className="lsh-bullet leading-7">
+                <li key={item} className="py-3 text-base leading-7 text-[var(--lsh-charcoal)]">
                   {item}
                 </li>
               ))}
             </ul>
-            <p className="mt-5 text-sm leading-6 text-[var(--lsh-muted)]">{value.note}</p>
+            <p className="mt-4 text-sm leading-6 text-[var(--lsh-muted)]">{value.note}</p>
           </Reveal>
         </Container>
       </AnchoredSection>
 
-      {/* The closing actions for the four audiences. */}
-      <section className="bg-[var(--lsh-charcoal)] px-5 py-20 text-white lg:px-8">
-        <Container>
-          <Reveal className="max-w-3xl">
+      <section className="bg-[var(--lsh-charcoal)] py-10 text-white lg:py-12">
+        <Container className="grid gap-7 lg:grid-cols-[1.1fr_0.9fr] lg:items-center lg:gap-12">
+          <Reveal>
             <SectionHeading
               tone="onDark"
               eyebrow={closing.eyebrow}
               title={closing.title}
               description={closing.text}
             />
-            <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
+          </Reveal>
+          <Reveal>
+            <div className="flex flex-wrap gap-3">
               {closing.actions.map((item, index) => (
                 <ActionLink
                   key={item.action}
@@ -377,6 +418,10 @@ export function ConnectedCarePage() {
                 </ActionLink>
               ))}
             </div>
+            <p className="mt-4 text-sm leading-6 text-white/75">
+              The partnership action opens your email application; it does not submit an inquiry on
+              this website.
+            </p>
           </Reveal>
         </Container>
       </section>

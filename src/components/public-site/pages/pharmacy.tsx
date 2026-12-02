@@ -1,11 +1,11 @@
 import Image from "next/image";
+import { ChevronDown } from "lucide-react";
 
 import { ActionLink } from "@/components/public-site/action-link";
 import { GraphicBackdrop } from "@/components/public-site/graphic-backdrop";
 import { LifeSupplyLayout } from "@/components/public-site/lifesupply-layout";
 import {
   Container,
-  Eyebrow,
   PublicHero,
   SectionHeading,
 } from "@/components/public-site/lifesupply-primitives";
@@ -13,35 +13,24 @@ import { Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
 import { AnchoredSection } from "@/components/public-site/on-this-page";
 import { PortalConcept } from "@/components/public-site/portal-concept";
 import { SectionNav } from "@/components/public-site/section-nav";
-import { IconBadge, ProcessSteps } from "@/components/public-site/sections";
+import { IconBadge } from "@/components/public-site/sections";
 import type { ActionKey } from "@/lib/public-site/actions";
 import { getGraphic } from "@/lib/public-site/graphics";
 import { iconForTitle } from "@/lib/public-site/icon-map";
 import { LIFE_SUPPLY_CONTENT } from "@/lib/public-site/lifesupply-content";
 
 /**
- * `/pharmacy-solutions/`, re-scoped on 2026-09-13 (product owner) around
- * three levels of engagement, in the order a pharmacy meets them:
- *
- *   hero                the broader relationship, three statuses in one line
- *   #products           the eight explorer categories, available today
- *   #relationships      operations, retail assortment, patient programs
- *   #partner-program    the developing patient-supply model (the address the
- *                       retired partners page redirects to)
- *   #tools              proposed ordering tools, and the labelled concept
- *   #specialty          specialty pharmacy and compounding, under evaluation
- *   contact             one action per conversation, and the stores
- *
- * Product access today, structured pharmacy services in development, and
- * selected regulated opportunities under evaluation: nothing proposed reads
- * as offered, retail availability never reads as a wholesale program, and
- * each enquiry carries the subject of its own conversation.
+ * Store products first, developing programs and tools next, then specialty
+ * opportunities under evaluation. Every consolidated fragment remains outside
+ * a disclosure. Optional detail stays in the HTML through native details;
+ * the shared portal retains its fictional, progressively enhanced example.
  */
 export function PharmacySolutionsPage() {
   const { hub, products, relationships, programs, tools, specialty, closing } =
     LIFE_SUPPLY_CONTENT.pharmacy;
   const [primary, secondary] = hub.actions as readonly ActionKey[];
   const illustration = getGraphic(hub.graphic);
+
   return (
     <LifeSupplyLayout>
       <PublicHero
@@ -60,7 +49,7 @@ export function PharmacySolutionsPage() {
         }
         eyebrow={hub.eyebrow}
         title={hub.title}
-        description={hub.intro}
+        description={hub.intro[0]}
         status={hub.status}
         actions={
           <>
@@ -72,24 +61,20 @@ export function PharmacySolutionsPage() {
 
       <SectionNav items={LIFE_SUPPLY_CONTENT.pharmacy.sections} />
 
-      {/* 1. Medical products for pharmacies: the explorer's eight categories, read for a pharmacy, and the two ways to take it further. */}
-      <AnchoredSection id="products" offset="sectionNav" className="px-5 py-20 lg:px-8">
+      <AnchoredSection id="products" offset="sectionNav" className="lsh-section">
         <Container>
-          <Reveal className="max-w-3xl">
+          <Reveal>
             <SectionHeading
               eyebrow={products.eyebrow}
               title={products.title}
-              description={products.intro}
+              description={products.intro[0]}
             />
           </Reveal>
-          <Stagger
-            as="ul"
-            className="mt-10 grid gap-px bg-[var(--lsh-rule-strong)] sm:grid-cols-2 lg:grid-cols-4"
-          >
+          <Stagger as="ul" className="mt-8 grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-4">
             {products.categories.map((category) => {
               const graphic = getGraphic(category.graphic);
               return (
-                <StaggerItem key={category.title} as="li" className="bg-[var(--lsh-paper)]">
+                <StaggerItem key={category.title} as="li" className="min-w-0">
                   <figure className="relative aspect-[16/10] overflow-hidden bg-[var(--lsh-surface)]">
                     <Image
                       src={graphic.src}
@@ -99,201 +84,241 @@ export function PharmacySolutionsPage() {
                       className="object-cover"
                     />
                   </figure>
-                  <div className="p-5">
-                    <h3 className="lsh-display text-base leading-tight text-[var(--lsh-charcoal)]">
-                      {category.title}
-                    </h3>
-                    <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">
-                      {category.text}
-                    </p>
-                  </div>
+                  <h3 className="mt-4 text-lg leading-7 text-[var(--lsh-charcoal)]">
+                    {category.title.charAt(0) + category.title.slice(1).toLowerCase()}
+                  </h3>
+                  <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">{category.text}</p>
                 </StaggerItem>
               );
             })}
           </Stagger>
-          <Reveal className="mt-8 grid gap-6 border-t border-[var(--lsh-rule-strong)] pt-6 lg:grid-cols-[1.2fr_0.8fr] lg:gap-16">
-            <p className="text-sm leading-6 text-[var(--lsh-muted)]">{products.closing}</p>
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-3 lg:justify-self-end">
-              <ActionLink action={products.action as ActionKey} variant="primary">
-                {products.actionLabel}
-              </ActionLink>
-              <ActionLink action={products.secondaryAction as ActionKey} variant="onLight">
+          <Reveal className="mt-8 border-t border-[var(--lsh-rule)] pt-6">
+            <p className="max-w-3xl text-base leading-7 text-[var(--lsh-muted)]">
+              {products.intro[1]}
+            </p>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <ActionLink action={products.action as ActionKey}>{products.actionLabel}</ActionLink>
+              <ActionLink action={products.secondaryAction as ActionKey} variant="text">
                 {products.secondaryLabel}
               </ActionLink>
             </div>
+            <p className="mt-4 max-w-3xl text-sm leading-6 text-[var(--lsh-muted)]">
+              {products.closing}
+            </p>
           </Reveal>
         </Container>
       </AnchoredSection>
 
-      {/* 2. Three purchasing relationships: which conversation a pharmacy wants to have, each with its own status and its own next step. */}
       <AnchoredSection
         id="relationships"
         offset="sectionNav"
-        className="bg-[var(--lsh-surface)] px-5 py-20 lg:px-8"
+        className="lsh-section border-y border-[var(--lsh-rule)] bg-[var(--lsh-warm)]"
       >
-        <Container>
-          <Reveal className="max-w-3xl">
+        <Container className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
+          <Reveal>
             <SectionHeading eyebrow={relationships.eyebrow} title={relationships.title} />
+            <p className="mt-4 text-base leading-7 text-[var(--lsh-muted)]">{hub.intro[1]}</p>
           </Reveal>
-          <Stagger as="ul" className="mt-12 grid gap-10 md:grid-cols-3 md:gap-8">
-            {relationships.items.map((item, index) => (
-              <StaggerItem
-                key={item.title}
-                as="li"
-                className="flex flex-col border-t-4 border-[var(--lsh-brand-red)] pt-5"
-              >
-                <div className="flex items-start justify-between gap-4">
-                  <div className="flex items-center gap-4">
-                    <IconBadge icon={iconForTitle(item.title)} />
-                    <span className="lsh-display text-[11px] text-[var(--lsh-brand-red)]">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                  </div>
-                  <span className="lsh-display border border-[var(--lsh-rule-strong)] px-2 py-1 text-[10px] text-[var(--lsh-muted)]">
-                    {item.status}
-                  </span>
-                </div>
-                <h3 className="lsh-display mt-5 text-xl leading-tight text-[var(--lsh-charcoal)]">
-                  {item.title}
-                </h3>
-                <p className="mt-3 leading-7 text-[var(--lsh-muted)]">{item.text}</p>
-                <div className="mt-auto pt-6">
-                  <ActionLink action={item.action as ActionKey} variant="onLight">
-                    {item.label}
-                  </ActionLink>
-                </div>
+          <Stagger as="ul" className="divide-y divide-[var(--lsh-rule-strong)]">
+            {relationships.items.map((item) => (
+              <StaggerItem key={item.title} as="li" className="py-6 first:pt-0 last:pb-0">
+                <p className="text-sm font-medium leading-6 text-[var(--lsh-brand-red)]">
+                  {item.status}
+                </p>
+                <h3 className="mt-2 text-xl leading-7 text-[var(--lsh-charcoal)]">{item.title}</h3>
+                <p className="mt-3 text-base leading-7 text-[var(--lsh-muted)]">{item.text}</p>
+                <ActionLink action={item.action as ActionKey} variant="text" className="mt-3">
+                  {item.label}
+                </ActionLink>
               </StaggerItem>
             ))}
           </Stagger>
         </Container>
       </AnchoredSection>
 
-      {/* 3. Patient-supply programs: one developing service, its status, the four steps, and the representative categories as a sentence. */}
-      <AnchoredSection id="partner-program" offset="sectionNav">
-        <ProcessSteps
-          eyebrow={programs.eyebrow}
-          title={programs.title}
-          description={programs.intro}
-          status={programs.status}
-          steps={programs.steps.map((step) => ({ ...step, icon: iconForTitle(step.title) }))}
-          action={
-            <div className="grid gap-5 text-sm leading-6 text-white/70 lg:max-w-3xl">
-              <p>{programs.supporting}</p>
-              <div className="border-t border-white/15 pt-5">
-                <p>
-                  {programs.categoriesLead}{" "}
-                  <span className="text-white">{programs.categories.join(", ")}</span>.{" "}
-                  {programs.categoriesNote}
-                </p>
-                <div className="mt-4">
-                  <ActionLink action={programs.action as ActionKey} variant="onDark">
-                    {programs.actionLabel}
-                  </ActionLink>
-                </div>
-              </div>
-            </div>
-          }
-        />
-      </AnchoredSection>
-
-      {/* 4. Proposed ordering tools: the copy and the capabilities, the status, then the labelled concept with its three uses. */}
       <AnchoredSection
-        id="tools"
+        id="partner-program"
         offset="sectionNav"
-        className="bg-[var(--lsh-surface)] px-5 py-20 lg:px-8"
+        className="lsh-section bg-[var(--lsh-charcoal)] text-white"
       >
         <Container>
-          <div className="grid gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
+          <div className="grid gap-8 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
             <Reveal>
               <SectionHeading
-                eyebrow={tools.eyebrow}
-                title={tools.title}
-                description={tools.paragraphs}
+                tone="onDark"
+                eyebrow={programs.eyebrow}
+                title={programs.title}
+                description={programs.intro[0]}
               />
-              <p className="mt-6 max-w-2xl border-l-2 border-[var(--lsh-brand-red)] pl-4 text-sm leading-6 text-[var(--lsh-charcoal)]">
-                {tools.status}
+              <p className="mt-5 border-l-2 border-[var(--lsh-red-on-ink)] pl-5 text-base leading-7 text-white/90">
+                {programs.status}
               </p>
+              <p className="mt-5 text-sm leading-6 text-white/75">{programs.intro[1]}</p>
             </Reveal>
-            <Reveal delay={0.05} className="lg:pt-10">
-              <Eyebrow as="h3">{tools.capabilitiesTitle}</Eyebrow>
-              <ul className="mt-5 grid gap-3 text-[var(--lsh-charcoal)]">
-                {tools.capabilities.map((capability) => (
-                  <li key={capability} className="lsh-bullet leading-7">
-                    {capability}
-                  </li>
-                ))}
-              </ul>
-            </Reveal>
+            <Stagger as="ol" className="grid gap-x-8 gap-y-7 sm:grid-cols-2">
+              {programs.steps.map((step) => (
+                <StaggerItem key={step.index} as="li" className="border-t border-white/25 pt-5">
+                  <span
+                    className="text-sm font-medium text-[var(--lsh-red-on-ink)]"
+                    aria-hidden="true"
+                  >
+                    {step.index.padStart(2, "0")}
+                  </span>
+                  <h3 className="mt-3 text-xl leading-7 text-white">{step.title}</h3>
+                  <p className="mt-3 text-sm leading-6 text-white/80">{step.text}</p>
+                </StaggerItem>
+              ))}
+            </Stagger>
           </div>
-          <Reveal delay={0.05} className="mt-12">
-            <PortalConcept
-              demo="pharmacy"
-              label={tools.concept.label}
-              note={tools.concept.note}
-              viewsLabel={tools.concept.viewsLabel}
-              views={tools.concept.views}
-            />
+          <Reveal className="mt-8 grid gap-6 border-t border-white/25 pt-6 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
+            <p className="text-base leading-7 text-white/85">{programs.supporting}</p>
+            <div>
+              <p className="text-sm leading-6 text-white/80">
+                {programs.categoriesLead}{" "}
+                <span className="text-white">{programs.categories.join(", ")}</span>.{" "}
+                {programs.categoriesNote}
+              </p>
+              <ActionLink action={programs.action as ActionKey} variant="onDark" className="mt-5">
+                {programs.actionLabel}
+              </ActionLink>
+            </div>
           </Reveal>
         </Container>
       </AnchoredSection>
 
-      {/* 5. Specialty pharmacy and compounding: concise, under evaluation, with the three potential areas and the pointer to Investor Information. */}
-      <AnchoredSection id="specialty" offset="sectionNav" className="px-5 py-20 lg:px-8">
-        <Container className="grid gap-12 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
+      <AnchoredSection id="tools" offset="sectionNav" className="lsh-section">
+        <Container>
+          <Reveal>
+            <SectionHeading
+              eyebrow={tools.eyebrow}
+              title={tools.title}
+              description={tools.paragraphs[0]}
+            />
+            <p className="mt-5 max-w-3xl border-l-2 border-[var(--lsh-brand-red)] pl-5 text-base leading-7 text-[var(--lsh-charcoal)]">
+              {tools.status}
+            </p>
+          </Reveal>
+          <details className="lsh-disclosure group mt-6 border-y border-[var(--lsh-rule)] py-4">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-5">
+              <h3 className="text-lg leading-7">{tools.capabilitiesTitle}</h3>
+              <ChevronDown
+                size={18}
+                aria-hidden="true"
+                className="shrink-0 text-[var(--lsh-brand-red)] transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none"
+              />
+            </summary>
+            <p className="mt-4 max-w-3xl text-base leading-7 text-[var(--lsh-muted)]">
+              {tools.paragraphs[1]}
+            </p>
+            <ul className="mt-5 grid gap-x-8 gap-y-4 sm:grid-cols-2 lg:grid-cols-3">
+              {tools.capabilities.map((capability) => (
+                <li
+                  key={capability}
+                  className="border-l-2 border-[var(--lsh-rule)] pl-4 text-sm leading-6 text-[var(--lsh-muted)]"
+                >
+                  {capability}
+                </li>
+              ))}
+            </ul>
+          </details>
+          <details className="lsh-disclosure group mt-6 border-y border-[var(--lsh-rule)] py-4">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-5">
+              <h3 className="text-lg leading-7">{tools.concept.label}</h3>
+              <ChevronDown
+                size={18}
+                aria-hidden="true"
+                className="shrink-0 text-[var(--lsh-brand-red)] transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none"
+              />
+            </summary>
+            <div className="mt-5 min-w-0">
+              <PortalConcept
+                demo="pharmacy"
+                label={tools.concept.label}
+                note={tools.concept.note}
+                viewsLabel={tools.concept.viewsLabel}
+                views={tools.concept.views}
+              />
+            </div>
+          </details>
+          <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">{tools.concept.note}</p>
+        </Container>
+      </AnchoredSection>
+
+      <AnchoredSection
+        id="specialty"
+        offset="sectionNav"
+        className="lsh-section border-y border-[var(--lsh-rule)] bg-[var(--lsh-warm)]"
+      >
+        <Container className="grid gap-8 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
           <Reveal>
             <SectionHeading eyebrow={specialty.eyebrow} title={specialty.title} />
-            <p className="lsh-display mt-5 inline-block border border-[var(--lsh-brand-red)] px-2 py-1 text-[10px] text-[var(--lsh-brand-red)]">
+            <p className="mt-4 text-sm font-medium leading-6 text-[var(--lsh-brand-red)]">
               {specialty.status}
             </p>
-            <div className="mt-6 grid max-w-2xl gap-4 leading-7 text-[var(--lsh-muted)]">
-              {specialty.paragraphs.map((paragraph) => (
-                <p key={paragraph.slice(0, 40)}>{paragraph}</p>
-              ))}
-            </div>
-            <div className="mt-8 flex flex-wrap items-center gap-x-6 gap-y-3">
+            <p className="mt-4 text-base leading-7 text-[var(--lsh-muted)]">
+              {specialty.paragraphs[0]}
+            </p>
+            <p className="mt-4 border-l-2 border-[var(--lsh-brand-red)] pl-5 text-base leading-7 text-[var(--lsh-charcoal)]">
+              {specialty.paragraphs[3]}
+            </p>
+            <details className="lsh-disclosure group mt-5 border-y border-[var(--lsh-rule)] py-4">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-5">
+                <h3 className="text-lg leading-7">Assessment and regulatory requirements</h3>
+                <ChevronDown
+                  size={18}
+                  aria-hidden="true"
+                  className="shrink-0 text-[var(--lsh-brand-red)] transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none"
+                />
+              </summary>
+              <div className="mt-4 grid gap-4 text-base leading-7 text-[var(--lsh-muted)]">
+                {specialty.paragraphs.slice(1, 3).map((paragraph) => (
+                  <p key={paragraph}>{paragraph}</p>
+                ))}
+              </div>
+            </details>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
               {specialty.actions.map((action, index) => (
                 <ActionLink
                   key={action}
                   action={action as ActionKey}
-                  variant={index === 0 ? "primary" : "onLight"}
+                  variant={index === 0 ? "primary" : "text"}
                 >
                   {specialty.actionLabels[index]}
                 </ActionLink>
               ))}
             </div>
           </Reveal>
-          <Reveal delay={0.05} className="lg:pt-10">
-            <Eyebrow as="h3">{specialty.areasTitle}</Eyebrow>
-            <ul className="mt-5 grid gap-6">
+          <Reveal>
+            <h3 className="text-xl leading-7 text-[var(--lsh-charcoal)]">{specialty.areasTitle}</h3>
+            <ul className="mt-5 divide-y divide-[var(--lsh-rule)]">
               {specialty.areas.map((area) => (
-                <li key={area.title} className="flex gap-4">
+                <li key={area.title} className="flex gap-4 py-5 first:pt-0">
                   <IconBadge icon={iconForTitle(area.title)} size={18} />
-                  <div>
-                    <h4 className="lsh-display text-lg text-[var(--lsh-charcoal)]">{area.title}</h4>
-                    <p className="mt-1 text-sm leading-6 text-[var(--lsh-muted)]">{area.text}</p>
+                  <div className="min-w-0">
+                    <h4 className="text-lg leading-7 text-[var(--lsh-charcoal)]">{area.title}</h4>
+                    <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">{area.text}</p>
                   </div>
                 </li>
               ))}
             </ul>
-            <div className="mt-8 border-t border-[var(--lsh-rule)] pt-5">
-              <p className="text-sm leading-6 text-[var(--lsh-muted)]">{specialty.investorNote}</p>
-              <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-3">
-                <ActionLink action={specialty.investorAction as ActionKey} variant="onLight">
-                  {specialty.investorLabel}
-                </ActionLink>
-                <ActionLink action={specialty.visionAction as ActionKey} variant="onLight">
-                  {specialty.visionLabel}
-                </ActionLink>
-              </div>
+            <p className="mt-5 border-t border-[var(--lsh-rule)] pt-5 text-sm leading-6 text-[var(--lsh-muted)]">
+              {specialty.investorNote}
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-x-6 gap-y-3">
+              <ActionLink action={specialty.investorAction as ActionKey} variant="text">
+                {specialty.investorLabel}
+              </ActionLink>
+              <ActionLink action={specialty.visionAction as ActionKey} variant="text">
+                {specialty.visionLabel}
+              </ActionLink>
             </div>
           </Reveal>
         </Container>
       </AnchoredSection>
 
-      {/* 6. Contact: one action per conversation, the program checklist, and the way to the stores. */}
-      <section className="bg-[var(--lsh-charcoal)] px-5 py-20 text-white lg:px-8">
+      <section className="lsh-section bg-[var(--lsh-charcoal)] text-white">
         <Container>
-          <Reveal className="max-w-3xl">
+          <Reveal>
             <SectionHeading
               tone="onDark"
               eyebrow={closing.eyebrow}
@@ -301,45 +326,49 @@ export function PharmacySolutionsPage() {
               description={closing.text}
             />
           </Reveal>
-          <Stagger as="ul" className="mt-10 grid gap-px bg-white/15 md:grid-cols-3">
+          <Stagger as="ul" className="mt-8 grid gap-8 md:grid-cols-3">
             {closing.actions.map((item) => (
               <StaggerItem
                 key={item.action}
                 as="li"
-                className="flex flex-col bg-[var(--lsh-charcoal)] p-6"
+                className="flex flex-col border-t border-white/25 pt-5"
               >
-                <h3 className="lsh-display text-lg text-white">{item.title}</h3>
-                <p className="mt-2 text-sm leading-6 text-white/70">{item.text}</p>
-                <div className="mt-auto pt-6">
+                <h3 className="text-xl leading-7 text-white">{item.title}</h3>
+                <p className="mt-3 text-base leading-7 text-white/80">{item.text}</p>
+                <div className="mt-auto pt-5">
                   <ActionLink action={item.action as ActionKey} variant="onDark" />
                 </div>
               </StaggerItem>
             ))}
           </Stagger>
-          <div className="mt-12 grid gap-10 border-t border-white/15 pt-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
-            <Reveal>
-              <p className="lsh-display text-[10px] text-[var(--lsh-red-on-ink)]">
-                {closing.checklistTitle}
-              </p>
-              <ol className="mt-4 divide-y divide-white/15 border-y border-white/15">
-                {closing.checklist.map((item, index) => (
-                  <li key={item} className="flex gap-5 py-3">
-                    <span className="lsh-display w-6 shrink-0 pt-1 text-[11px] text-[var(--lsh-red-on-ink)]">
-                      {String(index + 1).padStart(2, "0")}
-                    </span>
-                    <span className="text-sm leading-7 text-white/85">{item}</span>
-                  </li>
-                ))}
-              </ol>
-              <p className="mt-4 text-sm leading-6 text-white/60">{closing.supporting}</p>
-            </Reveal>
-            <Reveal delay={0.05} className="lg:border-l lg:border-white/25 lg:pl-10">
-              <p className="text-sm leading-6 text-white/75">{closing.storesLead}</p>
-              <div className="mt-4">
-                <ActionLink action={closing.storesAction as ActionKey} variant="onDark">
-                  {closing.storesLabel}
-                </ActionLink>
-              </div>
+          <div className="mt-8 grid gap-6 border-t border-white/25 pt-6 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
+            <div>
+              <details className="lsh-disclosure group">
+                <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-5">
+                  <h3 className="text-lg leading-7 text-white">{closing.checklistTitle}</h3>
+                  <ChevronDown
+                    size={18}
+                    aria-hidden="true"
+                    className="shrink-0 text-[var(--lsh-red-on-ink)] transition-transform duration-150 group-open:rotate-180 motion-reduce:transition-none"
+                  />
+                </summary>
+                <ol className="mt-4 list-decimal space-y-3 pl-5 text-base leading-7 text-white/85">
+                  {closing.checklist.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ol>
+              </details>
+              <p className="mt-3 text-sm leading-6 text-white/75">{closing.supporting}</p>
+            </div>
+            <Reveal className="lg:border-l lg:border-white/25 lg:pl-8">
+              <p className="text-base leading-7 text-white/85">{closing.storesLead}</p>
+              <ActionLink
+                action={closing.storesAction as ActionKey}
+                variant="onDark"
+                className="mt-4"
+              >
+                {closing.storesLabel}
+              </ActionLink>
             </Reveal>
           </div>
         </Container>

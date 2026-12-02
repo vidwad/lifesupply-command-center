@@ -1,71 +1,48 @@
 import Image from "next/image";
-import Link from "next/link";
-import { ArrowRight, ExternalLink } from "lucide-react";
+import { ArrowRight, ChevronDown, ExternalLink } from "lucide-react";
 
 import { ActionLink } from "@/components/public-site/action-link";
-import { Container, SectionHeading } from "@/components/public-site/lifesupply-primitives";
-import {
-  Reveal,
-  ScrollBeam,
-  SpotlightCard,
-  Stagger,
-  StaggerItem,
-} from "@/components/public-site/motion";
-import { ParallaxBand } from "@/components/public-site/parallax-band";
-import { IconBadge, SplitSection } from "@/components/public-site/sections";
-import { getGraphic } from "@/lib/public-site/graphics";
-import { iconForTitle } from "@/lib/public-site/icon-map";
+import { Container, Eyebrow, SectionHeading } from "@/components/public-site/lifesupply-primitives";
+import { Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
 import { orderedMilestones } from "@/lib/public-site/content/about";
+import { getGraphic } from "@/lib/public-site/graphics";
+import { getLegacyBand } from "@/lib/public-site/legacy-bands";
 import { LIFE_SUPPLY_CONTENT } from "@/lib/public-site/lifesupply-content";
 import { METABOLIC_ROUTES, PHARMACY_ROUTES } from "@/lib/public-site/routes";
 
-/**
- * The About sections the homepage also carries (product owner, 2026-09-11):
- * footprint and milestones, the operating-base band, growth direction, and
- * the developing opportunities. One rendering each, used by both pages, so
- * the two cannot drift.
- */
-
-/** Footprint beside the dated public record. */
+/** Corporate footprint and dated records belong to About, not the Home introduction. */
 export function FootprintAndMilestones() {
   const { about } = LIFE_SUPPLY_CONTENT;
   const footprintGraphic = getGraphic("facade");
   return (
-    <section className="bg-[var(--lsh-surface)] px-5 py-20 lg:px-8">
-      <Container className="grid gap-12 lg:grid-cols-[0.8fr_1.2fr]">
-        <div className="lg:sticky lg:top-28 lg:self-start">
+    <section className="lsh-section">
+      <Container className="grid gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
+        <div className="min-w-0">
           <Reveal>
             <SectionHeading eyebrow={about.footprint.eyebrow} title={about.footprint.title} />
           </Reveal>
-          {/*
-           * Country by country since 2026-09-12 (product owner), each naming
-           * the brands that operate there, rather than one paragraph that ran
-           * the two together.
-           */}
-          <Stagger as="dl" className="mt-8 grid gap-6">
+          <Stagger as="dl" className="mt-7 grid gap-6">
             {about.footprint.regions.map((region) => (
               <StaggerItem key={region.name} className="border-t border-[var(--lsh-rule)] pt-5">
-                <dt className="lsh-display text-[11px] text-[var(--lsh-brand-red)]">
-                  {region.name}
-                </dt>
-                <dd className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">{region.text}</dd>
+                <dt className="text-lg font-medium leading-7">{region.name}</dt>
+                <dd className="mt-2 text-base leading-7 text-[var(--lsh-muted)]">{region.text}</dd>
               </StaggerItem>
             ))}
           </Stagger>
-          <Reveal delay={0.1} className="group mt-8">
-            <figure className="relative overflow-hidden border-t-4 border-[var(--lsh-brand-red)]">
+          <Reveal className="mt-7">
+            <figure className="overflow-hidden border-t-2 border-[var(--lsh-brand-red)]">
               <Image
                 src={footprintGraphic.src}
                 alt={footprintGraphic.alt}
                 width={footprintGraphic.width}
                 height={footprintGraphic.height}
-                sizes="(min-width: 1024px) 420px, 100vw"
-                className="h-auto w-full transition-transform duration-1000 ease-out group-hover:scale-[1.03] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+                sizes="(min-width: 1024px) 480px, 100vw"
+                className="h-auto w-full"
               />
             </figure>
           </Reveal>
         </div>
-        <div>
+        <div className="min-w-0">
           <Reveal>
             <SectionHeading
               eyebrow={about.milestones.eyebrow}
@@ -73,161 +50,174 @@ export function FootprintAndMilestones() {
               description={about.milestones.note}
             />
           </Reveal>
-          <ScrollBeam className="mt-10 pl-8">
-            <ol className="grid gap-8">
-              {orderedMilestones().map((item) => (
-                <Reveal key={`${item.date}-${item.text}`} as="li" className="relative">
-                  <span
-                    className="absolute -left-8 top-1.5 h-3 w-3 -translate-x-[calc(50%-1px)] rounded-full bg-[var(--lsh-brand-red)] ring-4 ring-[var(--lsh-surface)]"
-                    aria-hidden="true"
-                  />
-                  <p className="lsh-display text-[11px] text-[var(--lsh-brand-red)]">{item.date}</p>
-                  <p className="lsh-display mt-1 text-xl leading-tight text-[var(--lsh-charcoal)]">
-                    {item.text}
-                  </p>
-                  <p className="mt-2 text-sm text-[var(--lsh-muted)]">
-                    Source:{" "}
+          <Stagger as="ol" className="mt-7 divide-y divide-[var(--lsh-rule)]">
+            {orderedMilestones().map((item) => (
+              <StaggerItem
+                key={`${item.date}-${item.text}`}
+                as="li"
+                className="grid gap-2 py-5 first:pt-0 sm:grid-cols-[8rem_1fr] sm:gap-6"
+              >
+                <p className="text-sm font-medium leading-6 text-[var(--lsh-brand-red)]">
+                  {item.date}
+                </p>
+                <div>
+                  <p className="text-base leading-7">{item.text}</p>
+                  <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">
                     {item.href ? (
                       <a
                         href={item.href}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors hover:text-[var(--lsh-brand-red)]"
+                        className="inline-flex min-h-11 items-center gap-2 underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors duration-200 hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none"
                       >
-                        {item.source} <ExternalLink size={12} aria-hidden="true" />
+                        {item.source} <ExternalLink size={14} aria-hidden="true" />
                       </a>
                     ) : (
                       item.source
                     )}
                   </p>
-                </Reveal>
-              ))}
-            </ol>
-          </ScrollBeam>
+                  {item.sortKey === "2025-12-31" ? (
+                    <div className="mt-2">
+                      <ActionLink action="investor_materials" variant="text">
+                        {about.milestones.reportCta}
+                      </ActionLink>
+                      <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">
+                        {about.milestones.emailNote}
+                      </p>
+                    </div>
+                  ) : null}
+                </div>
+              </StaggerItem>
+            ))}
+          </Stagger>
         </div>
       </Container>
     </section>
   );
 }
 
-/** The operating-base banner: the warehouse band on ink. */
+/** Original registered warehouse photograph; static rather than scroll-driven. */
 export function OperatingBaseBand() {
   const { about } = LIFE_SUPPLY_CONTENT;
+  const image = getLegacyBand("warehouse");
   return (
-    <ParallaxBand
-      band="warehouse"
-      tone="ink"
-      eyebrow={about.bands.warehouse.eyebrow}
-      statement={about.bands.warehouse.statement}
-    />
+    <section
+      data-band="warehouse"
+      className="lsh-section relative overflow-hidden bg-[var(--lsh-ink)] text-white"
+    >
+      <div aria-hidden="true" className="absolute inset-x-0 top-[-30%] h-[160%]">
+        <Image
+          src={image.src}
+          alt=""
+          fill
+          sizes="100vw"
+          className="object-cover"
+          draggable={false}
+        />
+      </div>
+      <div
+        aria-hidden="true"
+        className="absolute inset-0 [background-image:linear-gradient(100deg,rgba(20,20,20,0.9)_0%,rgba(20,20,20,0.85)_60%,rgba(222,0,0,0.85)_100%)]"
+      />
+      <Container className="relative">
+        <Reveal className="max-w-3xl">
+          <Eyebrow tone="onDark">{about.bands.warehouse.eyebrow}</Eyebrow>
+          <p className="mt-4 text-2xl leading-8 sm:text-3xl sm:leading-10">
+            {about.bands.warehouse.statement}
+          </p>
+        </Reveal>
+      </Container>
+    </section>
   );
 }
 
-/** Growth direction, closing on the stores. */
+/** Retained subordinate growth treatment, using the original registered image. */
 export function GrowthDirection() {
   const { about } = LIFE_SUPPLY_CONTENT;
+  const graphic = getGraphic("boardroom");
   return (
-    <SplitSection
-      tone="onDark"
-      eyebrow={about.direction.eyebrow}
-      title={about.direction.title}
-      graphic="boardroom"
-      side="left"
-    >
-      <p className="text-white/85">{about.direction.lead}</p>
-      {about.direction.paragraphs.map((paragraph) => (
-        <p key={paragraph.slice(0, 40)}>{paragraph}</p>
-      ))}
-      <div className="pt-2">
-        <ActionLink action="growth_strategy">Explore our growth strategy</ActionLink>
-      </div>
-    </SplitSection>
+    <section className="lsh-section bg-[var(--lsh-charcoal)] text-white">
+      <Container className="grid items-center gap-10 lg:grid-cols-2 lg:gap-16">
+        <Reveal>
+          <Image
+            src={graphic.src}
+            alt={graphic.alt}
+            width={graphic.width}
+            height={graphic.height}
+            sizes="(min-width: 1024px) 600px, 100vw"
+            className="h-auto w-full"
+          />
+        </Reveal>
+        <Reveal>
+          <SectionHeading
+            tone="onDark"
+            eyebrow={about.direction.eyebrow}
+            title={about.direction.title}
+            description={about.direction.lead}
+          />
+          {about.direction.paragraphs.map((paragraph) => (
+            <p key={paragraph} className="mt-4 text-base leading-7 text-white/85">
+              {paragraph}
+            </p>
+          ))}
+          <ActionLink action="growth_strategy" className="mt-6">
+            Explore our growth strategy
+          </ActionLink>
+        </Reveal>
+      </Container>
+    </section>
   );
 }
 
-/**
- * Developing opportunities. Two columns: the heading, the strategy
- * statement, and the status note hold the left; each opportunity carries its
- * own discussion in a card on the right.
- */
-/**
- * Where each developing card goes when it is clicked (product owner,
- * 2026-09-12): its own page under Solutions. Read from the route registry by
- * the item's key, so the content model holds no paths and a card can never
- * point at an address the registry does not publish.
- */
 const DEVELOPING_ROUTES = {
   metabolic: METABOLIC_ROUTES.hub,
   pharmacy: PHARMACY_ROUTES.hub,
 } as const;
 
+/** Retained subordinate development view; status is visible before disclosure. */
 export function DevelopingOpportunities() {
   const { about } = LIFE_SUPPLY_CONTENT;
   return (
-    <section className="px-5 py-20 lg:px-8">
-      <Container className="grid gap-12 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
-        <div className="lg:sticky lg:top-28 lg:self-start">
-          <Reveal>
-            <SectionHeading eyebrow={about.developing.eyebrow} title={about.developing.title} />
-          </Reveal>
-          <Reveal delay={0.1}>
-            <p className="mt-7 border-l-4 border-[var(--lsh-brand-red)] pl-6 text-lg leading-8 text-[var(--lsh-charcoal)]">
-              {about.developing.lead}
-            </p>
-          </Reveal>
-          {/* Neither programme can be bought; the section says so in words. */}
-          <Reveal delay={0.15}>
-            <p className="mt-7 text-sm leading-6 text-[var(--lsh-muted)]">
-              {about.developing.note}
-            </p>
-          </Reveal>
-        </div>
+    <section className="lsh-section">
+      <Container className="grid gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
+        <Reveal>
+          <SectionHeading
+            eyebrow={about.developing.eyebrow}
+            title={about.developing.title}
+            description={about.developing.lead}
+          />
+          <p className="mt-5 border-l-2 border-[var(--lsh-brand-red)] pl-4 text-sm leading-6 text-[var(--lsh-muted)]">
+            {about.developing.note}
+          </p>
+        </Reveal>
         <div>
-          <Reveal>
-            <p className="lsh-display text-[11px] text-[var(--lsh-brand-red)]">
-              {about.developing.intro}
-            </p>
-          </Reveal>
-          <Stagger as="ul" className="mt-6 grid gap-5">
+          <p className="text-sm leading-6 text-[var(--lsh-muted)]">{about.developing.intro}</p>
+          <Stagger as="ul" className="mt-6 divide-y divide-[var(--lsh-rule)]">
             {about.developing.items.map((item) => (
-              <StaggerItem key={item.title} as="li" className="h-full">
-                {/*
-                 * `article` is not a name-from-content role, so without an
-                 * explicit label this link reaches assistive technology with
-                 * no name at all. The programme title is the name.
-                 */}
-                <Link
+              <StaggerItem key={item.key} as="li" className="py-6 first:pt-0">
+                <span className="text-sm font-medium text-[var(--lsh-brand-red)]">
+                  {item.status}
+                </span>
+                <h3 className="mt-2 text-2xl leading-8">{item.title}</h3>
+                <p className="mt-3 text-base leading-7 text-[var(--lsh-muted)]">{item.text}</p>
+                <details className="lsh-disclosure group mt-3">
+                  <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-4 py-2 text-sm font-medium transition-colors duration-200 hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none">
+                    {about.disclosures.program}
+                    <ChevronDown
+                      size={16}
+                      aria-hidden="true"
+                      className="shrink-0 group-open:rotate-180"
+                    />
+                  </summary>
+                  <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">{item.detail}</p>
+                </details>
+                <a
                   href={DEVELOPING_ROUTES[item.key]}
                   aria-label={item.title}
-                  className="group block h-full"
+                  className="lsh-action mt-3 inline-flex min-h-11 items-center gap-2 text-sm text-[var(--lsh-brand-red)] underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors duration-200 hover:decoration-[var(--lsh-brand-red)] motion-reduce:transition-none"
                 >
-                  <SpotlightCard
-                    as="article"
-                    className="lsh-lift h-full border-t-2 border-[var(--lsh-rule-strong)] bg-[var(--lsh-paper)] p-7 transition-colors group-hover:border-[var(--lsh-brand-red)] lg:p-8"
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <IconBadge icon={iconForTitle(item.title)} />
-                      <span className="lsh-display border border-[var(--lsh-brand-red)] px-2 py-0.5 text-[10px] text-[var(--lsh-brand-red)]">
-                        {item.status}
-                      </span>
-                    </div>
-                    <h3 className="lsh-display mt-6 text-2xl leading-tight text-[var(--lsh-charcoal)]">
-                      {item.title}
-                    </h3>
-                    <p className="mt-3 leading-7 text-[var(--lsh-muted)]">{item.text}</p>
-                    <p className="mt-3 border-t border-[var(--lsh-rule)] pt-3 text-sm leading-6 text-[var(--lsh-muted)]">
-                      {item.detail}
-                    </p>
-                    <span className="lsh-display mt-5 inline-flex items-center gap-2 text-[11px] text-[var(--lsh-brand-red)]">
-                      {item.cta}
-                      <ArrowRight
-                        size={15}
-                        aria-hidden="true"
-                        className="transition-transform duration-300 group-hover:translate-x-0.5 motion-reduce:transition-none"
-                      />
-                    </span>
-                  </SpotlightCard>
-                </Link>
+                  {item.cta} <ArrowRight size={16} aria-hidden="true" />
+                </a>
               </StaggerItem>
             ))}
           </Stagger>

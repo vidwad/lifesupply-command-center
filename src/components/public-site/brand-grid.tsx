@@ -46,7 +46,7 @@ export function BrandGrid({ compact = false }: { compact?: boolean }) {
                   width={products.width}
                   height={products.height}
                   sizes="(min-width: 1280px) 300px, (min-width: 640px) 50vw, 100vw"
-                  className="aspect-video w-full object-cover"
+                  className="aspect-video w-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.02] motion-reduce:transition-none motion-reduce:group-hover:scale-100"
                 />
               ) : (
                 <BrandImage
@@ -59,9 +59,9 @@ export function BrandGrid({ compact = false }: { compact?: boolean }) {
             </div>
             <span
               aria-hidden="true"
-              className="mt-0 block h-0.5 w-full origin-left scale-x-0 bg-[var(--lsh-brand-red)] transition-transform duration-500 ease-out group-hover:scale-x-100 motion-reduce:transition-none"
+              className="mt-0 block h-0.5 w-full origin-left scale-x-0 bg-[var(--lsh-brand-red)] transition-transform duration-200 ease-out group-hover:scale-x-100 motion-reduce:transition-none"
             />
-            <p className="lsh-display mt-5 text-[10px] text-[var(--lsh-brand-red)]">
+            <p className="lsh-display mt-5 text-sm text-[var(--lsh-brand-red)]">
               {brandCardDescriptor(record)}
             </p>
             {record.asset ? (
@@ -86,7 +86,7 @@ export function BrandGrid({ compact = false }: { compact?: boolean }) {
               <ExternalLink
                 size={15}
                 aria-hidden="true"
-                className="transition-transform duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 motion-reduce:transition-none"
+                className="transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 motion-reduce:transition-none motion-reduce:group-hover:translate-x-0 motion-reduce:group-hover:translate-y-0"
               />
             </span>
           </a>

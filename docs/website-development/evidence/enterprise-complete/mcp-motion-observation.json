@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-02",
+  "environment": "Fresh Firefox MCP guest, public production-mode local preview",
+  "viewport": { "width": 1440, "height": 600 },
+  "route": "/",
+  "selector": "#businesses [data-public-motion=reveal] (first)",
+  "reducedMotion": "no-preference",
+  "initialVerticalOffsetPx": 16,
+  "observedIntermediateVerticalOffsetsPx": [14.8454, 10.872, 7.53679, 5.26039, 3.7127, 2.34314, 1.68165, 1.19927, 0.829005, 0.576678, 0.307369, 0.210533, 0.0932057, 0.055759, 0.0278985, 0.0137053, 0.00597732, 0.00231396, 0.000372905, 0.00000363798],
+  "allSampledOpacity": 1,
+  "settledTransform": "none",
+  "secondSectionVisitTransform": "none",
+  "aboutGuestCheck": { "route": "/about-us", "status": 200, "originalHero": "aboutMedtech", "pageErrors": [] }
+}

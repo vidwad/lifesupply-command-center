@@ -301,7 +301,7 @@
    * stranded the way a cancelled script can.
    */
   .lsh-enter {
-    animation: lsh-enter-rise 0.7s cubic-bezier(0.23, 1, 0.32, 1) both;
+    animation: lsh-enter-rise 0.42s cubic-bezier(0.23, 1, 0.32, 1) both;
     animation-delay: var(--lsh-enter-delay, 0s);
   }
 
@@ -1044,45 +1044,59 @@
   }
 
   @media (prefers-reduced-motion: no-preference) {
+    /* One-time accents, not perpetual movement or motion-dependent content. */
+    .lsh-accent-rule {
+      transform-origin: left center;
+      animation: lsh-accent-arrive 0.55s cubic-bezier(0.23, 1, 0.32, 1) both;
+    }
+
+    .lsh-action svg {
+      transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    .lsh-action:hover svg {
+      transform: translateX(2px);
+    }
+
     /* The Connected Care connectors appear once, and never move afterwards. */
     .lsh-cc-lines {
       animation: lsh-cc-reveal 0.9s ease-out both;
     }
 
     .lsh-storefront-category-rule {
-      animation: lsh-editorial-rule-travel 7s cubic-bezier(0.23, 1, 0.32, 1) infinite alternate;
+      animation: lsh-editorial-rule-travel 0.8s cubic-bezier(0.23, 1, 0.32, 1) both;
     }
 
     .lsh-storefront-category-visual img {
-      animation: lsh-storefront-image-breathe 18s ease-in-out infinite alternate;
+      animation: lsh-storefront-image-breathe 1.1s ease-in-out both;
     }
 
     .lsh-storefront-category-mark--one {
-      animation: lsh-storefront-mark-drift 8s ease-in-out infinite alternate;
+      animation: lsh-storefront-mark-drift 1.1s ease-in-out both;
     }
 
     .lsh-storefront-category-mark--two {
-      animation: lsh-storefront-mark-drift 9s ease-in-out infinite alternate-reverse;
+      animation: lsh-storefront-mark-drift 1.2s ease-in-out both;
     }
 
     .lsh-metabolic-hero-halo--one {
-      animation: lsh-metabolic-drift 14s ease-in-out infinite alternate;
+      animation: lsh-metabolic-drift 1.1s ease-in-out both;
     }
 
     .lsh-metabolic-hero-halo--two {
-      animation: lsh-metabolic-drift 10s ease-in-out infinite alternate-reverse;
+      animation: lsh-metabolic-drift 1.2s ease-in-out both;
     }
 
     .lsh-metabolic-editorial img {
-      animation: lsh-metabolic-image-breathe 16s ease-in-out infinite alternate;
+      animation: lsh-metabolic-image-breathe 1.1s ease-in-out both;
     }
 
     .lsh-metabolic-editorial-line {
-      animation: lsh-metabolic-line-travel 6s cubic-bezier(0.23, 1, 0.32, 1) infinite alternate;
+      animation: lsh-metabolic-line-travel 0.8s cubic-bezier(0.23, 1, 0.32, 1) both;
     }
 
     .lsh-metabolic-rhythm-unit {
-      animation: lsh-metabolic-rhythm-rise 2.7s cubic-bezier(0.23, 1, 0.32, 1) infinite alternate;
+      animation: lsh-metabolic-rhythm-rise 0.8s cubic-bezier(0.23, 1, 0.32, 1) both;
     }
 
     .lsh-metabolic-rhythm-unit--two {
@@ -1094,7 +1108,7 @@
     }
 
     .lsh-metabolic-coordinates {
-      animation: lsh-metabolic-coordinates-float 11s ease-in-out infinite alternate;
+      animation: lsh-metabolic-coordinates-float 1.1s ease-in-out both;
     }
 
     .lsh-lift {
@@ -1106,6 +1120,15 @@
 
     .lsh-lift:hover {
       transform: translateY(-4px);
+    }
+  }
+
+  @keyframes lsh-accent-arrive {
+    from {
+      transform: scaleX(0.65);
+    }
+    to {
+      transform: scaleX(1);
     }
   }
 
@@ -1318,7 +1341,13 @@
     .lsh-shell *::before,
     .lsh-shell *::after {
       scroll-behavior: auto !important;
+      animation: none !important;
       transition-duration: 0.01ms !important;
+    }
+
+    /* Remove server-written entrance transforms even before hydration. */
+    .lsh-shell [data-public-motion] {
+      transform: none !important;
     }
 
     .lsh-action:active {

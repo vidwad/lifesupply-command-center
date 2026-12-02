@@ -75,7 +75,12 @@ export function Eyebrow({
 
 /** The legacy red baseline rule. Decorative; hidden from assistive tech. */
 export function RedRule({ className = "w-28" }: { className?: string }) {
-  return <div className={`h-1 bg-[var(--lsh-brand-red)] ${className}`} aria-hidden="true" />;
+  return (
+    <div
+      className={`lsh-accent-rule h-1 bg-[var(--lsh-brand-red)] ${className}`}
+      aria-hidden="true"
+    />
+  );
 }
 
 /**
@@ -228,7 +233,7 @@ export function PublicHero({
                 className={`lsh-enter max-w-2xl leading-6 text-white/80 lg:leading-8 ${index === 0 ? "mt-4 lg:mt-6" : "mt-3 lg:mt-4"} ${isHome ? "text-lg" : "text-base sm:text-lg"}`}
                 style={
                   {
-                    "--lsh-enter-delay": `${0.16 + index * 0.04}s`,
+                    "--lsh-enter-delay": `${Math.min(0.12 + index * 0.03, 0.18)}s`,
                   } as React.CSSProperties
                 }
               >
@@ -239,16 +244,16 @@ export function PublicHero({
           {status ? (
             <div
               className="lsh-enter mt-5 max-w-xl border-l-2 border-[var(--lsh-red-on-ink)] pl-4 lg:mt-7"
-              style={{ "--lsh-enter-delay": "0.24s" } as React.CSSProperties}
+              style={{ "--lsh-enter-delay": "0.18s" } as React.CSSProperties}
             >
-              <p className="lsh-display text-[10px] text-[var(--lsh-red-on-ink)]">Status</p>
+              <p className="lsh-display text-sm text-[var(--lsh-red-on-ink)]">Status</p>
               <p className="mt-1 text-sm leading-5 text-white/85 lg:leading-6">{status}</p>
             </div>
           ) : null}
           {actions ? (
             <div
               className="lsh-enter mt-6 flex flex-wrap gap-3 lg:mt-9"
-              style={{ "--lsh-enter-delay": "0.24s" } as React.CSSProperties}
+              style={{ "--lsh-enter-delay": "0.18s" } as React.CSSProperties}
             >
               {actions}
             </div>

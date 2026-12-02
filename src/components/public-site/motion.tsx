@@ -70,11 +70,11 @@ const IN_VIEW_STAGGER = {
  * depends on a script finishing in order to be read.
  */
 const rise: Variants = {
-  hidden: { y: 24 },
+  hidden: { y: 16 },
   visible: { y: 0 },
 };
 
-/** Fade and rise once, when the element scrolls into view. */
+/** Rise once in view; text is always fully visible, including without JavaScript. */
 export function Reveal({
   children,
   delay = 0,
@@ -90,11 +90,12 @@ export function Reveal({
   const Tag = motion[as];
   return (
     <Tag
+      data-public-motion="reveal"
       className={className}
       variants={rise}
       initial="hidden"
       {...(reduce ? IMMEDIATE : IN_VIEW_REVEAL)}
-      transition={reduce ? INSTANT : { duration: 0.7, ease: EASE, delay }}
+      transition={reduce ? INSTANT : { duration: 0.42, ease: EASE, delay: Math.min(delay, 0.18) }}
     >
       {children}
     </Tag>
@@ -113,7 +114,7 @@ export function Reveal({
 
 const staggerParent: Variants = {
   hidden: {},
-  visible: { transition: { staggerChildren: 0.09, delayChildren: 0.05 } },
+  visible: { transition: { staggerChildren: 0.06, delayChildren: 0 } },
 };
 const staggerParentInstant: Variants = {
   hidden: {},
@@ -138,6 +139,7 @@ export function Stagger({
   const Tag = motion[as];
   return (
     <Tag
+      data-public-motion="stagger"
       className={className}
       variants={reduce ? staggerParentInstant : staggerParent}
       initial="hidden"
@@ -161,9 +163,10 @@ export function StaggerItem({
   const Tag = motion[as];
   return (
     <Tag
+      data-public-motion="item"
       className={className}
       variants={rise}
-      transition={reduce ? INSTANT : { duration: 0.6, ease: EASE }}
+      transition={reduce ? INSTANT : { duration: 0.36, ease: EASE }}
     >
       {children}
     </Tag>

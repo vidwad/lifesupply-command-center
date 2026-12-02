@@ -1,0 +1,10 @@
+Running 6 tests using 3 workers
+
+  ✓  2 [chromium] › tests/e2e/lifesupply-public.spec.ts:874:7 › LifeSupply public site › presents Pharmacy Solutions at three levels, with one subject per conversation (2.6s)
+  ✓  3 [chromium] › tests/e2e/lifesupply-public.spec.ts:1176:7 › LifeSupply public site › keeps every pathway whole in its section (2.9s)
+  ✓  5 [mobile-chrome] › tests/e2e/lifesupply-public.spec.ts:874:7 › LifeSupply public site › presents Pharmacy Solutions at three levels, with one subject per conversation (2.7s)
+  ✓  1 [chromium] › tests/e2e/lifesupply-public.spec.ts:237:7 › LifeSupply public site › preserves About history and development boundaries while Home uses a compact summary (7.2s)
+  ✓  6 [mobile-chrome] › tests/e2e/lifesupply-public.spec.ts:1176:7 › LifeSupply public site › keeps every pathway whole in its section (2.4s)
+  ✓  4 [mobile-chrome] › tests/e2e/lifesupply-public.spec.ts:237:7 › LifeSupply public site › preserves About history and development boundaries while Home uses a compact summary (6.1s)
+
+  6 passed (11.4s)

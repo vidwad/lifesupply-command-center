@@ -1,0 +1,5 @@
+> lifesupply-command-center@0.0.1 format:check /home/ubuntu/lifesupply-current-review
+> prettier --check "**/*.{ts,tsx,js,jsx,json,md,css}"
+
+Checking formatting...
+All matched files use Prettier code style!

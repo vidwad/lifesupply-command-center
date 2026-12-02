@@ -9,6 +9,7 @@ import {
   PublicHero,
   SectionHeading,
 } from "@/components/public-site/lifesupply-primitives";
+import { Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
 import { HeroBackdrop } from "@/components/public-site/parallax-band";
 import type { ActionKey } from "@/lib/public-site/actions";
 import { LIFE_SUPPLY_CONTENT } from "@/lib/public-site/lifesupply-content";
@@ -19,7 +20,7 @@ const DEVELOPING_ROUTES = {
   pharmacy: PHARMACY_ROUTES.hub,
 };
 
-/** Approved enterprise slice: operating businesses first, detailed history on About. */
+/** Operating businesses first. Motion never changes the scoped, static proof. */
 export function LifeSupplyHome() {
   const { homepage, about } = LIFE_SUPPLY_CONTENT;
   return (
@@ -70,11 +71,13 @@ export function LifeSupplyHome() {
 
       <section id="businesses" className="lsh-section scroll-mt-24">
         <Container>
-          <SectionHeading
-            eyebrow={homepage.brands.eyebrow}
-            title={homepage.brands.title}
-            description={homepage.brands.description}
-          />
+          <Reveal>
+            <SectionHeading
+              eyebrow={homepage.brands.eyebrow}
+              title={homepage.brands.title}
+              description={homepage.brands.description}
+            />
+          </Reveal>
           <div className="mt-10">
             <BrandGrid compact />
           </div>
@@ -83,10 +86,13 @@ export function LifeSupplyHome() {
 
       <section className="lsh-section border-y border-[var(--lsh-rule)] bg-[var(--lsh-warm)]">
         <Container>
-          <SectionHeading eyebrow={homepage.audiences.eyebrow} title={homepage.audiences.title} />
-          <ul className="mt-10 grid gap-8 md:grid-cols-3">
+          <Reveal>
+            <SectionHeading eyebrow={homepage.audiences.eyebrow} title={homepage.audiences.title} />
+          </Reveal>
+          <Stagger as="ul" className="mt-10 grid gap-8 md:grid-cols-3">
             {homepage.audiences.items.map((item) => (
-              <li
+              <StaggerItem
+                as="li"
                 key={item.title}
                 className="flex flex-col border-t border-[var(--lsh-rule-strong)] pt-5"
               >
@@ -99,15 +105,15 @@ export function LifeSupplyHome() {
                 >
                   {item.label}
                 </ActionLink>
-              </li>
+              </StaggerItem>
             ))}
-          </ul>
+          </Stagger>
         </Container>
       </section>
 
       <section className="lsh-section">
         <Container className="grid gap-10 lg:grid-cols-[1fr_1fr] lg:gap-16">
-          <div>
+          <Reveal>
             <SectionHeading
               eyebrow={homepage.direction.eyebrow}
               title={homepage.direction.title}
@@ -120,8 +126,8 @@ export function LifeSupplyHome() {
               <ActionLink action="growth_strategy" variant="onLight" />
               <ActionLink action="about_group" variant="text" />
             </div>
-          </div>
-          <div className="border-l-2 border-[var(--lsh-rule)] pl-6">
+          </Reveal>
+          <Reveal className="border-l-2 border-[var(--lsh-rule)] pl-6">
             <h3 className="text-xl leading-7">{about.developing.title}</h3>
             <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">
               {about.developing.note}
@@ -146,18 +152,20 @@ export function LifeSupplyHome() {
               ))}
             </ul>
             <ActionLink action="connected_care" variant="text" />
-          </div>
+          </Reveal>
         </Container>
       </section>
 
       <section className="bg-[var(--lsh-charcoal)] py-12 text-white">
         <Container className="grid gap-7 lg:grid-cols-[1.4fr_0.6fr] lg:items-center">
-          <SectionHeading
-            tone="onDark"
-            eyebrow={homepage.closing.eyebrow}
-            title={homepage.closing.title}
-            description={homepage.closing.lead}
-          />
+          <Reveal>
+            <SectionHeading
+              tone="onDark"
+              eyebrow={homepage.closing.eyebrow}
+              title={homepage.closing.title}
+              description={homepage.closing.lead}
+            />
+          </Reveal>
           <div className="lg:justify-self-end">
             <ActionLink action="contact_directory">View all contact options</ActionLink>
             <p className="mt-4 max-w-sm text-sm leading-6 text-white/75">{homepage.closing.note}</p>

@@ -27,15 +27,13 @@ export function OnThisPage({
        * more; the label stays put. From lg up it wraps as before.
        */}
       <Container className="flex items-baseline gap-x-5 lg:flex-wrap lg:gap-x-8 lg:gap-y-3">
-        <span className="lsh-display shrink-0 text-[10px] text-[var(--lsh-brand-red)]">
-          {label}
-        </span>
+        <span className="lsh-display shrink-0 text-sm text-[var(--lsh-brand-red)]">{label}</span>
         <ul className="lsh-scroll-row -mr-5 min-w-0 flex-1 gap-x-7 pr-5 lg:mr-0 lg:flex-none lg:gap-y-2 lg:pr-0">
           {items.map((item) => (
             <li key={item.href}>
               <a
                 href={item.href}
-                className="lsh-display text-[11px] text-[var(--lsh-muted)] underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors hover:text-[var(--lsh-brand-red)] hover:decoration-[var(--lsh-brand-red)]"
+                className="lsh-display inline-flex min-h-11 items-center text-sm text-[var(--lsh-muted)] underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors hover:text-[var(--lsh-brand-red)] hover:decoration-[var(--lsh-brand-red)]"
               >
                 {item.label}
               </a>
@@ -94,7 +92,7 @@ export function AnchoredSection({
         <p className="mx-auto mt-10 max-w-7xl px-5 lg:px-8">
           <a
             href={backTo.href}
-            className="lsh-display inline-flex items-center gap-2 text-[11px] text-[var(--lsh-muted)] transition-colors hover:text-[var(--lsh-brand-red)]"
+            className="lsh-action inline-flex items-center gap-2 text-sm text-[var(--lsh-muted)] transition-colors hover:text-[var(--lsh-brand-red)]"
           >
             <span aria-hidden="true">↑</span> {backTo.label}
           </a>
