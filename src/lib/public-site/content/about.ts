@@ -19,6 +19,10 @@ export const about = {
     title: "Established in supply. Building broader capabilities.",
   },
   labels: { mission: "Mission", vision: "Vision" },
+  disclosures: {
+    program: "How the proposed program would work",
+    opportunities: "Explore the areas under evaluation",
+  },
   /**
    * The lines carried by the two photographic divider bands (product owner,
    * 2026-09-09). Each is drawn from copy already on the site: the three
@@ -47,7 +51,6 @@ export const about = {
     title: "Meet LifeSupply.",
     /** The introduction the hero carried until 2026-09-13, above the video (product owner). */
     intro: [
-      "LifeSupply Health Inc. is a Canadian company bringing together online medical and home-care supply businesses in Canada and the United States, alongside clinic planning, development, and equipment services in British Columbia.",
       "Our operating businesses provide the foundation for the next phase of growth: improving how customers purchase supplies, developing new services for clinics and pharmacies, and pursuing complementary acquisitions.",
     ],
     description:
@@ -154,8 +157,10 @@ export const about = {
    */
   milestones: {
     eyebrow: "Milestones",
-    title: "Acquisitions, appointments, partnerships and results.",
-    note: "Oldest first.",
+    title: "How the group has developed.",
+    note: "Dated records and historical announcements, oldest first.",
+    reportCta: "Request the annual report",
+    emailNote: "Opens your email application. No request is submitted on this website.",
     items: [
       {
         date: "2020",

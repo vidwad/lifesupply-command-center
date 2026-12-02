@@ -1,0 +1,103 @@
+{
+  "base": "http://127.0.0.1:3100",
+  "sectionOnlyChromeHidden": true,
+  "observations": [
+    {
+      "file": "home-proof-desktop.png",
+      "route": "/",
+      "width": 1440,
+      "status": 200,
+      "overflow": 0,
+      "errors": []
+    },
+    {
+      "file": "about-proof-desktop.png",
+      "route": "/about-us",
+      "width": 1440,
+      "status": 200,
+      "overflow": 0,
+      "errors": []
+    },
+    {
+      "file": "about-timeline-desktop.png",
+      "route": "/about-us",
+      "width": 1440,
+      "status": 200,
+      "overflow": 0,
+      "errors": []
+    },
+    {
+      "file": "investors-technology-desktop.png",
+      "route": "/investor-relations",
+      "width": 1440,
+      "status": 200,
+      "overflow": 0,
+      "errors": []
+    },
+    {
+      "file": "investors-execution-desktop.png",
+      "route": "/investor-relations",
+      "width": 1440,
+      "status": 200,
+      "overflow": 0,
+      "errors": [],
+      "geometry": [
+        {
+          "startDelta": 0,
+          "endDelta": 0,
+          "centerYDelta": 0
+        },
+        {
+          "startDelta": 0,
+          "endDelta": 0,
+          "centerYDelta": 0
+        },
+        {
+          "startDelta": 0,
+          "endDelta": 0,
+          "centerYDelta": 0
+        }
+      ]
+    },
+    {
+      "file": "investors-market-desktop.png",
+      "route": "/investor-relations",
+      "width": 1440,
+      "status": 200,
+      "overflow": 0,
+      "errors": []
+    },
+    {
+      "file": "news-archive-desktop.png",
+      "route": "/news",
+      "width": 1440,
+      "status": 200,
+      "overflow": 0,
+      "errors": []
+    },
+    {
+      "file": "home-proof-mobile.png",
+      "route": "/",
+      "width": 390,
+      "status": 200,
+      "overflow": 0,
+      "errors": []
+    },
+    {
+      "file": "investors-execution-mobile.png",
+      "route": "/investor-relations",
+      "width": 390,
+      "status": 200,
+      "overflow": 0,
+      "errors": []
+    },
+    {
+      "file": "news-archive-mobile.png",
+      "route": "/news",
+      "width": 390,
+      "status": 200,
+      "overflow": 0,
+      "errors": []
+    }
+  ]
+}

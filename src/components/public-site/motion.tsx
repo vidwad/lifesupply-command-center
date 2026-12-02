@@ -70,31 +70,46 @@ const IN_VIEW_STAGGER = {
  * depends on a script finishing in order to be read.
  */
 const rise: Variants = {
-  hidden: { y: 24 },
+  hidden: { y: 16 },
   visible: { y: 0 },
 };
 
-/** Fade and rise once, when the element scrolls into view. */
+/** Reading rhythm differs from graphic choreography; navigation stays unchanged. */
+const PACES = {
+  standard: { duration: 0.42, item: 0.36, stagger: 0.06 },
+  editorial: { duration: 0.55, item: 0.48, stagger: 0.08 },
+  graphic: { duration: 0.7, item: 0.6, stagger: 0.12 },
+} as const;
+type MotionPace = keyof typeof PACES;
+
+/** Rise once in view; text is always fully visible, including without JavaScript. */
 export function Reveal({
   children,
   delay = 0,
   className,
   as = "div",
+  pace = "standard",
 }: {
   children: React.ReactNode;
   delay?: number;
   className?: string;
   as?: "div" | "section" | "li" | "article";
+  pace?: MotionPace;
 }) {
   const reduce = useReducedMotion();
   const Tag = motion[as];
   return (
     <Tag
+      data-public-motion="reveal"
       className={className}
       variants={rise}
       initial="hidden"
       {...(reduce ? IMMEDIATE : IN_VIEW_REVEAL)}
-      transition={reduce ? INSTANT : { duration: 0.7, ease: EASE, delay }}
+      transition={
+        reduce
+          ? INSTANT
+          : { duration: PACES[pace].duration, ease: EASE, delay: Math.min(delay, 0.18) }
+      }
     >
       {children}
     </Tag>
@@ -111,10 +126,6 @@ export function Reveal({
  * opacity, no JavaScript, and nothing to finish before the page can be read.
  */
 
-const staggerParent: Variants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.09, delayChildren: 0.05 } },
-};
 const staggerParentInstant: Variants = {
   hidden: {},
   visible: { transition: { staggerChildren: 0, delayChildren: 0 } },
@@ -125,6 +136,8 @@ export function Stagger({
   children,
   className,
   as = "div",
+  pace = "standard",
+  sequence,
 }: {
   children: React.ReactNode;
   className?: string;
@@ -133,13 +146,25 @@ export function Stagger({
    * `dl` for a set of labelled facts.
    */
   as?: "div" | "ul" | "ol" | "dl";
+  pace?: MotionPace;
+  sequence?: "execution" | "development";
 }) {
   const reduce = useReducedMotion();
   const Tag = motion[as];
   return (
     <Tag
+      data-public-motion="stagger"
+      data-execution-sequence={sequence === "execution" || undefined}
+      data-development-sequence={sequence === "development" || undefined}
       className={className}
-      variants={reduce ? staggerParentInstant : staggerParent}
+      variants={
+        reduce
+          ? staggerParentInstant
+          : {
+              hidden: {},
+              visible: { transition: { staggerChildren: PACES[pace].stagger, delayChildren: 0 } },
+            }
+      }
       initial="hidden"
       {...(reduce ? IMMEDIATE : IN_VIEW_STAGGER)}
     >
@@ -152,18 +177,21 @@ export function StaggerItem({
   children,
   className,
   as = "div",
+  pace = "standard",
 }: {
   children: React.ReactNode;
   className?: string;
   as?: "div" | "li" | "article";
+  pace?: MotionPace;
 }) {
   const reduce = useReducedMotion();
   const Tag = motion[as];
   return (
     <Tag
+      data-public-motion="item"
       className={className}
       variants={rise}
-      transition={reduce ? INSTANT : { duration: 0.6, ease: EASE }}
+      transition={reduce ? INSTANT : { duration: PACES[pace].item, ease: EASE }}
     >
       {children}
     </Tag>
@@ -221,11 +249,13 @@ export function CountUp({
   value,
   className,
   suffixClassName,
+  delay = 0,
 }: {
   value: string;
   className?: string;
   /** Styles the unit or sign after the digits ("+", "M", "K") separately from the digits. */
   suffixClassName?: string;
+  delay?: number;
 }) {
   const reduce = useHydratedReducedMotion();
   const ref = useRef<HTMLSpanElement>(null);
@@ -234,34 +264,71 @@ export function CountUp({
   const count = useMotionValue(0);
   const decimals = parsed?.decimals ?? 0;
   const grouped = parsed?.grouped ?? false;
-  const text = useTransform(count, (latest) =>
-    grouped && decimals === 0
+  const text = useTransform(count, (latest) => {
+    // Compact million figures need intermediate precision, but finish on the
+    // exact approved spelling rather than leaving a new decimal in the claim.
+    if (parsed && parsed.value < 10 && latest < parsed.value && decimals === 0) {
+      return latest.toFixed(1);
+    }
+    return grouped && decimals === 0
       ? Math.round(latest).toLocaleString("en-CA")
-      : latest.toFixed(decimals),
+      : latest.toFixed(decimals);
+  });
+
+  const finalVisual = parsed ? (
+    <>
+      {value.slice(0, value.length - parsed.suffix.length)}
+      {parsed.suffix ? <span className={suffixClassName}>{parsed.suffix}</span> : null}
+    </>
+  ) : (
+    value
   );
 
   useEffect(() => {
-    if (!inView || !parsed || reduce) return;
-    const controls = animate(count, parsed.value, { duration: 1.6, ease: EASE });
+    if (!inView || !parsed) return;
+    if (reduce) {
+      count.set(parsed.value);
+      return;
+    }
+    const controls = animate(count, parsed.value, {
+      duration: 1.45,
+      delay: Math.min(delay, 0.24),
+      ease: EASE,
+    });
     return () => controls.stop();
     // `parsed` is derived from `value`, which is the only input that matters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inView, value, reduce]);
+  }, [inView, value, reduce, delay]);
 
   // Until the figure is in view the approved text stands, on the server and
   // on the client alike; the counter takes over only when the count starts.
   if (!parsed || reduce || !inView) {
     return (
-      <span ref={ref} className={className}>
-        {value}
+      <span ref={ref} data-count-up data-counter-value={value} className={className}>
+        <span data-stat="figure" className="sr-only">
+          {value}
+        </span>
+        <span data-counter-visual aria-hidden="true">
+          {finalVisual}
+        </span>
       </span>
     );
   }
   return (
-    <span ref={ref} className={`tabular-nums ${className ?? ""}`.trim()}>
-      {parsed.prefix}
-      <motion.span>{text}</motion.span>
-      {parsed.suffix ? <span className={suffixClassName}>{parsed.suffix}</span> : null}
+    <span
+      ref={ref}
+      data-count-up
+      data-counter-value={value}
+      className={`tabular-nums ${className ?? ""}`.trim()}
+    >
+      <span data-stat="figure" className="sr-only">
+        {value}
+      </span>
+      <span data-counter-visual aria-hidden="true">
+        {parsed.prefix}
+        <motion.span>{text}</motion.span>
+        {parsed.suffix ? <span className={suffixClassName}>{parsed.suffix}</span> : null}
+      </span>
     </span>
   );
 }
@@ -374,16 +441,18 @@ export function ScrollBeam({
   children: React.ReactNode;
   className?: string;
 }) {
-  const reduce = useReducedMotion();
+  const reduce = useHydratedReducedMotion();
+  const hydrated = useHydrated();
   const ref = useRef<HTMLDivElement>(null);
   const { scrollYProgress } = useScroll({ target: ref, offset: ["start 75%", "end 55%"] });
   const scaleY = useTransform(scrollYProgress, [0, 1], [0, 1]);
   return (
-    <div ref={ref} className={`relative ${className}`.trim()}>
+    <div ref={ref} data-reading-timeline className={`relative ${className}`.trim()}>
       <div className="absolute bottom-0 left-0 top-0 w-0.5 bg-[var(--lsh-rule)]" aria-hidden="true">
         <motion.div
+          data-public-motion="reading-beam"
           className="absolute inset-0 origin-top bg-[var(--lsh-brand-red)]"
-          style={{ scaleY: reduce ? 1 : scaleY }}
+          style={{ scaleY: !hydrated || reduce ? 1 : scaleY }}
         />
       </div>
       {children}

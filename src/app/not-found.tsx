@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 
 import { LifeSupplyLayout } from "@/components/public-site/lifesupply-layout";
 import { PublicHero } from "@/components/public-site/lifesupply-primitives";
+import { Stagger, StaggerItem } from "@/components/public-site/motion";
 import { isLifeSupplyPublicHost } from "@/lib/public-site/host";
 import { LIFE_SUPPLY_NAVIGATION, LIFE_SUPPLY_ROUTES } from "@/lib/public-site/routes";
 
@@ -36,7 +37,7 @@ export default async function NotFound() {
         description="It may have moved when the site was rebuilt, or the link may be out of date. The sections below are the current starting points."
       />
       <section className="mx-auto max-w-7xl px-5 py-16 lg:px-8">
-        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <Stagger as="ul" className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {/*
            * Contact is rendered once, below, with the emphasis that says "if
            * none of these fits". It joined LIFE_SUPPLY_NAVIGATION on
@@ -45,25 +46,25 @@ export default async function NotFound() {
            */}
           {LIFE_SUPPLY_NAVIGATION.filter((item) => item.href !== LIFE_SUPPLY_ROUTES.contact).map(
             (item) => (
-              <li key={item.href}>
+              <StaggerItem as="li" key={item.href}>
                 <Link
                   href={item.href}
-                  className="lsh-display block border border-[var(--lsh-rule)] px-5 py-4 text-[11px] text-[var(--lsh-charcoal)] transition-colors hover:border-black hover:bg-black hover:text-white"
+                  className="lsh-action block border border-[var(--lsh-rule)] px-5 py-4 text-sm text-[var(--lsh-charcoal)] transition-colors hover:border-black hover:bg-black hover:text-white"
                 >
                   {item.label}
                 </Link>
-              </li>
+              </StaggerItem>
             ),
           )}
-          <li>
+          <StaggerItem as="li">
             <Link
               href={LIFE_SUPPLY_ROUTES.contact}
-              className="lsh-display block border border-[var(--lsh-brand-red)] px-5 py-4 text-[11px] text-[var(--lsh-brand-red)] transition-colors hover:bg-[var(--lsh-brand-red)] hover:text-white"
+              className="lsh-action block border border-[var(--lsh-brand-red)] px-5 py-4 text-sm text-[var(--lsh-brand-red)] transition-colors hover:bg-[var(--lsh-brand-red)] hover:text-white"
             >
               Contact
             </Link>
-          </li>
-        </ul>
+          </StaggerItem>
+        </Stagger>
       </section>
     </LifeSupplyLayout>
   );

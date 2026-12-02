@@ -83,9 +83,7 @@ export function SectionNav({
        * positioned so each item's offset is measured from the list itself.
        */}
       <Container className="flex items-baseline gap-x-5 lg:flex-wrap lg:gap-x-8 lg:gap-y-2">
-        <span className="lsh-display shrink-0 text-[10px] text-[var(--lsh-brand-red)]">
-          {label}
-        </span>
+        <span className="lsh-display shrink-0 text-sm text-[var(--lsh-brand-red)]">{label}</span>
         <ul
           ref={listRef}
           className="lsh-scroll-row relative -mr-5 min-w-0 flex-1 gap-x-6 pr-5 lg:mr-0 lg:flex-none lg:gap-y-1 lg:pr-0"
@@ -97,7 +95,7 @@ export function SectionNav({
                 <a
                   href={item.href}
                   aria-current={current ? "true" : undefined}
-                  className={`lsh-display inline-block border-b-2 py-1 text-[11px] transition-colors ${
+                  className={`lsh-display inline-flex min-h-11 items-center border-b-2 py-1 text-sm transition-colors ${
                     current
                       ? "border-[var(--lsh-brand-red)] text-[var(--lsh-charcoal)]"
                       : "border-transparent text-[var(--lsh-muted)] hover:border-[var(--lsh-rule-strong)] hover:text-[var(--lsh-charcoal)]"

@@ -156,7 +156,7 @@ test.describe("LifeSupply public site", () => {
       name: "The scale of our operating businesses.",
     });
     await glance.scrollIntoViewIfNeeded();
-    // Stable facts are never intermediate animated values.
+    // Accessible facts stay invariant while their aria-hidden visual counts.
     const stats = page.locator('main [data-stat="figure"]');
     await expect(stats).toHaveCount(3);
     expect(await stats.allTextContents()).toEqual(["25+", "50,000+", "1M+"]);
@@ -259,7 +259,10 @@ test.describe("LifeSupply public site", () => {
         .poll(() => band.locator("img").evaluate((img) => (img as HTMLImageElement).naturalWidth))
         .toBeGreaterThan(0);
     }
-    await expect(bands.nth(0)).toContainText("More than 25 years of operations");
+    await expect(bands.nth(0)).toContainText("more than 25 years of operating history");
+    await expect(bands.nth(0)).toContainText("reported across the group");
+    await expect(bands.nth(0)).toContainText("cumulatively since inception");
+    await expect(bands.nth(0)).toContainText("do not represent current active customers");
     // The removed sections are gone, and About closes on the board since
     // 2026-09-11, with nothing after it but the footer.
     await expect(main.getByText(/Shared capabilities|Published entities/)).toHaveCount(0);
@@ -323,8 +326,13 @@ test.describe("LifeSupply public site", () => {
     // The two pharmacy businesses stay apart: one being built, one only
     // assessed, each said where it belongs.
     await expect(main.getByRole("heading", { name: "Pharmacy Solutions" })).toBeVisible();
+    await main
+      .locator("details")
+      .filter({ hasText: "Licensed pharmacy operations" })
+      .locator("summary")
+      .click();
     await expect(main.getByRole("heading", { name: "Licensed pharmacy operations" })).toBeVisible();
-    // The photograph moves with the scroll position.
+    // The original photograph gains bounded desktop depth; mobile stays still.
     const first = bands.first();
     await page.evaluate(() => window.scrollTo(0, 0));
     await first.scrollIntoViewIfNeeded();
@@ -342,7 +350,11 @@ test.describe("LifeSupply public site", () => {
         (img) =>
           img.getBoundingClientRect().top - img.closest("[data-band]")!.getBoundingClientRect().top,
       );
-    expect(Math.abs(after - before)).toBeGreaterThan(2);
+    if (page.viewportSize()!.width < 1024) expect(Math.abs(after - before)).toBeLessThan(0.5);
+    else {
+      expect(Math.abs(after - before)).toBeGreaterThan(0.5);
+      expect(Math.abs(after - before)).toBeLessThan(64);
+    }
     // Reduced motion: the photograph stays put.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.reload();
@@ -896,13 +908,16 @@ test.describe("LifeSupply public site", () => {
       page.locator("#products").getByRole("link", { name: "Browse medical supply categories" }),
     ).toHaveAttribute("href", /\/medical-supply-solutions\/?#categories$/);
     await expect(page.locator("#relationships li")).toHaveCount(3);
-    await expect(page.locator("#partner-program ul > li")).toHaveCount(4);
+    await expect(page.locator("#partner-program ol > li")).toHaveCount(4);
     await expect(
       page.locator("#partner-program").getByText("Pharmacy supply programs are not yet available."),
     ).toBeVisible();
     const tools = page.locator("#tools");
+    // The fictional example is now optional, natively disclosed content.
+    // Open it before judging its interactive tabs, rather than bypassing them.
+    await tools.locator("details").last().locator("summary").click();
     await expect(
-      tools.getByText("Illustrative portal concept — proposed capabilities"),
+      tools.getByText("Illustrative portal concept — proposed capabilities").first(),
     ).toBeVisible();
     await expect(tools.getByRole("tab")).toHaveCount(3);
     await expect(tools.getByRole("group", { name: "Use" }).getByRole("button")).toHaveCount(3);
@@ -1191,9 +1206,10 @@ test.describe("LifeSupply public site", () => {
       // pharmacy patient support has no starter one. The rule is that a
       // pathway shows at least one role and that every role it shows is one
       // of the three the legend defines — not that all three are present.
-      const VALID = ["starter", "consumable", "occasional"];
+      // Role names now use their readable headings, not duplicate tiny ID chips.
+      const VALID = ["Starter equipment", "Consumables", "Occasional items"];
       const roles = await section
-        .locator("li span")
+        .locator("li h5")
         .evaluateAll((els) => els.map((el) => el.textContent?.trim() ?? ""));
       const shown = roles.filter((role) => VALID.includes(role));
       expect(shown.length, `${slug} roles`).toBeGreaterThan(0);

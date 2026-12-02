@@ -570,7 +570,7 @@ describe("motion and focus", () => {
   it("keeps hover feedback for reduced-motion users and gates only the lift", () => {
     const source = css();
     const feedback = source.indexOf(".lsh-lift:hover {");
-    const motionGate = source.indexOf("@media (prefers-reduced-motion: no-preference)");
+    const motionGate = source.indexOf("@media (prefers-reduced-motion: no-preference)", feedback);
     expect(feedback).toBeGreaterThan(-1);
     expect(motionGate).toBeGreaterThan(feedback);
 
@@ -865,7 +865,10 @@ describe("design-pass graphics and section primitives", () => {
       // sections are carried by photographs, rules and numerals instead.
       // Since 2026-09-13 Acquisitions renders no content icon either:
       // numerals, rules and status labels.
-      if (!["home", "operations", "partners"].includes(name)) {
+      // The complete enterprise refresh can use editorial rules/photographs
+      // rather than content icons. A rendered content-icon primitive still
+      // has to come from the shared registry-backed module.
+      if (/<(?:IconBadge|CapabilityRows|Steps|EditorialRows)\b/.test(page)) {
         expect(page, name).toMatch(/@\/components\/public-site\/(sections|icons)/);
       }
       // Only interface affordances may come straight from lucide.
@@ -874,6 +877,7 @@ describe("design-pass graphics and section primitives", () => {
         // The marker on a native disclosure, which several pages now use.
         "ChevronDown",
         "ArrowRight",
+        "ArrowDown",
         "ArrowUp",
         "ExternalLink",
         "Mail",
@@ -1150,7 +1154,7 @@ describe("round three: architecture, placement and voice", () => {
     // It used to sit below the page's closing actions and disclosures.
     const page = stripComments(read(`${PUBLIC_DIR}/pages/metabolic.tsx`));
     const body = page.slice(page.indexOf("export function MetabolicHealthPage("));
-    const model = body.indexOf("<CommercialModel");
+    const model = body.indexOf("<SupplyModelSection");
     expect(model).toBeGreaterThan(-1);
     // It explains who buys what, so it comes before the pathways and before
     // the closing, and after the description of the offer it prices.
@@ -1744,12 +1748,13 @@ describe("Stage 2 registries and navigation", () => {
     }
   });
 
-  it("renders static homepage proof with group-wide product scope and cumulative customer scope", () => {
+  it("renders animated homepage proof with invariant accessible group-wide and cumulative scope", () => {
     const source = stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`));
-    expect(source).not.toMatch(/CountUp|useInView|IntersectionObserver|requestAnimationFrame/);
+    expect(source).toContain("<CountUp");
+    expect(source).toContain("value={metric.value}");
     expect((source.match(/homepage\.publicMetrics\.map/g) ?? []).length).toBe(1);
     expect(source).toMatch(
-      /<dl\b[\s\S]*?homepage\.publicMetrics\.map[\s\S]*?<dt\b[^>]*>\{metric\.label\}<\/dt>[\s\S]*?<dd\b[\s\S]*?\{metric\.value\}[\s\S]*?\{metric\.unit\}[\s\S]*?<\/dl>/,
+      /<dl\b[\s\S]*?homepage\.publicMetrics\.map[\s\S]*?<dt\b[^>]*>\{metric\.label\}<\/dt>[\s\S]*?<dd\b[\s\S]*?value=\{metric\.value\}[\s\S]*?\{metric\.unit\}[\s\S]*?<\/dl>/,
     );
     expect(homepage.publicMetrics).toEqual([
       { value: "25+", unit: "years", label: "Operating history across the group’s businesses." },
@@ -2257,13 +2262,18 @@ describe("restructure of 2026-09-08: sections, redirects, leadership, and Pharma
     );
     expect(home).not.toContain('treatment="editorial"');
     expect(home).not.toContain("<OperatingBaseBand");
-    expect((page.match(/<ParallaxBand\b/g) ?? []).length).toBe(1);
-    expect(page).toMatch(
-      /<ParallaxBand\s+band="desk"\s+tone="redLight"\s+eyebrow=\{about\.bands\.desk\.eyebrow\}/,
-    );
-    expect(shared).toMatch(
-      /<ParallaxBand\s+band="warehouse"\s+tone="ink"\s+eyebrow=\{about\.bands\.warehouse\.eyebrow\}/,
-    );
+    // The owner restored bounded desktop photo depth; the image remains
+    // decorative and scoped proof/source remain readable without JavaScript.
+    expect(page).not.toContain("<ParallaxBand");
+    expect(page).toContain('getLegacyBand("desk")');
+    expect(page).toContain('data-band="desk"');
+    expect(page).toMatch(/<PhotoDepth>[\s\S]*?src=\{foundationImage\.src\}[\s\S]*?alt=""/);
+    expect(read(`${PUBLIC_DIR}/photo-depth.tsx`)).toContain('aria-hidden="true"');
+    expect(page).toContain("about.foundation.metrics.map");
+    expect(page).toContain("{about.foundation.source}");
+    expect(shared).toContain('getLegacyBand("warehouse")');
+    expect(shared).toContain('data-band="warehouse"');
+    expect(shared).toMatch(/<div aria-hidden="true"[\s\S]*?src=\{image\.src\}[\s\S]*?alt=""/);
     // The band lines repeat approved copy only: the three cited figures and
     // the brand count.
     expect(aboutContent).toContain(

@@ -1,0 +1,96 @@
+{
+  "baseURL": "http://localhost:3100",
+  "results": [
+    {
+      "name": "about-desktop",
+      "route": "/about-us",
+      "width": 1440,
+      "status": 200,
+      "file": "about-desktop.png",
+      "heading": "Established in supply. Building broader capabilities.",
+      "horizontalOverflow": 0
+    },
+    {
+      "name": "about-foundation-desktop",
+      "route": "/about-us",
+      "width": 1440,
+      "status": 200,
+      "file": "about-foundation-desktop.png",
+      "heading": "Established in supply. Building broader capabilities.",
+      "horizontalOverflow": 0
+    },
+    {
+      "name": "clinic-projects-desktop",
+      "route": "/clinic-solutions",
+      "width": 1440,
+      "status": 200,
+      "file": "clinic-projects-desktop.png",
+      "heading": "Plan it, equip it, or keep it supplied.",
+      "horizontalOverflow": 0
+    },
+    {
+      "name": "metabolic-desktop",
+      "route": "/metabolic-health",
+      "width": 1440,
+      "status": 200,
+      "file": "metabolic-desktop.png",
+      "heading": "Non-drug supply support for metabolic-health programs.",
+      "horizontalOverflow": 0
+    },
+    {
+      "name": "metabolic-mobile",
+      "route": "/metabolic-health",
+      "width": 390,
+      "status": 200,
+      "file": "metabolic-mobile.png",
+      "heading": "Non-drug supply support for metabolic-health programs.",
+      "horizontalOverflow": 0
+    },
+    {
+      "name": "connected-desktop",
+      "route": "/connected-care",
+      "width": 1440,
+      "status": 200,
+      "file": "connected-desktop.png",
+      "heading": "A vision for more connected care.",
+      "horizontalOverflow": 0
+    },
+    {
+      "name": "investors-desktop",
+      "route": "/investor-relations",
+      "width": 1440,
+      "status": 200,
+      "file": "investors-desktop.png",
+      "heading": "An established medical-supply business. A focused plan for expansion.",
+      "horizontalOverflow": 0
+    },
+    {
+      "name": "investors-financial-desktop",
+      "route": "/investor-relations",
+      "width": 1440,
+      "status": 200,
+      "file": "investors-financial-desktop.png",
+      "heading": "An established medical-supply business. A focused plan for expansion.",
+      "horizontalOverflow": 0
+    },
+    {
+      "name": "contact-mobile",
+      "route": "/contact",
+      "width": 390,
+      "status": 200,
+      "file": "contact-mobile.png",
+      "heading": "Let\u2019s find the right conversation.",
+      "horizontalOverflow": 0
+    },
+    {
+      "name": "privacy-reading-desktop",
+      "route": "/privacy",
+      "width": 1440,
+      "status": 200,
+      "file": "privacy-reading-desktop.png",
+      "heading": "What this site collects, and what it does not.",
+      "horizontalOverflow": 0
+    }
+  ],
+  "errors": []
+}

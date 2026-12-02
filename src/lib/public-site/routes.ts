@@ -157,7 +157,7 @@ export const SECTION_ANCHORS: Readonly<Record<string, readonly string[]>> = {
   // The eight pathway anchors are the eight slugs, so a retired pathway
   // address and its anchor can never drift apart.
   [METABOLIC_ROUTES.hub]: ["pathways", ...KIT_SLUGS, "replenishment", "collaboration"],
-  [LIFE_SUPPLY_ROUTES.contact]: ["business-inquiries"],
+  [LIFE_SUPPLY_ROUTES.contact]: ["business-inquiries", "store-support"],
   // Connected Care Vision (2026-09-13), in page order.
   [LIFE_SUPPLY_ROUTES.connectedCare]: [
     "challenge",
