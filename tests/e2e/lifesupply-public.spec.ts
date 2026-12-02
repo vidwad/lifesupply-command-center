@@ -156,7 +156,7 @@ test.describe("LifeSupply public site", () => {
       name: "The scale of our operating businesses.",
     });
     await glance.scrollIntoViewIfNeeded();
-    // Stable facts are never intermediate animated values.
+    // Accessible facts stay invariant while their aria-hidden visual counts.
     const stats = page.locator('main [data-stat="figure"]');
     await expect(stats).toHaveCount(3);
     expect(await stats.allTextContents()).toEqual(["25+", "50,000+", "1M+"]);
@@ -332,8 +332,7 @@ test.describe("LifeSupply public site", () => {
       .locator("summary")
       .click();
     await expect(main.getByRole("heading", { name: "Licensed pharmacy operations" })).toBeVisible();
-    // The original photograph is now static; section text, not parallax,
-    // carries the foundation. It stays put for either motion preference.
+    // The original photograph gains bounded desktop depth; mobile stays still.
     const first = bands.first();
     await page.evaluate(() => window.scrollTo(0, 0));
     await first.scrollIntoViewIfNeeded();
@@ -351,7 +350,11 @@ test.describe("LifeSupply public site", () => {
         (img) =>
           img.getBoundingClientRect().top - img.closest("[data-band]")!.getBoundingClientRect().top,
       );
-    expect(Math.abs(after - before)).toBeLessThan(0.5);
+    if (page.viewportSize()!.width < 1024) expect(Math.abs(after - before)).toBeLessThan(0.5);
+    else {
+      expect(Math.abs(after - before)).toBeGreaterThan(0.5);
+      expect(Math.abs(after - before)).toBeLessThan(64);
+    }
     // Reduced motion: the photograph stays put.
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.reload();

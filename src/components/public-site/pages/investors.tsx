@@ -3,6 +3,7 @@ import { ArrowRight, ChevronDown, Mail, Phone } from "lucide-react";
 
 import { ActionLink } from "@/components/public-site/action-link";
 import { DemographicChart } from "@/components/public-site/demographic-chart";
+import { DevelopmentDiagram } from "@/components/public-site/development-diagram";
 import { GraphicBackdrop } from "@/components/public-site/graphic-backdrop";
 import { LifeSupplyLayout } from "@/components/public-site/lifesupply-layout";
 import {
@@ -11,7 +12,7 @@ import {
   PublicHero,
   SectionHeading,
 } from "@/components/public-site/lifesupply-primitives";
-import { Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
+import { GrowBar, Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
 import { AnchoredSection } from "@/components/public-site/on-this-page";
 import { GraphicBand } from "@/components/public-site/sections";
 import type { ActionKey } from "@/lib/public-site/actions";
@@ -216,7 +217,7 @@ export function InvestorRelationsPage({
               description={ir.market.paragraphs}
             />
           </Reveal>
-          <Reveal className="min-w-0 [&_dt]:text-sm [&_p]:text-sm [&_span]:text-sm [&_ul]:text-sm">
+          <Reveal className="min-w-0 [&_dt]:text-sm [&_ul]:text-sm">
             <DemographicChart data={ir.market.chart} />
           </Reveal>
         </Container>
@@ -412,8 +413,11 @@ export function InvestorRelationsPage({
               </StaggerItem>
             ))}
           </Stagger>
-          <Reveal className="mt-8">
-            <details className="lsh-disclosure group border-y border-[var(--lsh-rule-strong)] py-4">
+          <Reveal pace="graphic" className="mt-10">
+            <details
+              open
+              className="lsh-disclosure group border-y border-[var(--lsh-rule-strong)] py-4"
+            >
               <summary className="min-h-11 cursor-pointer list-none">
                 <h3 className="flex items-center justify-between gap-4 text-xl leading-7">
                   <span>
@@ -429,26 +433,7 @@ export function InvestorRelationsPage({
                   />
                 </h3>
               </summary>
-              <ol className="mt-5 grid gap-6 md:grid-cols-3">
-                {ir.growth.technology.steps.map((step, index) => (
-                  <li key={step.title} className="border-t border-[var(--lsh-rule)] pt-5">
-                    <figure className="relative mb-5 aspect-square w-full max-w-40 overflow-hidden">
-                      <Image
-                        src={getGraphic(step.graphic).src}
-                        alt={getGraphic(step.graphic).alt}
-                        fill
-                        sizes="160px"
-                        className="object-contain mix-blend-multiply"
-                      />
-                    </figure>
-                    <p className="text-sm font-medium text-[var(--lsh-brand-red)]">
-                      {String(index + 1).padStart(2, "0")}
-                    </p>
-                    <h4 className="mt-2 text-lg leading-7">{step.title}</h4>
-                    <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">{step.text}</p>
-                  </li>
-                ))}
-              </ol>
+              <DevelopmentDiagram steps={ir.growth.technology.steps} />
             </details>
           </Reveal>
         </Container>
@@ -463,17 +448,45 @@ export function InvestorRelationsPage({
               description={ir.execution.intro}
             />
           </Reveal>
-          <Stagger as="ol" className="mt-8 grid gap-7 md:grid-cols-2 lg:grid-cols-4">
-            {ir.execution.phases.map((phase) => (
+          <Stagger
+            as="ol"
+            pace="graphic"
+            sequence="execution"
+            className="relative mt-10 grid gap-9 lg:grid-cols-4 lg:gap-8"
+          >
+            {ir.execution.phases.map((phase, index) => (
               <StaggerItem
                 key={phase.index}
                 as="li"
-                className="border-t-2 border-[var(--lsh-rule-strong)] pt-5"
+                pace="graphic"
+                className="relative pl-20 lg:pl-0"
               >
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-sm font-medium text-[var(--lsh-brand-red)]">
-                    {phase.index}
-                  </span>
+                {index < ir.execution.phases.length - 1 ? (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="absolute bottom-[-2.25rem] left-7 top-7 w-px bg-[var(--lsh-rule-strong)] lg:hidden"
+                    />
+                    <span
+                      data-sequence-connector
+                      aria-hidden="true"
+                      className="absolute left-7 top-7 hidden h-px w-[calc(100%+2rem)] bg-[var(--lsh-rule-strong)] lg:block"
+                    >
+                      <GrowBar
+                        width="100%"
+                        delay={index * 0.18}
+                        className="absolute inset-0 block h-px bg-[var(--lsh-brand-red)]"
+                      />
+                    </span>
+                  </>
+                ) : null}
+                <span
+                  aria-hidden="true"
+                  className="absolute left-0 top-0 z-10 flex h-14 w-14 items-center justify-center rounded-full border border-[var(--lsh-brand-red)] bg-[var(--lsh-paper)] text-lg font-medium text-[var(--lsh-brand-red)] lg:relative"
+                >
+                  {phase.index}
+                </span>
+                <div className="flex flex-wrap items-center justify-between gap-3 lg:mt-6">
                   <StatusTag status={ir.execution.statusLabel} />
                 </div>
                 <h3 className="mt-4 text-2xl leading-8">{phase.title}</h3>
@@ -483,7 +496,7 @@ export function InvestorRelationsPage({
                   </span>
                   {phase.purpose}
                 </p>
-                <div className="mt-5 border-l-2 border-[var(--lsh-brand-red)] pl-4">
+                <div className="mt-5 border-l-2 border-[var(--lsh-brand-red)] bg-[var(--lsh-warm)] p-4">
                   <p className="text-sm font-medium">{ir.execution.labels.evidence}</p>
                   <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">{phase.evidence}</p>
                 </div>

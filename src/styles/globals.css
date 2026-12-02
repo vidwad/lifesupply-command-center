@@ -245,6 +245,89 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* Expressive proof and diagrams, distinct from the quieter reading system. */
+  .lsh-proof-number,
+  .lsh-foundation-number {
+    font-family: var(--lsh-display-font);
+    font-weight: 700;
+    font-size: clamp(2.8rem, 4.8vw, 4.5rem);
+    line-height: 1.1;
+    letter-spacing: -0.025em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .lsh-proof-band::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at 95% 0%, rgba(222, 0, 0, 0.14), transparent 65%);
+  }
+
+  .lsh-proof-item {
+    position: relative;
+  }
+
+  .lsh-proof-item::before {
+    content: "";
+    position: absolute;
+    inset-inline: 0;
+    top: -1px;
+    height: 2px;
+    background: var(--lsh-brand-red);
+    transform: scaleX(0.14);
+    transform-origin: left center;
+    transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1);
+  }
+
+  .lsh-proof-item:hover::before {
+    transform: scaleX(1);
+  }
+
+  .lsh-foundation-scrim {
+    background:
+      linear-gradient(
+        100deg,
+        rgba(20, 20, 20, 0.93) 0%,
+        rgba(20, 20, 20, 0.8) 52%,
+        rgba(20, 20, 20, 0.46) 100%
+      ),
+      linear-gradient(0deg, rgba(20, 20, 20, 0.45), transparent 70%);
+  }
+
+  .lsh-sequence-image,
+  .lsh-development-panel {
+    transition:
+      border-color 180ms,
+      box-shadow 180ms;
+  }
+
+  .lsh-sequence-image:hover {
+    border-color: var(--lsh-brand-red);
+    box-shadow: 0 8px 24px rgba(20, 20, 20, 0.06);
+  }
+
+  .lsh-development-panel:focus-within,
+  .lsh-development-panel:hover {
+    border-color: var(--lsh-brand-red);
+  }
+
+  @media (prefers-reduced-motion: no-preference) and (hover: hover) {
+    .lsh-sequence-image img {
+      transition: transform 240ms cubic-bezier(0.23, 1, 0.32, 1);
+    }
+
+    .lsh-sequence-image:hover img {
+      transform: scale(1.025);
+    }
+  }
+
+  @media (max-width: 1023px) {
+    .lsh-shell [data-photo-depth] {
+      transform: none !important;
+    }
+  }
+
   /* Images on the refreshed pages are illustrative, not perpetual motion. */
   .lsh-shell [data-editorial-hero] img {
     animation: none;

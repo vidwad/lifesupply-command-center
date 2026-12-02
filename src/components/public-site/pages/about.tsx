@@ -10,7 +10,8 @@ import {
   PublicHero,
   SectionHeading,
 } from "@/components/public-site/lifesupply-primitives";
-import { Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
+import { CountUp, Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
+import { PhotoDepth } from "@/components/public-site/photo-depth";
 import { FootprintAndMilestones } from "@/components/public-site/pages/about-sections";
 import {
   LeadershipAndGovernance,
@@ -90,13 +91,12 @@ export function AboutPage() {
         </Container>
       </section>
 
-      {/* The original desk photograph and crop, now carrying scoped static proof
-          instead of a second copy of the figures and a scroll-driven divider. */}
+      {/* Original photography with bounded decorative depth; approved proof stays readable. */}
       <section
         data-band="desk"
         className="lsh-section relative overflow-hidden bg-[var(--lsh-ink)] text-white"
       >
-        <div aria-hidden="true" className="absolute inset-x-0 top-[-30%] h-[160%]">
+        <PhotoDepth>
           <Image
             src={foundationImage.src}
             alt=""
@@ -105,11 +105,8 @@ export function AboutPage() {
             className="object-cover"
             draggable={false}
           />
-        </div>
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 [background-image:linear-gradient(100deg,rgba(20,20,20,0.94)_0%,rgba(20,20,20,0.88)_60%,rgba(222,0,0,0.9)_100%)]"
-        />
+        </PhotoDepth>
+        <div aria-hidden="true" className="lsh-foundation-scrim absolute inset-0" />
         <Container className="relative">
           <Reveal className="grid gap-5 lg:grid-cols-[1fr_1fr] lg:items-end lg:gap-16">
             <SectionHeading
@@ -119,17 +116,21 @@ export function AboutPage() {
             />
             <p className="max-w-xl text-base leading-7 text-white/85">{about.foundation.lead}</p>
           </Reveal>
-          <Stagger as="dl" className="mt-8 grid gap-7 sm:grid-cols-3 sm:gap-8">
-            {about.foundation.metrics.map((metric) => (
-              <StaggerItem key={metric.label} className="border-t border-white/35 pt-5">
+          <Stagger as="dl" pace="graphic" className="mt-9 grid gap-7 sm:grid-cols-3 sm:gap-8">
+            {about.foundation.metrics.map((metric, index) => (
+              <StaggerItem
+                pace="graphic"
+                key={metric.label}
+                className="lsh-proof-item border-t border-white/35 pt-5"
+              >
                 <dt className="text-sm leading-6 text-white/85">{metric.label}</dt>
                 <dd className="mt-3">
-                  <span
-                    data-stat="figure"
-                    className="block text-3xl font-medium leading-tight sm:text-4xl"
-                  >
-                    {metric.value}
-                  </span>
+                  <CountUp
+                    value={metric.value}
+                    delay={index * 0.1}
+                    className="lsh-foundation-number block"
+                    suffixClassName="text-xl font-medium tracking-normal"
+                  />
                   <span className="mt-2 block text-sm leading-6 text-white/85">
                     {metric.caption}
                   </span>
@@ -223,9 +224,14 @@ export function AboutPage() {
                 {about.priorities.note}
               </p>
             </Reveal>
-            <Stagger as="ul" className="mt-6 divide-y divide-[var(--lsh-rule)]">
+            <Stagger as="ul" pace="editorial" className="mt-6 divide-y divide-[var(--lsh-rule)]">
               {about.priorities.items.map((item) => (
-                <StaggerItem key={item.key} as="li" className="py-6 first:pt-0">
+                <StaggerItem
+                  pace="editorial"
+                  key={item.key}
+                  as="li"
+                  className="lsh-development-panel py-6 first:pt-0"
+                >
                   <span className="text-sm font-medium text-[var(--lsh-brand-red)]">
                     {item.status}
                   </span>

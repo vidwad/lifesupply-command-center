@@ -570,7 +570,7 @@ describe("motion and focus", () => {
   it("keeps hover feedback for reduced-motion users and gates only the lift", () => {
     const source = css();
     const feedback = source.indexOf(".lsh-lift:hover {");
-    const motionGate = source.indexOf("@media (prefers-reduced-motion: no-preference)");
+    const motionGate = source.indexOf("@media (prefers-reduced-motion: no-preference)", feedback);
     expect(feedback).toBeGreaterThan(-1);
     expect(motionGate).toBeGreaterThan(feedback);
 
@@ -1748,12 +1748,13 @@ describe("Stage 2 registries and navigation", () => {
     }
   });
 
-  it("renders static homepage proof with group-wide product scope and cumulative customer scope", () => {
+  it("renders animated homepage proof with invariant accessible group-wide and cumulative scope", () => {
     const source = stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`));
-    expect(source).not.toMatch(/CountUp|useInView|IntersectionObserver|requestAnimationFrame/);
+    expect(source).toContain("<CountUp");
+    expect(source).toContain("value={metric.value}");
     expect((source.match(/homepage\.publicMetrics\.map/g) ?? []).length).toBe(1);
     expect(source).toMatch(
-      /<dl\b[\s\S]*?homepage\.publicMetrics\.map[\s\S]*?<dt\b[^>]*>\{metric\.label\}<\/dt>[\s\S]*?<dd\b[\s\S]*?\{metric\.value\}[\s\S]*?\{metric\.unit\}[\s\S]*?<\/dl>/,
+      /<dl\b[\s\S]*?homepage\.publicMetrics\.map[\s\S]*?<dt\b[^>]*>\{metric\.label\}<\/dt>[\s\S]*?<dd\b[\s\S]*?value=\{metric\.value\}[\s\S]*?\{metric\.unit\}[\s\S]*?<\/dl>/,
     );
     expect(homepage.publicMetrics).toEqual([
       { value: "25+", unit: "years", label: "Operating history across the group’s businesses." },
@@ -2261,14 +2262,13 @@ describe("restructure of 2026-09-08: sections, redirects, leadership, and Pharma
     );
     expect(home).not.toContain('treatment="editorial"');
     expect(home).not.toContain("<OperatingBaseBand");
-    // Original registered photographs now carry static, decorative bands;
-    // the scoped proof and source remain readable without scroll-driven media.
+    // The owner restored bounded desktop photo depth; the image remains
+    // decorative and scoped proof/source remain readable without JavaScript.
     expect(page).not.toContain("<ParallaxBand");
     expect(page).toContain('getLegacyBand("desk")');
     expect(page).toContain('data-band="desk"');
-    expect(page).toMatch(
-      /<div aria-hidden="true"[\s\S]*?src=\{foundationImage\.src\}[\s\S]*?alt=""/,
-    );
+    expect(page).toMatch(/<PhotoDepth>[\s\S]*?src=\{foundationImage\.src\}[\s\S]*?alt=""/);
+    expect(read(`${PUBLIC_DIR}/photo-depth.tsx`)).toContain('aria-hidden="true"');
     expect(page).toContain("about.foundation.metrics.map");
     expect(page).toContain("{about.foundation.source}");
     expect(shared).toContain('getLegacyBand("warehouse")');

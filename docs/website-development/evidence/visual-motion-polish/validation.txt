@@ -1,0 +1,24 @@
+LifeSupply visual motion polish — December 2, 2026 UTC
+Baseline: 9955a0ce947ebba8c63b8c53ce36f4d831913eb0
+
+TypeScript and lint passed after the newsroom correction.
+ [32m✓[39m src/server/services/product-studio/autopilot-publish.test.ts [2m([22m[2m2 tests[22m[2m)[22m[32m 4[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m161 passed[39m[22m[90m (161)[39m
+[2m      Tests [22m [1m[32m1851 passed[39m[22m[90m (1851)[39m
+[2m   Start at [22m 16:12:27
+[2m   Duration [22m 11.56s[2m (transform 5.73s, setup 0ms, import 20.24s, tests 4.89s, environment 22ms)[22m
+
+
+Normal and secret-free public builds both passed after the correction.
+Secret scan clean: 104 client assets checked, 0 findings.
+
+Full local production-mode browser suite:
+  ✓  216 [mobile-chrome] › tests/e2e/visual-motion-polish.spec.ts:148:7 › LifeSupply visual motion polish › the polished sections reflow at narrow widths without losing proof or statuses (4.5s)
+
+  13 skipped
+  203 passed (2.7m)
+
+Ten final section captures: HTTP 200, zero overflow/page errors.
+Desktop execution connector start/end/centre deltas: zero.
+Exact final commit, CI and deployment belong in PR #289 and the portable handoff.

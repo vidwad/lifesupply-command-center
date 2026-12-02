@@ -4,6 +4,8 @@
 
 The owner's latest request — “Please add some animation to keep the pages looking alive and continue with the other pages in the same manner until the website is completely updated” — authorizes this coordinated complete-public-frontend update, not a restoration of retired pages or an authenticated Command Center rebuild. It supersedes the older one-stage/first-slice stopping points while preserving the dark-hero direction and the content, store, authentication and deployment boundaries.
 
+**Historical candidate record:** The matrix, motion choices and checks below describe `9955a0c`. The owner subsequently approved a more expressive focused polish. [VISUAL_MOTION_POLISH.md](VISUAL_MOTION_POLISH.md) supersedes the static Home/About proof, small hidden technology illustrations, flattened execution layout and uniform timing selections, and records the newer revision's own checks. Do not present this document's passing counts as validation of the newer head.
+
 ## Completion matrix
 
 Every retained static route uses the shared enterprise system. All 14 static pages are covered by the all-route responsive, no-JavaScript and reduced-motion sweeps. Dynamic templates are verified with explicitly test-only governed DTO fixtures; no fictitious record is published to fill the newsroom.

@@ -101,7 +101,8 @@ export function NewsPage({
                   <StaggerItem key={item.slug} as="li">
                     <Link
                       href={newsItemRoute(item.slug)}
-                      className="group grid min-w-0 gap-3 px-3 py-6 transition-colors duration-150 hover:bg-[var(--lsh-warm)] motion-reduce:transition-none sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6"
+                      data-news-row
+                      className="group relative grid min-w-0 gap-3 px-3 py-6 transition-colors duration-150 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:origin-left before:scale-x-0 before:bg-[var(--lsh-brand-red)] before:transition-transform before:duration-200 focus-within:bg-[var(--lsh-warm)] focus-within:before:scale-x-100 hover:bg-[var(--lsh-warm)] hover:before:scale-x-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--lsh-brand-red)] focus-visible:ring-offset-2 motion-reduce:transition-none motion-reduce:before:transition-none sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6"
                     >
                       <div className="text-sm leading-6">
                         <time dateTime={item.date} className="text-[var(--lsh-brand-red)]">
@@ -112,14 +113,19 @@ export function NewsPage({
                         ) : null}
                       </div>
                       <div className="min-w-0">
-                        <h3 className="text-2xl leading-8 text-[var(--lsh-charcoal)] transition-colors duration-150 group-hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none">
+                        <h3 className="text-2xl leading-8 text-[var(--lsh-charcoal)] transition-colors duration-150 group-focus-within:text-[var(--lsh-brand-red)] group-hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none">
                           {item.title}
                         </h3>
                         <p className="mt-3 text-base leading-7 text-[var(--lsh-muted)]">
                           {item.summary}
                         </p>
                         <span className="mt-4 inline-flex items-center gap-2 text-sm font-medium text-[var(--lsh-brand-red)]">
-                          Read announcement <ArrowRight size={16} aria-hidden="true" />
+                          Read announcement
+                          <ArrowRight
+                            size={16}
+                            aria-hidden="true"
+                            className="transition-transform duration-200 group-focus-within:translate-x-1 group-hover:translate-x-1 motion-reduce:!transform-none motion-reduce:transition-none"
+                          />
                         </span>
                       </div>
                     </Link>
@@ -132,37 +138,65 @@ export function NewsPage({
       )}
 
       <section className="lsh-section border-y border-[var(--lsh-rule)] bg-[var(--lsh-warm)]">
-        <Container className="grid gap-8 lg:grid-cols-[0.7fr_1.7fr] lg:gap-16">
-          <Reveal>
+        <Container>
+          <Reveal
+            pace="editorial"
+            className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between"
+          >
             <SectionHeading
               eyebrow=""
               title={sections.historical.title}
               description={sections.historical.note}
             />
-            <p className="mt-5 text-sm leading-6 text-[var(--lsh-muted)]">
+            <p className="shrink-0 text-sm leading-6 text-[var(--lsh-muted)]">
               Source links open in a new tab.
             </p>
           </Reveal>
           <Stagger
             as="ul"
-            className="min-w-0 divide-y divide-[var(--lsh-rule)] border-y border-[var(--lsh-rule-strong)]"
+            pace="editorial"
+            className="mt-9 grid min-w-0 gap-x-10 gap-y-0 lg:grid-cols-[0.85fr_1.15fr]"
           >
-            {historical.map((item) => (
-              <StaggerItem key={item.href} as="li">
+            {historical.map((item, index) => (
+              <StaggerItem
+                pace="editorial"
+                key={item.href}
+                as="li"
+                className={
+                  index === 0 ? "mb-6 lg:row-span-3 lg:mb-0" : "border-b border-[var(--lsh-rule)]"
+                }
+              >
                 <a
                   href={item.href}
                   target="_blank"
                   rel="noreferrer"
-                  className="group grid min-w-0 gap-3 px-3 py-6 transition-colors duration-150 hover:bg-[var(--lsh-paper)] motion-reduce:transition-none sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6"
+                  data-news-row
+                  data-news-feature={index === 0 ? "historical-release" : undefined}
+                  className={`group relative grid min-w-0 gap-4 transition-colors duration-150 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-0 before:h-px before:origin-left before:scale-x-0 before:bg-[var(--lsh-brand-red)] before:transition-transform before:duration-200 focus-within:before:scale-x-100 hover:before:scale-x-100 motion-reduce:transition-none motion-reduce:before:transition-none ${index === 0 ? "h-full border-t-2 border-[var(--lsh-brand-red)] bg-[var(--lsh-paper)] p-7 sm:p-9" : "px-3 py-6 focus-within:bg-[var(--lsh-paper)] hover:bg-[var(--lsh-paper)] sm:grid-cols-[7.5rem_minmax(0,1fr)] sm:gap-6"}`}
                 >
-                  <p className="text-sm leading-6 text-[var(--lsh-brand-red)]">{item.date}</p>
-                  <div className="min-w-0">
-                    <h3 className="text-xl leading-7 text-[var(--lsh-charcoal)] transition-colors duration-150 group-hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none sm:text-2xl sm:leading-8">
+                  <div className="text-sm leading-6">
+                    {index === 0 ? (
+                      <p className="lsh-eyebrow mb-3 text-xs text-[var(--lsh-muted)]">
+                        Historical release
+                      </p>
+                    ) : null}
+                    <p className="text-[var(--lsh-brand-red)]">{item.date}</p>
+                  </div>
+                  <div className="flex min-w-0 flex-col">
+                    <h3
+                      className={`text-[var(--lsh-charcoal)] transition-colors duration-150 group-focus-within:text-[var(--lsh-brand-red)] group-hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none ${index === 0 ? "text-3xl leading-9 sm:text-4xl sm:leading-[1.15]" : "text-xl leading-7 sm:text-2xl sm:leading-8"}`}
+                    >
                       {item.title}
                     </h3>
-                    <span className="mt-3 inline-flex items-center gap-2 text-sm leading-6 text-[var(--lsh-muted)]">
+                    <span
+                      className={`inline-flex items-center gap-2 text-sm leading-6 text-[var(--lsh-muted)] transition-colors duration-150 group-focus-within:text-[var(--lsh-brand-red)] group-hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none ${index === 0 ? "mt-auto pt-7" : "mt-3"}`}
+                    >
                       {item.source}
-                      <ExternalLink size={16} aria-hidden="true" />
+                      <ExternalLink
+                        size={16}
+                        aria-hidden="true"
+                        className="transition-transform duration-200 group-focus-within:translate-x-1 group-hover:translate-x-1 motion-reduce:!transform-none motion-reduce:transition-none"
+                      />
                       <span className="sr-only">(opens in a new tab)</span>
                     </span>
                   </div>
@@ -184,24 +218,34 @@ export function NewsPage({
                 <Note text={sections.resources.unavailable} tone="unavailable" />
               </Reveal>
             ) : (
-              <Stagger as="ul" className="grid min-w-0 gap-x-8 gap-y-6 md:grid-cols-2">
+              <Stagger
+                as="ul"
+                pace="editorial"
+                className="grid min-w-0 gap-x-8 gap-y-6 md:grid-cols-2"
+              >
                 {resources.data.map((item) => (
-                  <StaggerItem key={item.slug} as="li">
+                  <StaggerItem pace="editorial" key={item.slug} as="li">
                     <Link
                       href={resourceRoute(item.slug)}
-                      className="group flex h-full min-w-0 flex-col border-t border-[var(--lsh-rule-strong)] py-5"
+                      data-news-row
+                      className="group relative flex h-full min-w-0 flex-col border-t border-[var(--lsh-rule-strong)] py-5 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:origin-left before:scale-x-0 before:bg-[var(--lsh-brand-red)] before:transition-transform before:duration-200 focus-within:before:scale-x-100 hover:before:scale-x-100 motion-reduce:before:transition-none"
                     >
                       <p className="text-sm leading-6 text-[var(--lsh-brand-red)]">
                         Reviewed <time dateTime={item.reviewed}>{displayDate(item.reviewed)}</time>
                       </p>
-                      <h3 className="mt-3 text-xl leading-7 text-[var(--lsh-charcoal)] transition-colors duration-150 group-hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none">
+                      <h3 className="mt-3 text-xl leading-7 text-[var(--lsh-charcoal)] transition-colors duration-150 group-focus-within:text-[var(--lsh-brand-red)] group-hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none">
                         {item.title}
                       </h3>
                       <p className="mt-3 text-base leading-7 text-[var(--lsh-muted)]">
                         {item.summary}
                       </p>
                       <span className="mt-auto inline-flex items-center gap-2 pt-4 text-sm font-medium text-[var(--lsh-brand-red)]">
-                        Read resource <ArrowRight size={16} aria-hidden="true" />
+                        Read resource
+                        <ArrowRight
+                          size={16}
+                          aria-hidden="true"
+                          className="transition-transform duration-200 group-focus-within:translate-x-1 group-hover:translate-x-1 motion-reduce:!transform-none motion-reduce:transition-none"
+                        />
                       </span>
                     </Link>
                   </StaggerItem>

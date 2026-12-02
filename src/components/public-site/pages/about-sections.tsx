@@ -3,7 +3,7 @@ import { ArrowRight, ChevronDown, ExternalLink } from "lucide-react";
 
 import { ActionLink } from "@/components/public-site/action-link";
 import { Container, Eyebrow, SectionHeading } from "@/components/public-site/lifesupply-primitives";
-import { Reveal, Stagger, StaggerItem } from "@/components/public-site/motion";
+import { Reveal, ScrollBeam, Stagger, StaggerItem } from "@/components/public-site/motion";
 import { orderedMilestones } from "@/lib/public-site/content/about";
 import { getGraphic } from "@/lib/public-site/graphics";
 import { getLegacyBand } from "@/lib/public-site/legacy-bands";
@@ -17,7 +17,7 @@ export function FootprintAndMilestones() {
   return (
     <section className="lsh-section">
       <Container className="grid gap-10 lg:grid-cols-[0.85fr_1.15fr] lg:gap-16">
-        <div className="min-w-0">
+        <div className="min-w-0 lg:sticky lg:top-28 lg:self-start">
           <Reveal>
             <SectionHeading eyebrow={about.footprint.eyebrow} title={about.footprint.title} />
           </Reveal>
@@ -50,46 +50,55 @@ export function FootprintAndMilestones() {
               description={about.milestones.note}
             />
           </Reveal>
-          <Stagger as="ol" className="mt-7 divide-y divide-[var(--lsh-rule)]">
-            {orderedMilestones().map((item) => (
-              <StaggerItem
-                key={`${item.date}-${item.text}`}
-                as="li"
-                className="grid gap-2 py-5 first:pt-0 sm:grid-cols-[8rem_1fr] sm:gap-6"
-              >
-                <p className="text-sm font-medium leading-6 text-[var(--lsh-brand-red)]">
-                  {item.date}
-                </p>
-                <div>
-                  <p className="text-base leading-7">{item.text}</p>
-                  <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">
-                    {item.href ? (
-                      <a
-                        href={item.href}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex min-h-11 items-center gap-2 underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors duration-200 hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none"
-                      >
-                        {item.source} <ExternalLink size={14} aria-hidden="true" />
-                      </a>
-                    ) : (
-                      item.source
-                    )}
+          <ScrollBeam className="ml-3 mt-8">
+            <Stagger as="ol" pace="graphic" className="grid gap-0 pl-8 sm:pl-10">
+              {orderedMilestones().map((item, index) => (
+                <StaggerItem
+                  key={`${item.date}-${item.text}`}
+                  as="li"
+                  pace="graphic"
+                  className="relative grid gap-2 border-b border-[var(--lsh-rule)] py-6 first:pt-0 last:border-b-0 sm:grid-cols-[7rem_1fr] sm:gap-5"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`lsh-timeline-node absolute -left-[2.65rem] flex h-6 w-6 items-center justify-center rounded-full border border-[var(--lsh-brand-red)] bg-[var(--lsh-paper)] sm:-left-[3.15rem] ${index === 0 ? "top-1" : "top-7"}`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-[var(--lsh-brand-red)]" />
+                  </span>
+                  <p className="text-sm font-medium leading-6 text-[var(--lsh-brand-red)]">
+                    {item.date}
                   </p>
-                  {item.sortKey === "2025-12-31" ? (
-                    <div className="mt-2">
-                      <ActionLink action="investor_materials" variant="text">
-                        {about.milestones.reportCta}
-                      </ActionLink>
-                      <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">
-                        {about.milestones.emailNote}
-                      </p>
-                    </div>
-                  ) : null}
-                </div>
-              </StaggerItem>
-            ))}
-          </Stagger>
+                  <div>
+                    <p className="text-base leading-7">{item.text}</p>
+                    <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">
+                      {item.href ? (
+                        <a
+                          href={item.href}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex min-h-11 items-center gap-2 underline decoration-[var(--lsh-rule-strong)] underline-offset-4 transition-colors duration-200 hover:text-[var(--lsh-brand-red)] motion-reduce:transition-none"
+                        >
+                          {item.source} <ExternalLink size={14} aria-hidden="true" />
+                        </a>
+                      ) : (
+                        item.source
+                      )}
+                    </p>
+                    {item.sortKey === "2025-12-31" ? (
+                      <div className="mt-2">
+                        <ActionLink action="investor_materials" variant="text">
+                          {about.milestones.reportCta}
+                        </ActionLink>
+                        <p className="mt-2 text-sm leading-6 text-[var(--lsh-muted)]">
+                          {about.milestones.emailNote}
+                        </p>
+                      </div>
+                    ) : null}
+                  </div>
+                </StaggerItem>
+              ))}
+            </Stagger>
+          </ScrollBeam>
         </div>
       </Container>
     </section>
