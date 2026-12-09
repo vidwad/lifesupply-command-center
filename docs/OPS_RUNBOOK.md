@@ -211,6 +211,23 @@ metadata (`guestsCreated`, `guestOrdersLinked`, `guestOrdersDeduped`,
 lifetime-value / order-count rollups are not yet computed (a later sub-phase);
 guest identity + order linking are.
 
+**Relinking orders stored without a customer (DAT-01a2, December 9, 2026):**
+when the order sync finds no Customer row for a registered order's
+`customer_id` it stores the order with `customerId = null`, and an order
+incremental never revisits it unless BigCommerce modifies the order. Until the
+per-entity watermark fix (PR #291) that was the common case, so thousands of
+recent orders have no customer. After a customers **full** sync has created the
+missing accounts, run `pnpm orders:relink-customers --actor-email <you>` as a
+one-off job: it reads each unlinked order's stored payload, links the order to
+the registered customer with the same store and BigCommerce id, recomputes
+those customers' lifetime figures through the shared module, and writes one
+`orders.relinked_customers` audit row with counts. Dry run is the default and
+prints counts by store; `--apply` writes, and in production also needs
+`--i-understand-this-writes-to-production`. Guest orders are reported, never
+relinked (an unlinked guest order has no billing email). No BigCommerce call is
+made and no row is deleted. The planning query is served by
+`orders_customerId_idx` and took about two seconds on production.
+
 > Migration note: deployments created before the Phase 2 mapping change are
 > auto-backfilled from the old `BigCommerce — <Store name>` naming
 > convention, so existing connections keep syncing. Any connection whose name
