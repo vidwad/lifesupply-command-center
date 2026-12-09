@@ -24,14 +24,14 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 
 | Work package | Priority | Target wave | Status | Owner/agent | Dependency | PR/evidence | Decision |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| STA-00 baseline and commissioning | P0 | 0–1 | IN DEVELOPMENT | Lead + commerce, data, growth, release-review agents (read-only) | Plan PR #290 (unmerged) | Commissioning PR (this branch) | No external effects |
+| STA-00 baseline and commissioning | P0 | 0–1 | IN DEVELOPMENT | Lead + commerce, data, growth, release-review agents (read-only) | Plan PR #290 (unmerged) | Commissioning PR (this branch, stacked on #290); release review returned Dec 9 | No external effects |
 | ARCH-01 Catalyst topology/hosting/channel | P0 | 1 | BLOCKED | Commerce + Product Owner | Owner decisions 1–8 in CATALYST_ARCHITECTURE_DECISION.md §7 | Decision paper | Owner confirms architecture |
 | COM-01 protected Catalyst preview | P0 | 1–2 | BLOCKED beyond fixture shell | Commerce | ARCH-01 decisions 1–3 | work-packages/COM-01.md | No primary domain change |
 | COM-02 catalog/search/PDP/cart | P0 | 2–3 | PLANNED | Commerce | COM-01 | TBD | Read/preview first |
 | COM-03 checkout/accounts | P0 | 3–4 | PLANNED | Commerce | COM-02 | TBD | Authorized test transaction only |
 | COM-04 release candidate/UAT | P0 | 4–5 | PLANNED | Commerce + QA | COM-03 | TBD | Named go/no-go |
 | COM-05 optional live commerce cutover | P0 | 6 | BLOCKED | Product Owner + Commerce | COM-04 + COM-GO | TBD | Explicit cutover authorization |
-| DAT-01 data/KPI reconciliation | P0 | 1–3 | IN DEVELOPMENT (DAT-01a) | Lead, then Data | DAT-POL-1 to -7 for later increments | work-packages/DAT-01.md; DAT-01a PR pending | DAT-POL decisions |
+| DAT-01 data/KPI reconciliation | P0 | 1–3 | IN DEVELOPMENT (DAT-01a) | Lead, then Data | DAT-POL-1 to -7 for later increments | work-packages/DAT-01.md; DAT-01a PR #291 open (typecheck, lint, format, 1860 tests, build pass locally; reviewed read-only) | DAT-POL decisions |
 | RPT-01 management reporting v1 | P0 | 2–4 | PLANNED | Data | DAT-01a, DAT-POL-2/3/5 | Gap register §1 | KPI review |
 | MKT-01 eligible lifecycle cohorts | P1 | 2–3 | PLANNED | Growth | DAT-01a + consent source | work-packages/MKT-01.md | No send |
 | MKT-02 campaign/replenishment drafts | P1 | 3–4 | PLANNED | Growth | MKT-01 | TBD | Human approval |
@@ -42,7 +42,7 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 | CLN-01/02 clinic reorder prototype | P1 | 4–6 | PLANNED | Clinic/ops | Real workflow/roles | TBD | No external order |
 | OPS-01/02 staff service exceptions | P1 | 4–6 | PLANNED | Clinic/ops | Order quality | TBD | Draft customer updates |
 | AI-01 source-aware commercial assistant | P1 | 4–6 | PLANNED | Lead + data | Existing permissions | TBD | No autonomous external actions |
-| GOV-01 release/security/monitoring | P0 | Every wave | IN DEVELOPMENT | Lead + release reviewer | Phase 11 gates | Release review of STA-00 dispatched 2026-12-09 | Sign-off never inferred |
+| GOV-01 release/security/monitoring | P0 | Every wave | IN DEVELOPMENT | Lead + release reviewer | Phase 11 gates | Release review of STA-00 returned 2026-12-09: package corrections applied; D1–D5 deployment-risk items recorded below | Sign-off never inferred |
 
 ## 4. Product-owner decisions (unresolved until evidenced)
 
@@ -50,6 +50,8 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 | --- | --- | --- | --- | --- |
 | ARCH-01 | Catalyst independent repo/app, storefront channel, preview hosting, account and checkout strategy? Eight sub-decisions in CATALYST_ARCHITECTURE_DECISION.md §7; lead recommends Option A | OPEN | Product Owner / Commerce lead | Decision paper 2026-12-09 |
 | COM-GO | Who authorizes live cutover, DNS, rollback and monitoring? | OPEN | Product Owner | TBD |
+| GOV-FLAGS | `external.writebacks` and `product_studio.publish` are **true** in production (live, lead-read), so Product Studio can publish to the store while CAT-GO is not authorised. Continue, or switch `product_studio.publish` off via Admin → Feature Flags until CAT-GO? Pull the audit trail of who enabled it and when. No agent changes a flag | OPEN | Product Owner | Release review 2026-12-09 |
+| DEC-12 | Release branch versus auto-deploy from main (docs/RELEASE_READINESS_STATUS.md). Until decided, every merge deploys Render web, worker and the Vercel site; the program merges serially and checks health after each | OPEN (pre-existing) | Product Owner | Release review 2026-12-09 |
 | DAT-POL-1 | Dashboard leaderboards to the sale rule; "cost unknown" instead of 0% margin | OPEN | Product Owner / Finance | Gap register §3 |
 | DAT-POL-2 | Incomplete/pending, Awaiting Payment and Disputed/paid orders: exclude or report as separate rows | OPEN | Product Owner / Finance | Gap register §3 |
 | DAT-POL-3 | Seed customers, seed financial summaries and seed website metrics live in production: filter now, delete later by one-off job | OPEN | Product Owner | Gap register §3 |
@@ -68,7 +70,7 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 
 | Wave | Target | Outcome | Demo/PR | Data/QA | Business review |
 | --- | --- | --- | --- | --- | --- |
-| 0–1 | Baseline, Catalyst topology, read-only commercial audit | IN PROGRESS: baseline verified; topology paper written (decision open); audit returned | Commissioning PR; DAT-01a PR | Production read-only SQL 2026-12-09, aggregates only | Pending owner |
+| 0–1 | Baseline, Catalyst topology, read-only commercial audit | IN PROGRESS: baseline verified; topology paper written (decision open); audit returned; first increment on PR | Commissioning PR; DAT-01a PR #291 | Production read-only SQL 2026-12-09, aggregates only; independent review returned | Pending owner |
 | 2 | Product discovery/cart, report preview, cohort/quality queue | NOT STARTED | TBD | TBD | TBD |
 | 3 | Checkout and financial report v1; pilot SKU analysis | NOT STARTED | TBD | TBD | TBD |
 | 4 | Commerce UAT, funnel events, clinic/service demos | NOT STARTED | TBD | TBD | TBD |

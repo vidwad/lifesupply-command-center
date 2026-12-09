@@ -47,6 +47,14 @@ A **fixture-backed Catalyst shell** in the dedicated repository (or, if the owne
 4. Payment-gateway test mode is store-wide; any payment test needs named authorization (COM-03, COM-GO).
 5. Verify product channel assignment on the new channel before reporting a product page as working; unassigned products return 404.
 6. DNS and Cloudflare ownership for a future `checkout.` subdomain is unknown; record the owner before COM-04.
+7. Orders carry no channel id in the Command Center today (DATA_KPI_GAP_REGISTER.md §2.8); capture it and rule on test-channel orders before any order is placed on the new channel.
+8. The storefront token's CORS origin allowlist names only the preview and, later, the production hosts.
+9. Vercel environment scoping (preview versus production), least-privilege project access, and a token rotation and revocation runbook with named holders are written before the first token is issued.
+10. No production GA4 or Bing tags on the preview; synthetic test customers only, with cleanup; no customer personal data in Vercel logs.
+11. The CLI scaffold's lockfile is pinned and reviewed for supply-chain risk; the bundle scan also checks `NEXT_PUBLIC_*` names and environment variable names, not only token shapes.
+12. Security headers (CSP, HSTS) on the preview from the first deployment.
+
+Items 7 to 12 were added from the independent release review of December 9, 2026.
 
 ## 7. Decisions for the owner (ARCH-01)
 
