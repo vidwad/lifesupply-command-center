@@ -19,9 +19,12 @@
  * the key the order sync uses. Guest orders (`customer_id = 0`) are reported,
  * never relinked here: the sync creates guest customers at sync time, so an
  * unlinked guest order is one without a billing email and nothing can link
- * it. No BigCommerce read or write happens. After the update the customers'
- * lifetime figures are recomputed through the shared module so they agree
- * with the Order table, as they do after every order sync.
+ * it. A customer row soft-deleted here is treated as missing, which the sync
+ * does not do; the safer reading for a repair. No BigCommerce read or write
+ * happens. After the update the lifetime figures of every customer in the
+ * affected stores are recomputed through the shared module, the same
+ * statement every order sync runs at its end, so they agree with the Order
+ * table.
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 

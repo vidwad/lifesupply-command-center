@@ -69,3 +69,19 @@ describe("write surface", () => {
     expect(code).toContain(`user.status !== "active"`);
   });
 });
+
+describe("imports", () => {
+  it("imports exactly the permissions, the audit helper, the client and the relink module", () => {
+    const imports = [...code.matchAll(/^import .* from "(.+)";$/gm)].map((m) => m[1]).sort();
+    expect(imports).toEqual([
+      "../../src/lib/permissions",
+      "../../src/server/audit",
+      "../../src/server/db/client",
+      "../../src/server/services/data-quality/relink-order-customers",
+    ]);
+  });
+
+  it("writes no audit row when nothing was linked", () => {
+    expect(code).toContain("if (!result.applied) return;");
+  });
+});

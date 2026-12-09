@@ -85,3 +85,32 @@ describe("applyRelink", () => {
     expect(executeRaw).not.toHaveBeenCalled();
   });
 });
+
+describe("relinkOrderCustomers", () => {
+  it("plans without writing on a dry run, and recomputes once per affected store on apply", async () => {
+    vi.resetModules();
+    const queryRaw = vi.fn().mockResolvedValue(rows);
+    const executeRaw = vi.fn().mockResolvedValue(3);
+    const recompute = vi.fn().mockResolvedValue(5);
+    vi.doMock("@/server/db/client", () => ({
+      prisma: { $queryRaw: queryRaw, $executeRaw: executeRaw },
+    }));
+    vi.doMock("@/server/services/customers/lifetime-metrics", () => ({
+      recomputeCustomerLifetimeMetrics: recompute,
+    }));
+    const { relinkOrderCustomers } = await import("./relink-order-customers");
+
+    const dry = await relinkOrderCustomers({ apply: false });
+    expect(dry.applied).toBe(false);
+    expect(dry.plan.linkable).toHaveLength(3);
+    expect(executeRaw).not.toHaveBeenCalled();
+    expect(recompute).not.toHaveBeenCalled();
+
+    const applied = await relinkOrderCustomers({ apply: true });
+    expect(applied).toMatchObject({ applied: true, ordersRelinked: 3, customersRecomputed: 10 });
+    expect(executeRaw).toHaveBeenCalledTimes(1);
+    expect(recompute.mock.calls.map((c) => c[0])).toEqual([{ storeId: "ls" }, { storeId: "wm" }]);
+    vi.doUnmock("@/server/db/client");
+    vi.doUnmock("@/server/services/customers/lifetime-metrics");
+  });
+});

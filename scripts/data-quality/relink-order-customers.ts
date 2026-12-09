@@ -154,6 +154,9 @@ async function main() {
     `Applied. Relinked ${result.ordersRelinked.toLocaleString()} orders; ` +
       `${result.customersRecomputed.toLocaleString()} customers' lifetime figures changed.`,
   );
+  // Nothing linked means nothing to audit: an "applied" row with zero counts
+  // would read as a change that never happened.
+  if (!result.applied) return;
   await writeAudit({
     actorUserId: actor.id,
     action: "orders.relinked_customers",

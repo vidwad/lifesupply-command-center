@@ -220,13 +220,19 @@ recent orders have no customer. After a customers **full** sync has created the
 missing accounts, run `pnpm orders:relink-customers --actor-email <you>` as a
 one-off job: it reads each unlinked order's stored payload, links the order to
 the registered customer with the same store and BigCommerce id, recomputes
-those customers' lifetime figures through the shared module, and writes one
-`orders.relinked_customers` audit row with counts. Dry run is the default and
-prints counts by store; `--apply` writes, and in production also needs
+lifetime figures for the affected stores through the shared module (the same
+statement every order sync runs at its end), and writes one
+`orders.relinked_customers` audit row with counts when something was linked.
+Dry run is the default and prints counts by store; `--store <storeId>` limits a
+run to one store; `--apply` writes, and in production also needs
 `--i-understand-this-writes-to-production`. Guest orders are reported, never
-relinked (an unlinked guest order has no billing email). No BigCommerce call is
-made and no row is deleted. The planning query is served by
-`orders_customerId_idx` and took about two seconds on production.
+relinked (an unlinked guest order has no billing email); a customer row that
+was soft-deleted here is treated as missing. No BigCommerce call is made and no
+row is deleted. The planning query is served by `orders_customerId_idx` and
+took about two seconds on production. The web process caches the customer
+totals and dashboard figures for up to a minute and thirty minutes
+respectively, so a screen read straight after the run can still show the old
+figures; do not re-run on that evidence.
 
 > Migration note: deployments created before the Phase 2 mapping change are
 > auto-backfilled from the old `BigCommerce — <Store name>` naming
