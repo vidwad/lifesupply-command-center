@@ -13,7 +13,7 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { inngest } from "@/server/inngest/client";
 import { syncBigCommerceCatalog } from "@/server/integrations/bigcommerce/sync/sync-products";
-import { bigCommerceTimestamp } from "@/server/integrations/bigcommerce/timestamps";
+import { loadIncrementalSince } from "@/server/integrations/bigcommerce/sync/sync-watermark";
 import { resolveCredentialsBundleForConnection } from "@/server/services/integrations";
 
 const BC_BASE = "https://api.bigcommerce.com";
@@ -44,14 +44,13 @@ async function runCatalogSync(args: {
     throw new Error(`BC connection ${connectionId} missing storeHash or apiToken`);
   }
 
-  const conn = await prisma.integrationConnection.findUniqueOrThrow({
-    where: { id: connectionId },
-    select: { lastSuccessfulSyncAt: true },
+  // Window start comes from this entity's own last successful run, never
+  // from another entity's (DAT-01a, 2026-12-09; see sync-watermark.ts).
+  const { sinceIso, sinceSource } = await loadIncrementalSince({
+    connectionId,
+    entity: "products",
+    mode: args.mode,
   });
-  const sinceIso =
-    args.mode === "incremental" && conn.lastSuccessfulSyncAt
-      ? bigCommerceTimestamp(conn.lastSuccessfulSyncAt)
-      : undefined;
 
   let counts: SyncCounts | undefined;
   try {
@@ -127,6 +126,7 @@ async function runCatalogSync(args: {
         retirementNote: counts.retirementNote,
         mode: args.mode,
         sinceIso: sinceIso ?? null,
+        sinceSource,
       },
     },
   });

@@ -1,7 +1,7 @@
 /**
  * Incremental BC customer sync — fans out to all configured BC stores
- * but only processes customers/orders changed since each connection's
- * lastSuccessfulSyncAt.
+ * but only processes customers/orders changed since that store's last
+ * successful customers run (sync-watermark.ts).
  */
 import { PERMISSIONS } from "@/lib/permissions";
 import { dispatchBigCommerceCustomerSync } from "@/server/services/sync/bigcommerce-dispatch";
