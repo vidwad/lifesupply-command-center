@@ -3,6 +3,13 @@ import type { OrderStatus, Prisma } from "@prisma/client";
 import { createTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
 import { logger } from "@/server/logger";
+import {
+  countSeedRows,
+  financialSeedNotice,
+  isSeedFinancialSummary,
+  type SeedCount,
+} from "@/server/services/data-quality/seed-markers";
+import { getSourceProvenance } from "@/server/services/data-quality/seed-provenance";
 import { countOpenExceptions } from "@/server/services/orders/open-exceptions";
 
 // -----------------------------------------------------------------------------
@@ -26,6 +33,19 @@ export type DashboardData = {
   operatingIncome: DashboardKpi;
   cash: { current: number | null };
   workingCapital: { current: number | null };
+
+  /**
+   * Which of the FinancialSummary rows behind the financial KPIs and the
+   * trend are seed (DAT-01i). Labels only: every figure above is computed
+   * from the same rows as before, seed or not (DAT-POL-3 is open).
+   */
+  financialSource: {
+    summaries: SeedCount;
+    /** Null when no row is seed (not looked up) or the state could not be read. */
+    quickbooksConnected: boolean | null;
+    /** Shown beside the financial KPIs; null when no row is seed. */
+    seedNotice: string | null;
+  };
 
   operations: {
     openOrders: number;
@@ -387,6 +407,30 @@ async function loadDashboardData(): Promise<DashboardData> {
     }),
   ]);
 
+  // ------- seed label (DAT-01i) --------
+  // Counted among the summaries already loaded: no query reads
+  // financial_summaries for it. The connection state comes from a cache
+  // shared for thirty minutes; if it cannot be read the label still shows,
+  // without the "not connected" clause.
+  const summaryRows = new Map<string, { sourceSystem: string | null }>();
+  for (const s of [currentSummary, previousSummary, ...trendPeriods.flatMap((p) => p.summaries)]) {
+    if (s) summaryRows.set(s.id, s);
+  }
+  const summaries = countSeedRows([...summaryRows.values()], isSeedFinancialSummary);
+  const provenance =
+    summaries.seedRows > 0
+      ? await getSourceProvenance().catch((err: unknown) => {
+          logger.warn({ err }, "source provenance could not be read for the seed label");
+          return null;
+        })
+      : null;
+  const quickbooksConnected = provenance?.quickbooksConnected ?? null;
+  const financialSource = {
+    summaries,
+    quickbooksConnected,
+    seedNotice: financialSeedNotice(summaries, quickbooksConnected),
+  };
+
   // ------- last 6 periods trend --------
   const trend = trendPeriods.reverse().map((p) => {
     const summary = p.summaries[0];
@@ -501,6 +545,7 @@ async function loadDashboardData(): Promise<DashboardData> {
     },
     cash: { current: numOrNull(currentSummary?.cash) },
     workingCapital: { current: numOrNull(currentSummary?.workingCapital) },
+    financialSource,
 
     operations: {
       openOrders,

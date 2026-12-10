@@ -78,6 +78,17 @@ export default async function DashboardPage() {
       />
 
       <div className="space-y-6 p-4 md:p-6">
+        {/* Seed label (DAT-01i): shown only when summaries behind the financial KPIs are seed. */}
+        {data.financialSource.seedNotice && (
+          <p
+            role="note"
+            data-testid="dashboard-seed-notice"
+            className="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+          >
+            {data.financialSource.seedNotice}
+          </p>
+        )}
+
         {/* Row 1 — KPI cards */}
         <section
           aria-label="Key performance indicators"
