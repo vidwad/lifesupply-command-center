@@ -161,6 +161,8 @@ A material gap raises an Exception keyed `reconciliation:<storeId>:<metric>`, so
 
 ## 8. Reconciliation runs recorded
 
+Since December 10, 2026 (DAT-01e) the Admin → Reconciliation run button takes a calendar month (UTC, inclusive of both ends), so a closed month can be compared per store and its figures recorded here by the owner. The row below stays empty until a run has been read.
+
 | Date | Store | Range | Report id | Orders (CC / BC) | Revenue (CC / BC) | Sales (CC / BC) | Sales revenue (CC / BC) | BigCommerce report figure | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | | | | | | | | | | Not yet run |

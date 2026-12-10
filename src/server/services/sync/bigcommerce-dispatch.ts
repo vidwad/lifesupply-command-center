@@ -176,14 +176,25 @@ export async function dispatchBigCommerceSync(args: {
   return results;
 }
 
+/** An explicit comparison window for a reconciliation run (DAT-01e). */
+export type ReconciliationRange = {
+  rangeStart: Date;
+  rangeEnd: Date;
+  /** What the operator picked, e.g. "September 2026"; kept on the sync log. */
+  label: string;
+};
+
 /**
  * Dispatch a reconciliation run (Phase 3E) for every configured + mapped BC
  * store. Same planning rules as sync dispatch (explicit store mapping only);
  * each queued store gets an IntegrationSyncLog (syncType "reconciliation")
- * and a bc/reconcile.run event for the worker.
+ * and a bc/reconcile.run event for the worker. With no `range` the worker
+ * compares the last 30 days; with one (a calendar month from the Admin page,
+ * DAT-01e) the event carries the bounds and the sync log records the label.
  */
 export async function dispatchBigCommerceReconciliation(args: {
   actorUserId: string;
+  range?: ReconciliationRange;
 }): Promise<DispatchedJob[]> {
   const connections = await prisma.integrationConnection.findMany({
     where: { integrationType: "bigcommerce", status: "configured" },
@@ -222,7 +233,17 @@ export async function dispatchBigCommerceReconciliation(args: {
         status: SyncStatus.running,
         startedAt: new Date(),
         triggeredById: args.actorUserId,
-        metadata: { storeId: item.store.id, storeName: item.store.name },
+        metadata: {
+          storeId: item.store.id,
+          storeName: item.store.name,
+          ...(args.range
+            ? {
+                rangeLabel: args.range.label,
+                rangeStart: args.range.rangeStart.toISOString(),
+                rangeEnd: args.range.rangeEnd.toISOString(),
+              }
+            : {}),
+        },
       },
     });
 
@@ -233,6 +254,12 @@ export async function dispatchBigCommerceReconciliation(args: {
         connectionId: item.connectionId,
         storeId: item.store.id,
         triggeredById: args.actorUserId,
+        ...(args.range
+          ? {
+              rangeStartIso: args.range.rangeStart.toISOString(),
+              rangeEndIso: args.range.rangeEnd.toISOString(),
+            }
+          : {}),
       },
     });
 
