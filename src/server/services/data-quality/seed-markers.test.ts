@@ -7,6 +7,7 @@ import {
   connectionState,
   countSeedRows,
   financialSeedNotice,
+  SEED_FINANCIALS_PAGE_FIGURES,
   isSeedFinancialSummary,
   isSeedWebsiteMetric,
   SEED_SOURCE_SYSTEM,
@@ -249,5 +250,23 @@ describe("canary: this work package labels only", () => {
     expect(src).toMatch(/const revenueCurrent = num\(currentSummary\?\.revenue\);/);
     expect(src).toMatch(/const revenuePrev = numOrNull\(previousSummary\?\.revenue\);/);
     expect(src).toMatch(/revenue: num\(summary\?\.revenue\),/);
+  });
+});
+
+describe("financialSeedNotice on the Financials page (DAT-01o)", () => {
+  it("names that page's figures", () => {
+    expect(financialSeedNotice({ rows: 8, seedRows: 8 }, false, SEED_FINANCIALS_PAGE_FIGURES)).toBe(
+      "Sample data: the KPIs, the six-period trend, the division comparison and the monthly table come from seed rows, not QuickBooks; QuickBooks is not configured. 8 of 8 rows are seed.",
+    );
+  });
+
+  it("is wired into the Financials page and its service", () => {
+    const service = read("src/server/services/financials/index.ts");
+    expect(service).toContain("countSeedRows([...shownRows.values()], isSeedFinancialSummary)");
+    expect(service).toContain("SEED_FINANCIALS_PAGE_FIGURES");
+    const page = read("src/app/(dashboard)/financials/page.tsx");
+    expect(page).toContain("{data.seedNotice && (");
+    expect(page).toContain('data-testid="financials-seed-notice"');
+    expect(page).toContain("dataSource: data.seedNotice");
   });
 });

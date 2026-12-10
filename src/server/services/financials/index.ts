@@ -1,6 +1,14 @@
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/server/db/client";
+import { logger } from "@/server/logger";
+import {
+  countSeedRows,
+  financialSeedNotice,
+  isSeedFinancialSummary,
+  SEED_FINANCIALS_PAGE_FIGURES,
+} from "@/server/services/data-quality/seed-markers";
+import { getSourceProvenance } from "@/server/services/data-quality/seed-provenance";
 
 import { CONSOLIDATED_ORDER, consolidatedSummaryWhere, pickConsolidated } from "./consolidated";
 
@@ -82,6 +90,8 @@ export type FinancialDashboardData = {
     }[];
   }[];
 
+  /** Seed label (DAT-01o): set when any summary behind the page is a seed row. */
+  seedNotice: string | null;
   aiCommentary: {
     id: string;
     output: string;
@@ -177,6 +187,7 @@ export async function getFinancialDashboardData(args: {
       trend: [],
       divisionComparison: [],
       monthlyTable: [],
+      seedNotice: null,
       aiCommentary: null,
     };
   }
@@ -274,6 +285,31 @@ export async function getFinancialDashboardData(args: {
     };
   });
 
+  // ---- seed label (DAT-01o): count the summary rows this page shows
+  const shownRows = new Map<string, { sourceSystem: string | null }>();
+  for (const s of [
+    currentSummary,
+    previousSummary,
+    ...trendPeriods.map((p) => pickConsolidated(p.summaries)),
+    ...periodSummaries,
+    ...monthlyPeriods.flatMap((mp) => mp.summaries),
+  ]) {
+    if (s) shownRows.set(s.id, s);
+  }
+  const seedCount = countSeedRows([...shownRows.values()], isSeedFinancialSummary);
+  const provenance =
+    seedCount.seedRows > 0
+      ? await getSourceProvenance().catch((err: unknown) => {
+          logger.warn({ err }, "source provenance could not be read for the seed label");
+          return null;
+        })
+      : null;
+  const seedNotice = financialSeedNotice(
+    seedCount,
+    provenance?.quickbooksConnected ?? null,
+    SEED_FINANCIALS_PAGE_FIGURES,
+  );
+
   // ---- AI commentary
   const commentary = await prisma.aiOutput.findFirst({
     where: { module: "financial_commentary" },
@@ -314,6 +350,7 @@ export async function getFinancialDashboardData(args: {
     trend,
     divisionComparison,
     monthlyTable,
+    seedNotice,
     aiCommentary: commentary
       ? {
           id: commentary.id,

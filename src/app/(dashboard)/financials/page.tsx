@@ -90,7 +90,11 @@ export default async function FinancialsPage({
         value={{
           route: "/financials",
           title: "Financials",
-          filters: { period: data.period.name, division: data.division.name },
+          filters: {
+            period: data.period.name,
+            division: data.division.name,
+            ...(data.seedNotice ? { dataSource: data.seedNotice } : {}),
+          },
           divisionId: data.division.id,
           range: { from: data.period.startDate.slice(0, 10), to: data.period.endDate.slice(0, 10) },
           figures: [
@@ -164,6 +168,17 @@ export default async function FinancialsPage({
       />
 
       <div className="space-y-6 p-4 md:p-6">
+        {/* Seed label (DAT-01o): shown only when summaries behind this page are seed. */}
+        {data.seedNotice && (
+          <p
+            role="note"
+            data-testid="financials-seed-notice"
+            className="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+          >
+            {data.seedNotice}
+          </p>
+        )}
+
         {/* Selectors */}
         <form
           action="/financials"

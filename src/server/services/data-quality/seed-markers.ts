@@ -82,6 +82,10 @@ export function connectionState(statuses: readonly string[]): boolean | null {
 export const SEED_FINANCIAL_FIGURES =
   "revenue, gross profit, gross margin, operating income, cash and the six-period trend";
 
+/** The Financials page figures built from FinancialSummary rows (DAT-01o). */
+export const SEED_FINANCIALS_PAGE_FIGURES =
+  "the KPIs, the six-period trend, the division comparison and the monthly table";
+
 /**
  * The notice for the dashboard figures built from FinancialSummary rows, or
  * null when none of them is seed. It names those figures, because the rest
@@ -91,12 +95,11 @@ export const SEED_FINANCIAL_FIGURES =
 export function financialSeedNotice(
   count: SeedCount,
   quickbooksConnected: boolean | null,
+  figureNames: string = SEED_FINANCIAL_FIGURES,
 ): string | null {
   if (count.seedRows === 0) return null;
   const figures =
-    count.seedRows < count.rows
-      ? `some of the ${SEED_FINANCIAL_FIGURES} figures come`
-      : `${SEED_FINANCIAL_FIGURES} come`;
+    count.seedRows < count.rows ? `some of the ${figureNames} figures come` : `${figureNames} come`;
   const connection = quickbooksConnected === false ? "; QuickBooks is not configured" : "";
   return `Sample data: ${figures} from seed rows, not QuickBooks${connection}. ${seedRowsSentence(count)}`;
 }
