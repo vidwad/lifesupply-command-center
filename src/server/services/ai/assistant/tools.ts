@@ -25,6 +25,10 @@ import { listExceptions } from "@/server/services/exceptions";
 import { countOrders, getOrderById, listOrders } from "@/server/services/orders";
 import { SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 import { listPricingCompetitors } from "@/server/services/pricing";
+import { getDataQualityScorecard } from "@/server/services/data-quality/scorecard";
+import { getStoreLifecycleCohorts } from "@/server/services/marketing/cohorts";
+import { getCandidateQueue } from "@/server/services/product-studio/candidate-queue";
+import { getCommercialPack } from "@/server/services/reports/commercial-pack";
 import { getProductSalesStats, getSalesOverview } from "@/server/services/sales-intelligence";
 
 import { readBigCommerce } from "./bigcommerce-read";
@@ -170,6 +174,121 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         divisionId: str(args.divisionId),
       });
       return { range, overview };
+    },
+  },
+
+  // ---- 90-day program read-only commercial figures (AI-01a, December 10, 2026).
+  // Each answers from a service the pages already use, with the same
+  // permission the page requires plus the AI context it belongs to, and
+  // carries its own basis, coverage and freshness so the model can cite them.
+  {
+    name: "commercial_pack",
+    description:
+      "The monthly commercial pack for one calendar month (UTC) per store: sale orders and gross, product and net sales (tax-inclusive; net = gross minus partial refunds on sale orders), the excluded fully-refunded and cancelled/declined rows, lines ex and inc tax, customers (new vs returning over linked customers), top products, category mix, operational states as at generation, and every figure's basis (measured, derived, estimated, inferred, missing) and coverage. A missing figure means the source is not connected: say so, never give 0. Unaudited; not reconciled to QuickBooks; seed rows excluded. Use for 'how did <month> go' questions.",
+    permissions: [PERMISSIONS.AI_USE_FINANCIAL_CONTEXT, PERMISSIONS.REPORTS_VIEW],
+    parameters: {
+      type: "object",
+      properties: {
+        month: {
+          type: "string",
+          description: "Calendar month as YYYY-MM; a past or current month.",
+        },
+        storeId: {
+          type: "string",
+          description: "Limit to one store (see list_stores). Omit for all stores.",
+        },
+      },
+      required: ["month"],
+      additionalProperties: false,
+    },
+    run: async (args, ctx) => {
+      const month = str(args.month) ?? "";
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return { error: "month must be YYYY-MM." };
+      const pack = await getCommercialPack({
+        month,
+        timezone: "UTC",
+        storeId: str(args.storeId),
+        now: ctx.now,
+      });
+      if (!pack) return { error: `No pack for ${month}: the month is in the future.` };
+      return {
+        ...pack,
+        // One store keeps 10 products and 8 categories; all stores keep 5 and
+        // 5 so three stores stay well under the answer's result cap.
+        stores: pack.stores.map((s) => ({
+          ...s,
+          products: {
+            ...s.products,
+            top: s.products.top.slice(0, pack.stores.length > 1 ? 5 : 10),
+            categoryMix: s.products.categoryMix.slice(0, pack.stores.length > 1 ? 5 : 8),
+          },
+        })),
+        note: "Figures are held for 30 minutes; months are UTC until DAT-POL-5 is decided; the open decisions listed affect these figures.",
+      };
+    },
+  },
+
+  {
+    name: "data_quality_scorecard",
+    description:
+      "How complete and how fresh the synced order data is, per store and month for the last six months: sale orders, customer link rate, line coverage, product/variant link rates, cost-known rate, Awaiting Payment / Disputed / Incomplete counts, the last successful sync run per type, and the orders stored without a customer (the relink backlog). Read-only. Use before trusting any figure, and to answer 'when did we last sync' questions.",
+    permissions: [PERMISSIONS.AI_USE, PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS],
+    parameters: { type: "object", properties: {}, additionalProperties: false },
+    run: async () => getDataQualityScorecard(),
+  },
+
+  {
+    name: "lifecycle_cohorts",
+    description:
+      "Lifecycle cohorts for one store over linked customers with sale orders in the last 24 months (active repeat, lapsing, lapsed) with size, consent-known rate, eligible count (0 until a consent source exists: an unknown consent is never eligible), exclusion reasons and customer-type mix; and the replenishment worklist of customer-products due within 30 days at the customer's own median cadence. Counts and product names only; no customer names or emails; nothing here sends or exports anything. Never infer a health condition from a product.",
+    permissions: [PERMISSIONS.AI_USE_CUSTOMER_CONTEXT, PERMISSIONS.MARKETING_VIEW],
+    parameters: {
+      type: "object",
+      properties: { storeId: { type: "string", description: "The store (see list_stores)." } },
+      required: ["storeId"],
+      additionalProperties: false,
+    },
+    run: async (args) => {
+      const storeId = str(args.storeId);
+      if (!storeId) return { error: "storeId is required." };
+      const cohorts = await getStoreLifecycleCohorts(storeId);
+      return {
+        ...cohorts,
+        worklist: { ...cohorts.worklist, entries: cohorts.worklist.entries.slice(0, 20) },
+        note: "Figures are held for 30 minutes and trail the syncs; a cohort on screen is not an audience; MKT-GO decides any send.",
+      };
+    },
+  },
+
+  {
+    name: "listing_candidate_queue",
+    description:
+      "Product Studio's read-only candidate queue for one store: listed products ranked by 12-month demand (line sales ex tax under the sale rule) and the listing gaps found (few images, short description, no Studio project, stalled project), with the score formula, the indicative 20-SKU cohort, and how many demand-pool products are already published to the store or approved but not published. Indicative only: CAT-GO decides the pilot and any publish; nothing here creates, generates or publishes.",
+    permissions: [PERMISSIONS.AI_USE, PERMISSIONS.PRODUCTS_UPDATE],
+    parameters: {
+      type: "object",
+      properties: {
+        storeId: { type: "string", description: "The store (see list_stores)." },
+        limit: {
+          type: "integer",
+          description: "Rows to return beyond the top 20, at most 50. Default 0.",
+        },
+      },
+      required: ["storeId"],
+      additionalProperties: false,
+    },
+    run: async (args) => {
+      const storeId = str(args.storeId);
+      if (!storeId) return { error: "storeId is required." };
+      const limit = Math.max(0, Math.min(50, Math.trunc(Number(args.limit ?? 0)) || 0));
+      const queue = await getCandidateQueue(storeId);
+      return {
+        ...queue,
+        rest: queue.rest.slice(0, limit),
+        restTotal: queue.rest.length,
+        formula:
+          "score = demand points (100 for the store's best seller in the window down to about 0 across the 1,000-product demand pool; 0 with no sales) + 10 per gap; ties by sales, units, then id",
+      };
     },
   },
 

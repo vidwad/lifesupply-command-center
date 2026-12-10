@@ -93,6 +93,19 @@ Routes live under the dashboard surface on Render. Nothing is added to the Verce
 
 The owner widened the brief on November 4: the assistant answers from the whole database, the public website, the BigCommerce storefronts' APIs, and the outside world. The registry in `tools.ts` holds the curated tools below plus four windows: `website_content` (the public content modules, flattened), `bigcommerce_read` (GET only, an allowlist of paths, pages capped at 50), `database_schema` and `database_query` (one SELECT inside a read-only transaction with a 10-second timeout and a 200-row cap, refused for credential and user tables), and the model's own web search. The two SQL tools are offered to an account holding all three AI context permissions, which together grant whole-data visibility through every other tool (owner, November 4: "the AI should have authority to run SQL queries on the database as needed"); the queries are still read-only. Each tool is gated by permissions at offer time and again at run time; `tools.test.ts` pins that nothing in the directory writes except the answer's own `AiOutput` row. Conversation memory chains turns with the Responses API's previous response id; the client sends it back with each question.
 
+### 4.3b Commercial figures from the 90-day program (AI-01a, December 10, 2026)
+
+Four read-only tools answer from the services the program's pages already use, each gated by the page's own permission plus the AI context it belongs to, and each returning its basis, coverage and freshness so the model can cite them and refuse what is not connected:
+
+| Tool | Permissions | Source |
+|---|---|---|
+| `commercial_pack` | `ai.use_financial_context`, `reports.view` | `reports/commercial-pack` for one UTC month per store; top products trimmed to 10 and category mix to 8 per store; a `missing` figure is "not connected", never 0. |
+| `data_quality_scorecard` | `ai.use`, `admin.manage_integrations` | `data-quality/scorecard`: coverage per store-month, last successful sync per type, the relink backlog. |
+| `lifecycle_cohorts` | `ai.use_customer_context`, `marketing.view` | `marketing/cohorts` for one store: cohort sizes, consent-known rate, eligible count (0 until a consent source exists), the worklist's first 20 entries; counts and product names only. |
+| `listing_candidate_queue` | `ai.use`, `products.update` | `product-studio/candidate-queue` for one store: the top 20 and up to 50 more rows, the score formula, published-to-store and approved-not-published counts. |
+
+None of them takes an action; `draft_task` remains the only mutation-shaped tool and it drafts. `tools.test.ts` pins the permissions, the argument refusals and the read-only canary over the directory.
+
 ### 4.3a Tools (first set, as planned)
 
 All read-only, all bounded, all permission-checked. They reuse existing services rather than new queries.
