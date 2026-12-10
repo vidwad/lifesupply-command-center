@@ -38,13 +38,21 @@ describe("the catalog request", () => {
   });
 
   it("formats the incremental watermark through bigCommerceTimestamp, not toISOString", () => {
-    // Asserted at the job that builds sinceIso — see sync-products inngest fn.
+    // Asserted where sinceIso is built: since DAT-01a (2026-12-09) that is
+    // sync-watermark.ts, which every sync job consults; the job itself no
+    // longer formats a timestamp.
+    const watermark = readFileSync(join(__dirname, "sync-watermark.ts"), "utf8").replace(
+      /\r\n/g,
+      "\n",
+    );
+    expect(watermark).toContain("bigCommerceTimestamp(since)");
+    expect(watermark).not.toContain("toISOString()");
     const job = readFileSync(
       join(__dirname, "..", "..", "..", "inngest", "functions", "bigcommerce", "sync-products.ts"),
       "utf8",
     ).replace(/\r\n/g, "\n");
-    expect(job).toContain("bigCommerceTimestamp(conn.lastSuccessfulSyncAt)");
-    expect(job).not.toContain("lastSuccessfulSyncAt.toISOString()");
+    expect(job).toContain("loadIncrementalSince({");
+    expect(job).not.toContain("toISOString()");
   });
 });
 

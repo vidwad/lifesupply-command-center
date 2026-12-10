@@ -24,7 +24,7 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { inngest } from "@/server/inngest/client";
 import { syncBigCommerceCustomers } from "@/server/integrations/bigcommerce/sync/sync-customers";
-import { bigCommerceTimestamp } from "@/server/integrations/bigcommerce/timestamps";
+import { loadIncrementalSince } from "@/server/integrations/bigcommerce/sync/sync-watermark";
 import { resolveCredentialsBundleForConnection } from "@/server/services/integrations";
 
 const BC_BASE = "https://api.bigcommerce.com";
@@ -55,14 +55,13 @@ async function runCustomerSync(args: {
   }
 
   // ---- Determine since (incremental only) ----
-  const conn = await prisma.integrationConnection.findUniqueOrThrow({
-    where: { id: connectionId },
-    select: { lastSuccessfulSyncAt: true },
+  // Window start comes from this entity's own last successful run, never
+  // from another entity's (DAT-01a, 2026-12-09; see sync-watermark.ts).
+  const { sinceIso, sinceSource } = await loadIncrementalSince({
+    connectionId,
+    entity: "customers",
+    mode: args.mode,
   });
-  const sinceIso =
-    args.mode === "incremental" && conn.lastSuccessfulSyncAt
-      ? bigCommerceTimestamp(conn.lastSuccessfulSyncAt)
-      : undefined;
 
   // ---- Run the walker ----
   let counts: SyncCounts | undefined;
@@ -133,6 +132,7 @@ async function runCustomerSync(args: {
         ordersScanned: counts.ordersScanned,
         mode: args.mode,
         sinceIso: sinceIso ?? null,
+        sinceSource,
       },
     },
   });

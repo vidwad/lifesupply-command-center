@@ -165,6 +165,17 @@ catalogue (`retirementNote` says which). The incremental walk never retires,
 so run a full walk from the Products page when listings have been deleted in
 BigCommerce. See docs/27 §5.5.1.
 
+**Incremental windows (DAT-01a, December 9, 2026):** an incremental run of
+any entity starts reading at the `startedAt` of that entity's own last
+successful run, minus a five-minute overlap (`sync-watermark.ts`; the sync log
+metadata records `sinceSource` as `entity_run` or `none`). The connection's
+`lastSuccessfulSyncAt` shown in Admin is display only, never a window: before
+this, the three entities shared that field, so daily product incrementals cut
+the customers and orders windows to hours. The fix does not recover what was
+missed, because the last customers incremental counted as a success with an
+hours-wide window; recovery is a customers **full** sync, then the relink job
+below. A partial run does not move the watermark.
+
 **Data quality (DAT-01b, December 9, 2026):** **Admin → Data quality**
 (`ADMIN_MANAGE_INTEGRATIONS`) shows, per store and UTC month for the last six
 months, how many orders count as sales under the sale rule, what share of them
