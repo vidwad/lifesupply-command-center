@@ -1138,6 +1138,8 @@ model OrderItem {
   @@index([orderId])
   @@index([productId])
   @@index([supplierId])
+  /// A sync deleting a variant nulls this column; without the index every delete scans the table (DAT-01l).
+  @@index([productVariantId])
   @@map("order_items")
 }
 
@@ -1194,6 +1196,7 @@ model SupplierProduct {
   @@unique([supplierId, supplierSku])
   @@index([productId])
   @@index([supplierId])
+  @@index([productVariantId])
   @@map("supplier_products")
 }
 
@@ -2703,6 +2706,7 @@ model PricingRule {
 
   @@index([enabled])
   @@index([storeId])
+  @@index([productVariantId])
   @@map("pricing_rules")
 }
 
@@ -2782,6 +2786,7 @@ model PricingRunItem {
   @@index([pricingRunId])
   @@index([status])
   @@index([sku])
+  @@index([productVariantId])
   @@map("pricing_run_items")
 }
 
@@ -2915,6 +2920,7 @@ model PriceWritebackLog {
 
   @@index([recommendationId])
   @@index([status])
+  @@index([productVariantId])
   @@map("price_writeback_logs")
 }
 
