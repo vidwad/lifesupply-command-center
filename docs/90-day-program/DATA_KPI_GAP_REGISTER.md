@@ -45,9 +45,9 @@ Vocabulary: **Measured** (read from a source system record), **Estimated** (deri
     **Fixed in DAT-01j:**
     - Keys are scoped by `storeId`, or by the parent row for children.
     - Every upsert uses them.
-    - The Product Studio publish refuses a listing whose live name does not match the name the project recorded. On production history this test passes all 807 legitimate publishes and refuses exactly the six.
+    - The Product Studio publish refuses a listing whose live name matches neither the name the project recorded nor its confirmed title. On production history this test passes all 807 legitimate publishes and refuses exactly the six.
 
-    **Repair:** after the deploy, run a full sync per store for products, customers and orders, in that order (docs/OPS_RUNBOOK.md, "Store-scoped keys").
+    **Repair:** after the deploy, record what the Command Center owns on the affected rows, then run a full sync per store for products, customers and orders, in that order (docs/OPS_RUNBOOK.md, "Store-scoped keys").
 
 ## 3. Owner decisions (DAT-POL), each with the lead's recommendation
 

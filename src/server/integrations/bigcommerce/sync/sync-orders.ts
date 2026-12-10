@@ -190,7 +190,9 @@ async function loadProductMaps(storeId: string): Promise<ProductMaps> {
       select: { id: true, sourceId: true },
     }),
     prisma.productVariant.findMany({
-      where: { sourceSystem: SOURCE_SYSTEM, product: { storeId } },
+      // Live products only (DAT-01j): a stale copy of a variant id on a
+      // retired row must not win the map.
+      where: { sourceSystem: SOURCE_SYSTEM, product: { storeId, deletedAt: null } },
       select: { id: true, sourceId: true },
     }),
   ]);

@@ -74,7 +74,7 @@ describe("listingMatchesProject", () => {
 describe("the guard sits before every write", () => {
   it("publish.ts checks the identity after the live read and before the first BigCommerce write", () => {
     const source = readFileSync(join(__dirname, "publish.ts"), "utf8");
-    const check = source.indexOf("listingMatchesProject(before.snapshot.name, row.title)");
+    const check = source.indexOf("listingMatchesProject(before.snapshot.name, name)");
     const read = source.indexOf("await readBigCommerceProductContent(");
     expect(check).toBeGreaterThan(read);
     for (const write of [

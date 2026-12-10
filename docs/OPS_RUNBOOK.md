@@ -305,34 +305,74 @@ them. Until DAT-01j, customers, categories, products and orders were keyed by
 `(sourceSystem, sourceId)` alone, so each store's sync overwrote the other's
 rows (gap register §2.12). The migration
 `20261210140000_store_scoped_source_keys` scopes the keys by `storeId`, or by
-the parent row for variants, items and shipments. It builds unique indexes
-over about 700 MB of heap at container start, so do not deploy it while a
-sync is running.
+the parent row for variants, items and shipments.
 
-Repair once it is live, one store at a time or both together, in this order:
+Deploying it:
 
+- **Merge in a quiet window, with no sync running.** The migration builds
+  seven unique indexes in one transaction at web container start. It reads
+  over 700 MB of heap on the production database, and writes to those tables
+  wait until it commits, a few minutes. The final index drops take brief
+  exclusive locks.
+- **If the container dies mid-migration,** the transaction rolls back but
+  Prisma records a failed migration, and the next deploy stops with P3009.
+  Clear it with a one-off job:
+
+  ```
+  pnpm prisma migrate resolve --rolled-back 20261210140000_store_scoped_source_keys
+  ```
+
+  Then redeploy.
+- **Dispatch no sync until all three of these hold:**
+  - `/api/health` on web shows the merge commit;
+  - the worker's deploy is live on the same commit;
+  - `_prisma_migrations` lists the migration as finished.
+
+  Old worker code upserts against the dropped keys, and new code against keys
+  that do not exist yet, so every record would fail.
+- **Price write-back stays off** (`pricing.writebacks`) until the repair has
+  been checked. It does not yet compare the live SKU before writing.
+
+Repair once it is live, one store at a time or both together:
+
+0. Record, read-only, two things:
+   - the consent status, customer type and segment memberships held by
+     WellmartMedical.com's registered customer rows;
+   - the supplier links, pricing rules and competitor URLs on product
+     variants.
+
+   On December 10, no affected Wellmart customer row had a consent status or
+   type, and one segment membership existed. These fields belong to the
+   Command Center, so no sync rewrites them, and they stay on a row whose
+   content the repair replaces.
 1. Products full sync, which also walks the full catalogue and retires
    listings the store no longer has.
 2. Customers full sync.
 3. Orders full sync. It rewrites items and shipments per order and
    recomputes lifetime figures at the end.
 4. `pnpm orders:relink-customers` (dry run, then `--apply`).
-5. Reconcile a closed month per store and record it in docs/42 §8.
+5. Mailchimp member sync, then rebuild segments before any campaign draft
+   uses them.
+6. Reconcile a closed month per store and record it in docs/42 §8.
 
-Run each step as a one-off job:
+Run each sync as a one-off job:
 
 ```
 pnpm sync:dispatch --actor-email <you> --sync products --mode full --apply --i-understand-this-writes-to-production
 ```
 
-Wait until each step's `integration_sync_logs` rows succeed before starting
-the next.
+A step is done only when its `integration_sync_logs` rows succeed with zero
+failed records (the failed counts and error messages are on the same rows). A
+run with failures inside it has not repaired those rows.
 
-After the repair, a row whose content came from the other store and whose id
-the labelled store does not have keeps that content: no sync revisits it.
-Find such rows by a `metadata.bcSyncedAt` older than the repair run, and
-review them before any deletion. Deleting is a separate decision, never part
-of a sync.
+After the repair, some rows still hold the other store's content, because no
+sync revisits them:
+- rows whose id the labelled store does not have;
+- orders that BigCommerce's listing omits (Incomplete, archived).
+
+Find them by a `metadata.bcSyncedAt` older than the repair run, and review
+them before any deletion. Deleting is a separate decision, never part of a
+sync.
 
 > Migration note: deployments created before the Phase 2 mapping change are
 > auto-backfilled from the old `BigCommerce — <Store name>` naming

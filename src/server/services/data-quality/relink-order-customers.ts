@@ -94,7 +94,7 @@ export function planRelink(rows: readonly UnlinkedOrderRow[]): RelinkPlan {
  * The planning query: every synced order without a customer, with the
  * registered customer its payload names when that customer exists in the
  * same store. Bounded to a store when one is given. The join uses the
- * customers' (sourceSystem, sourceId) unique index.
+ * customers' (storeId, sourceSystem, sourceId) unique index (DAT-01j).
  */
 export function unlinkedOrdersSql(storeId?: string): Prisma.Sql {
   const storeClause = storeId ? Prisma.sql`AND o."storeId" = ${storeId}` : Prisma.empty;
