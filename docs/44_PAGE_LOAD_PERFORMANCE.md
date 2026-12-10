@@ -204,4 +204,4 @@ index from DAT-01g now serves the store filter. A `(storeId, orderDate)` index w
 | `VACUUM (ANALYZE) orders` | 5,208 heap fetches on the open-order count | Owner's decision; see §5 |
 | Trigram index for customer search | about 1 s per search | Needs `pg_trgm` and a migration |
 | Postgres plan | a tenth of a core, 64 MB of cache | Owner's billing decision; every figure above moves with it |
-| `(storeId, orderDate)` index on orders | 3.6 s and 4.0 s cold on the cohort queries; 81 ms on the pack's month pass | Every per-store, per-period query would use it; a migration (class B) |
+| `(storeId, orderDate)` index on orders | 3.6 s and 4.0 s cold on the cohort queries, 3.7 s on the candidate-queue pool, 81 ms on the pack's month pass | Added by migration `20261210130000_orders_store_date_index` (DAT-01h, December 10, 2026). Re-measure the three queries on production after the deploy and record the new timings here |

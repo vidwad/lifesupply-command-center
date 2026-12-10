@@ -1,0 +1,11 @@
+-- Orders by store and date (DAT-01h, 90-day program, 2026-12-10).
+--
+-- The data-quality scorecard, the commercial pack, the lifecycle cohorts
+-- and the Product Studio candidate queue all read one store's orders over
+-- a period. Without this index the planner ANDs a bitmap of orderDate with
+-- a bitmap of storeId (the channel index) and the cohort, queue and pack
+-- queries cost 3.6 to 4.0 s cold on production (docs/44 §5). Additive;
+-- a two-column btree over about 96,000 rows builds in seconds.
+--
+-- CreateIndex
+CREATE INDEX "orders_storeId_orderDate_idx" ON "orders"("storeId", "orderDate");

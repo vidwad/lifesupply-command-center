@@ -980,6 +980,9 @@ model Order {
   @@index([exceptionStatus])
   @@index([customerId])
   @@index([storeId, channelId])
+  /// Every per-store, per-period figure (scorecard, commercial pack, cohorts,
+  /// candidate queue) reads orders by store and orderDate (DAT-01h, 2026-12-10).
+  @@index([storeId, orderDate])
   @@map("orders")
 }
 
