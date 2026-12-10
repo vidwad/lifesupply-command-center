@@ -25,13 +25,14 @@
 type StoreImage = { id: number | null; isThumbnail: boolean; sortOrder: number | null };
 type ProductContentSnapshot = {
   name: string | null;
+  sku?: string | null;
   description: string | null;
   images: StoreImage[];
 };
 
 export type RestoreSource = {
   /** The listing before the first publish: `beforeSnapshot.live` of the earliest succeeded log. */
-  original: Pick<ProductContentSnapshot, "name" | "description" | "images">;
+  original: Pick<ProductContentSnapshot, "name" | "sku" | "description" | "images">;
   /** Image ids this project uploaded (succeeded image logs). */
   uploadedImageIds: readonly number[];
   /** The description html this project last published, if it published one. */
@@ -44,6 +45,8 @@ export type RestorePlan =
       ok: true;
       /** Original thumbnail to flag again, with the sort order it had. */
       thumbnail: { imageId: number; sortOrder: number } | null;
+      /** The live thumbnail now, so the dry run shows what the flag moves from. */
+      liveThumbnailImageId: number | null;
       deleteImageIds: number[];
       description: { html: string } | null;
       notes: string[];
@@ -67,31 +70,52 @@ export function planListingRestore(
       message: "This project published nothing to the store, so there is nothing to restore.",
     };
   }
-  if (normaliseName(live.name) !== normaliseName(source.original.name)) {
+  const normaliseSku = (sku: string | null | undefined) => (sku ?? "").trim().toLowerCase();
+  const skuDiffers =
+    normaliseSku(live.sku) !== "" &&
+    normaliseSku(source.original.sku) !== "" &&
+    normaliseSku(live.sku) !== normaliseSku(source.original.sku);
+  if (normaliseName(live.name) !== normaliseName(source.original.name) || skuDiffers) {
     return {
       ok: false,
       reason: "listing_identity_mismatch",
       message:
-        "The live listing is named “" +
+        "The live listing is \u201c" +
         (live.name ?? "") +
-        "”, but before the publish it was “" +
+        "\u201d (SKU " +
+        (live.sku ?? "none") +
+        "), but before the publish it was \u201c" +
         (source.original.name ?? "") +
-        "”. It is not the listing that was changed, so nothing will be restored.",
+        "\u201d (SKU " +
+        (source.original.sku ?? "none") +
+        "). It is not the listing that was changed, so nothing will be restored.",
     };
   }
 
   const notes: string[] = [];
-  const uploaded = new Set(source.uploadedImageIds);
+  const originalIds = new Set(
+    source.original.images.map((image) => image.id).filter((id): id is number => id != null),
+  );
+  // Never an image the listing had before the publish, whatever the logs say.
+  const uploaded = new Set(source.uploadedImageIds.filter((id) => !originalIds.has(id)));
+  if (uploaded.size < new Set(source.uploadedImageIds).size) {
+    notes.push("An uploaded id matched an image the listing already had; that image is kept.");
+  }
   const liveById = new Map(
     live.images
       .filter((image): image is StoreImage & { id: number } => image.id != null)
       .map((image) => [image.id, image]),
   );
+  const liveThumb = live.images.find((image) => image.isThumbnail && image.id != null);
+  const liveThumbnailImageId = liveThumb?.id ?? null;
 
   const deleteImageIds = [...uploaded].filter((id) => liveById.has(id)).sort((a, b) => a - b);
   const gone = [...uploaded].filter((id) => !liveById.has(id));
   if (gone.length > 0) notes.push("Already removed from the store: image " + gone.join(", ") + ".");
 
+  // The flag moves back only from a Studio image (or from none). A thumbnail
+  // someone chose by hand after the publish stays, as a hand-edited
+  // description does.
   let thumbnail: { imageId: number; sortOrder: number } | null = null;
   const originalThumb = source.original.images.find(
     (image) => image.isThumbnail && image.id != null,
@@ -104,7 +128,15 @@ export function planListingRestore(
         String(originalThumb.id) +
         ", is no longer on the store; the store picks one.",
     );
-  } else if (!liveById.get(originalThumb.id!)!.isThumbnail) {
+  } else if (liveThumbnailImageId === originalThumb.id) {
+    // Already the original.
+  } else if (liveThumbnailImageId != null && !uploaded.has(liveThumbnailImageId)) {
+    notes.push(
+      "The thumbnail was changed by hand to image " +
+        String(liveThumbnailImageId) +
+        " after the publish, so it is left as it is.",
+    );
+  } else {
     thumbnail = { imageId: originalThumb.id!, sortOrder: originalThumb.sortOrder ?? 0 };
   }
 
@@ -117,9 +149,21 @@ export function planListingRestore(
     notes.push(
       "The description was changed on the store after the publish, so it is left as it is; restore it by hand if it should be.",
     );
+  } else if ((source.original.description ?? "").trim() === "") {
+    // The store refuses an empty description, so this one is by hand.
+    notes.push(
+      "The listing had no description before the publish, and the store will not accept an empty one; clear it by hand.",
+    );
   } else {
-    description = { html: source.original.description ?? "" };
+    description = { html: source.original.description! };
   }
 
-  return { ok: true, thumbnail, deleteImageIds, description, notes };
+  return { ok: true, thumbnail, liveThumbnailImageId, deleteImageIds, description, notes };
+}
+
+/** A publish-log row written by a restore (its request payload carries `restore: true`). */
+export function isRestorePayload(payload: unknown): boolean {
+  return Boolean(
+    payload && typeof payload === "object" && (payload as { restore?: unknown }).restore === true,
+  );
 }

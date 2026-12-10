@@ -333,7 +333,12 @@ describe("the restore undoes one project's publish and nothing else (DAT-01n)", 
       .map(rel);
     expect(scripts).toEqual(["scripts/catalog/restore-studio-listing.ts"]);
     const script = stripComments(read("scripts/catalog/restore-studio-listing.ts"));
-    expect(script).toContain("apply: false");
+    expect(script).toContain("apply: parsed.apply,");
+    const restore = restoreSection(stripComments(read(SERVICE)));
+    const step = restore.slice(restore.indexOf("const step = async"));
+    expect(step.indexOf("productStudioPublishLog.create(")).toBeLessThan(
+      step.indexOf("await send()"),
+    );
     expect(script).toContain("restoreProductStudioListing({");
     expect(script).not.toContain("publishProductStudioProject");
   });

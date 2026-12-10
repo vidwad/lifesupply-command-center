@@ -34,6 +34,7 @@ describe("planListingRestore", () => {
     expect(plan).toEqual({
       ok: true,
       thumbnail: { imageId: 80814, sortOrder: 0 },
+      liveThumbnailImageId: 140153,
       deleteImageIds: [140153, 140154, 140155, 140156],
       description: { html: original.description },
       notes: [],
@@ -106,5 +107,44 @@ describe("planListingRestore", () => {
       liveAfterPublish,
     );
     expect(plan).toMatchObject({ ok: false, reason: "nothing_published" });
+  });
+
+  it("leaves a thumbnail someone chose by hand after the publish", () => {
+    const live = {
+      ...liveAfterPublish,
+      images: [
+        ...liveAfterPublish.images.map((image) => ({ ...image, isThumbnail: false })),
+        { id: 77777, isThumbnail: true, sortOrder: 0 },
+      ],
+    };
+    const plan = planListingRestore(source, live);
+    expect(plan.ok && plan.thumbnail).toBeNull();
+    expect(plan.ok && plan.notes.join(" ")).toMatch(/changed by hand to image 77777/);
+  });
+
+  it("leaves an empty original description for a hand fix, since the store refuses empty", () => {
+    const plan = planListingRestore(
+      { ...source, original: { ...original, description: "  " } },
+      liveAfterPublish,
+    );
+    expect(plan.ok && plan.description).toBeNull();
+    expect(plan.ok && plan.notes.join(" ")).toMatch(/will not accept an empty one/);
+  });
+
+  it("never deletes an image the listing had before the publish, even if a log claims it", () => {
+    const plan = planListingRestore(
+      { ...source, uploadedImageIds: [...source.uploadedImageIds, 80814] },
+      liveAfterPublish,
+    );
+    expect(plan.ok && plan.deleteImageIds).not.toContain(80814);
+    expect(plan.ok && plan.notes.join(" ")).toMatch(/already had; that image is kept/);
+  });
+
+  it("refuses when the SKU differs even if the name matches", () => {
+    const plan = planListingRestore(
+      { ...source, original: { ...original, sku: "AMG-570-584" } },
+      { ...liveAfterPublish, sku: "JOBST-1" },
+    );
+    expect(plan).toMatchObject({ ok: false, reason: "listing_identity_mismatch" });
   });
 });

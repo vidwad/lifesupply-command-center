@@ -31,9 +31,11 @@
  * when creating the run, and with that person's permissions re-read from the
  * database at the moment of publishing. Every gate below applies to both.
  *
- * Only an image is added, and only the description is replaced. Name, price,
- * SKU, inventory, visibility, the thumbnail and existing images are untouched,
- * and the client module offers no method that could change them.
+ * Publishing adds images and replaces the description. It changes the
+ * thumbnail only for the image chosen as main, and removes an existing image
+ * only when it is this project's own earlier upload being replaced. Name,
+ * price, SKU, inventory and visibility are untouched, and the client module
+ * offers no method that could change them.
  *
  * The one exception is restoreProductStudioListing (DAT-01n, 2026-12-10),
  * which undoes a project's own publish from its recorded before-snapshot:
@@ -80,7 +82,12 @@ import {
   type PublishTarget,
 } from "./publish-eligibility";
 import { flagsBlockingPublish, lastPublishedDescriptionHtml } from "./publish-read";
-import { planListingRestore, type RestorePlan, type RestoreSource } from "./restore-plan";
+import {
+  isRestorePayload,
+  planListingRestore,
+  type RestorePlan,
+  type RestoreSource,
+} from "./restore-plan";
 import { isWorkflowBusy } from "./workflow-progress";
 
 const json = (value: unknown) => JSON.parse(JSON.stringify(value ?? null)) as never;
@@ -996,17 +1003,30 @@ export async function restoreProductStudioListing(args: {
       },
     })
   ).filter((log) => !isRestorePayload(log.requestPayload));
+  // Every refusal leaves an audit row, as a publish refusal does.
+  const refuse = async (reason: string, message: string): Promise<never> => {
+    await writeAudit({
+      actorUserId: args.actorUserId,
+      action: "product_studio.restore_refused",
+      entityType: "ProductStudioProject",
+      entityId: row.id,
+      afterData: { projectId: row.id, apply: args.apply, refusedBecause: reason, message },
+    });
+    throw new ProductStudioInputError(message);
+  };
   const first = logs[0];
   const original = first ? snapshotLive(first.beforeSnapshot) : null;
   if (!first || !original) {
-    throw new ProductStudioInputError(
+    return refuse(
+      "no_snapshot",
       "This project has no succeeded publish with a before-snapshot, so there is nothing to restore from.",
     );
   }
   const storeId = first.storeId;
   const sourceProductId = first.sourceProductId;
   if (logs.some((log) => log.storeId !== storeId || log.sourceProductId !== sourceProductId)) {
-    throw new ProductStudioInputError(
+    return refuse(
+      "multiple_listings",
       "This project published to more than one listing; restore it by hand from its publish log.",
     );
   }
@@ -1023,11 +1043,12 @@ export async function restoreProductStudioListing(args: {
   };
 
   const credentialOutcome = await resolveStoreCredentials(storeId);
-  if (!credentialOutcome.ok) throw new ProductStudioInputError(credentialOutcome.reason);
+  if (!credentialOutcome.ok) return refuse("missing_credentials", credentialOutcome.reason);
   const credentials = credentialOutcome.credentials;
   const live = await readBigCommerceProductContent({ credentials, productId: sourceProductId });
   if (!live.ok) {
-    throw new ProductStudioInputError(
+    return refuse(
+      "pre_write_read_failed",
       "Could not read the live listing, so nothing will be restored. " + live.message,
     );
   }
@@ -1060,6 +1081,11 @@ export async function restoreProductStudioListing(args: {
     steps: [],
   };
   if (!args.apply) return result;
+  if (!plan.thumbnail && plan.deleteImageIds.length === 0 && !plan.description) {
+    // Nothing left to undo: no write, no audit noise.
+    result.applied = true;
+    return result;
+  }
 
   await writeAudit({
     actorUserId: args.actorUserId,
@@ -1096,6 +1122,7 @@ export async function restoreProductStudioListing(args: {
       data: {
         ...common,
         kind: kind === "description" ? "description" : "image",
+        bigCommerceImageId: imageId,
         status: "queued",
         requestPayload: json({ restore: true, step: kind, ...(payload as object) }),
       },
@@ -1152,7 +1179,17 @@ export async function restoreProductStudioListing(args: {
     // Nothing should send this content to the listing again.
     await prisma.productStudioAsset.updateMany({
       where: { projectId: row.id, bigCommerceImageId: { in: [...source.uploadedImageIds] } },
-      data: { uploadApprovedAt: null, publishedAt: null, bigCommerceImageId: null },
+      data: {
+        uploadApprovedAt: null,
+        uploadApprovedById: null,
+        publishedAt: null,
+        bigCommerceImageId: null,
+      },
+    });
+    // Drafts marked for upload but never sent lose the mark too.
+    await prisma.productStudioAsset.updateMany({
+      where: { projectId: row.id, publishedAt: null, uploadApprovedAt: { not: null } },
+      data: { uploadApprovedAt: null, uploadApprovedById: null },
     });
     await prisma.productStudioProject.update({
       where: { id: row.id },
@@ -1176,12 +1213,6 @@ export async function restoreProductStudioListing(args: {
   return result;
 }
 
-function isRestorePayload(payload: unknown): boolean {
-  return Boolean(
-    payload && typeof payload === "object" && (payload as { restore?: unknown }).restore === true,
-  );
-}
-
 function payloadDescription(payload: unknown): string | null {
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const body = (payload as { body?: { description?: unknown } }).body;
@@ -1192,10 +1223,11 @@ function snapshotLive(snapshot: unknown): RestoreSource["original"] | null {
   if (!snapshot || typeof snapshot !== "object") return null;
   const live = (snapshot as { live?: unknown }).live;
   if (!live || typeof live !== "object") return null;
-  const record = live as { name?: unknown; description?: unknown; images?: unknown };
+  const record = live as { name?: unknown; sku?: unknown; description?: unknown; images?: unknown };
   if (!Array.isArray(record.images)) return null;
   return {
     name: typeof record.name === "string" ? record.name : null,
+    sku: typeof record.sku === "string" ? record.sku : null,
     description: typeof record.description === "string" ? record.description : null,
     images: record.images as RestoreSource["original"]["images"],
   };

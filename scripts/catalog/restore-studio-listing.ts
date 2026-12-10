@@ -169,7 +169,7 @@ async function main() {
       const plan = result.plan;
       console.log(`  ${id} "${result.liveName ?? ""}" (project ${result.projectId})`);
       console.log(
-        `      thumbnail: ${plan.thumbnail ? `image ${plan.thumbnail.imageId}` : "unchanged"}; ` +
+        `      thumbnail: ${plan.thumbnail ? `image ${plan.liveThumbnailImageId ?? "none"} -> ${plan.thumbnail.imageId}` : `unchanged (image ${plan.liveThumbnailImageId ?? "none"})`}; ` +
           `remove images: ${plan.deleteImageIds.join(", ") || "none"}; ` +
           `description: ${plan.description ? "restore original" : "unchanged"}`,
       );

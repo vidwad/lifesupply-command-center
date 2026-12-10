@@ -14,6 +14,7 @@ import { prisma } from "@/server/db/client";
 import { isFeatureOn } from "@/server/services/feature-flags";
 
 import { REQUIRED_PUBLISH_FLAGS } from "./publish-eligibility";
+import { isRestorePayload } from "./restore-plan";
 
 /** Which of the required flags are currently off. */
 export async function flagsBlockingPublish(): Promise<string[]> {
@@ -37,20 +38,23 @@ export async function publishFlagState(): Promise<{ enabled: boolean; disabledFl
  * an edited description needs publishing again (2026-10-26).
  */
 export async function lastPublishedDescriptionHtml(projectId: string): Promise<string | null> {
-  const log = await prisma.productStudioPublishLog.findFirst({
+  // A restore (DAT-01n) writes description logs too; they are not publishes.
+  const logs = await prisma.productStudioPublishLog.findMany({
     where: { projectId, kind: "description", status: "succeeded" },
     orderBy: { writtenAt: "desc" },
+    take: 10,
     select: { requestPayload: true },
   });
+  const log = logs.find((row) => !isRestorePayload(row.requestPayload));
   const payload = log?.requestPayload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const body = (payload as { body?: { description?: unknown } }).body;
   return typeof body?.description === "string" ? body.description : null;
 }
 
-/** Publish history for one project, newest first, for the project page. */
+/** Publish history for one project, newest first, for the project page; restore steps flagged. */
 export async function listPublishLogs(projectId: string) {
-  return prisma.productStudioPublishLog.findMany({
+  const rows = await prisma.productStudioPublishLog.findMany({
     where: { projectId },
     orderBy: { createdAt: "desc" },
     select: {
@@ -64,6 +68,18 @@ export async function listPublishLogs(projectId: string) {
       createdAt: true,
       writtenBy: { select: { id: true, name: true, email: true } },
       asset: { select: { compositionSlot: true, revision: true, fileName: true } },
+      requestPayload: true,
     },
   });
+  return rows.map(({ requestPayload, ...row }) => ({
+    ...row,
+    restoreStep: restoreStepOf(requestPayload),
+  }));
+}
+
+/** The restore step a log row records ("thumbnail", "delete_image", "description"), or null. */
+function restoreStepOf(payload: unknown): string | null {
+  if (!isRestorePayload(payload)) return null;
+  const step = (payload as { step?: unknown }).step;
+  return typeof step === "string" ? step : "restore";
 }
