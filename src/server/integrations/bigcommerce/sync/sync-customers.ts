@@ -209,7 +209,8 @@ async function walkAndUpsertCustomers(args: {
         });
         const result = await prisma.customer.upsert({
           where: {
-            sourceSystem_sourceId: {
+            storeId_sourceSystem_sourceId: {
+              storeId: args.storeId,
               sourceSystem: SOURCE_SYSTEM,
               sourceId: String(bc.id),
             },

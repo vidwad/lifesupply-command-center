@@ -163,11 +163,16 @@ A material gap raises an Exception keyed `reconciliation:<storeId>:<metric>`, so
 
 ## 8. Reconciliation runs recorded
 
-Since December 10, 2026 (DAT-01e) the Admin → Reconciliation run button takes a calendar month (UTC, inclusive of both ends), so a closed month can be compared per store and its figures recorded here by the owner. The row below stays empty until a run has been read.
+Since December 10, 2026 (DAT-01e) the Admin → Reconciliation run button takes a calendar month (UTC, inclusive of both ends), so a closed month can be compared per store and its figures recorded here by the owner. Amounts are given as percentages here because this repository is public; the reports themselves hold the figures.
 
 | Date | Store | Range | Report id | Orders (CC / BC) | Revenue (CC / BC) | Sales (CC / BC) | Sales revenue (CC / BC) | BigCommerce report figure | Result |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| | | | | | | | | | Not yet run |
+| 2026-12-10 | LifeSupply.ca | 2026-09 | run by job, `reconciliation_reports` | 785 / 785 | equal | 486 / 473 (+2.7%) | +2.4% | not compared | Discrepancies: statuses stale (last order sync November 17), refunds 20% short |
+| 2026-12-10 | LifeSupply.ca | 2026-10 | run by job, `reconciliation_reports` | 679 / 679 | equal | 534 / 516 (+3.5%) | +4.0% | not compared | Discrepancies: as September, refunds 33% short |
+| 2026-12-10 | WellmartMedical.com | 2026-09 | run by job, `reconciliation_reports` | 8 / 42 | −83% | 3 / 24 | −93% | not compared | Discrepancies: shared-row defect (gap register §2.12) |
+| 2026-12-10 | WellmartMedical.com | 2026-10 | run by job, `reconciliation_reports` | 11 / 42 | −77% | 6 / 26 | −76% | not compared | Discrepancies: shared-row defect (gap register §2.12) |
+
+What the four runs show (December 10, 2026). LifeSupply.ca's month is complete: every order and every dollar of raw revenue is present. Its sales count is a few percent high and its refunds short because orders refunded or cancelled in BigCommerce after November 17 have not been read since; a full or incremental order sync after DAT-01j closes it. WellmartMedical.com is not usable until the DAT-01j repair runs: its order ids collide with LifeSupply.ca's oldest orders, which hold most of its rows. Re-run both months for both stores after the repair and add the rows here. Lifetime counts in the same reports: LifeSupply.ca customers 76,490 / 77,604, products 34,989 / 34,164 (retired rows included here), orders 94,990 / 95,701; WellmartMedical.com customers 1,118 / 1,411, products 16,172 / 17,432, orders 1,080 / 1,182.
 
 ---
 

@@ -39,6 +39,7 @@
  * module. Only the publish server actions and autopilot-publish.ts may import
  * this file.
  */
+import { listingMatchesProject } from "./listing-identity";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import {
@@ -494,6 +495,38 @@ export async function publishProductStudioProject(args: {
       "Could not read the current BigCommerce listing, so there would be no record to restore " +
         "from. Refusing to publish. " +
         before.message,
+    );
+  }
+  // The live listing must look like the product this project was started
+  // from (DAT-01j): a row that two stores once shared could have switched
+  // products between the project's creation and now.
+  // A manual project's typed title may differ from the listing; its
+  // confirmed title (the researched product name) is tried as well.
+  const identity = [row.title, row.confirmedTitle]
+    .filter((name): name is string => Boolean(name))
+    .map((name) => listingMatchesProject(before.snapshot.name, name))
+    .reduce((best, next) => (next.ok || next.matched > best.matched ? next : best));
+  if (!identity.ok) {
+    const message =
+      "The live listing is named \u201c" +
+      (before.snapshot.name ?? "") +
+      "\u201d, but the name this project recorded is \u201c" +
+      (row.confirmedTitle ?? row.title) +
+      "\u201d.";
+    await auditRefusal({
+      actorUserId: args.actorUserId,
+      row,
+      target: resolvedTarget,
+      reason: "listing_identity_mismatch",
+      message:
+        message + " (" + String(identity.matched) + " of " + String(identity.words) + " words)",
+    });
+    throw new ProductStudioInputError(
+      message +
+        " They do not look like the same product, so nothing was sent to " +
+        (resolvedTarget.storeName ?? "the store") +
+        ". Check which product this project belongs to; if it was started from another " +
+        "listing, start a new project from the right product.",
     );
   }
   const beforeSnapshot = json({
