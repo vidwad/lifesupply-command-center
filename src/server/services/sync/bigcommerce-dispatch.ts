@@ -99,9 +99,12 @@ export function planBigCommerceDispatch(
 export async function dispatchBigCommerceSync(args: {
   entity: "customers" | "orders" | "products";
   mode: "full" | "incremental";
-  actorUserId: string;
+  /** Null for the nightly schedule (DAT-01c): no person started it. */
+  actorUserId: string | null;
   /** Scope to one division, mirroring the shell's Division selector. Null/undefined = all. */
   divisionId?: string | null;
+  /** Skip these connections with the given reason (the schedule's running-run guard). */
+  skipConnections?: Map<string, string>;
 }): Promise<DispatchedJob[]> {
   const connections = await prisma.integrationConnection.findMany({
     where: { integrationType: "bigcommerce", status: "configured" },
@@ -130,6 +133,19 @@ export async function dispatchBigCommerceSync(args: {
         storeId: null,
         storeName: null,
         reason: item.reason,
+      });
+      continue;
+    }
+    const skipReason = args.skipConnections?.get(item.connectionId);
+    if (skipReason) {
+      results.push({
+        status: "skipped",
+        syncLogId: null,
+        connectionId: item.connectionId,
+        connectionName: item.connectionName,
+        storeId: item.store.id,
+        storeName: item.store.name,
+        reason: skipReason,
       });
       continue;
     }
