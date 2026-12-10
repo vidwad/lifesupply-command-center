@@ -290,6 +290,12 @@ export default async function LifecycleCohortsPage({
                 Showing the {WORKLIST_LIMIT} soonest of {formatNumber(worklist.dueCount)} due.
               </p>
             )}
+            <p className="border-t p-3 text-xs text-muted-foreground">
+              <Link href="/marketing/replenishment-drafts" className="font-medium hover:underline">
+                Preview what a reorder reminder would say
+              </Link>{" "}
+              for each entry (offline draft preview; nothing is sent, exported or synced).
+            </p>
           </CardContent>
         </Card>
 
