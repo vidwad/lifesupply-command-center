@@ -1,6 +1,6 @@
 # LifeSupply 90-Day Program — Working Status and Decision Register
 
-**Status:** STA-00 COMMISSIONING IN PROGRESS (December 9, 2026). Baseline verified, three read-only specialist reviews returned, independent release review dispatched, first development increment in development. Nothing is operational, accepted or deployed under this program.  
+**Status:** STA-00 COMMISSIONING IN PROGRESS (December 9–10, 2026). Baseline verified, three read-only specialist reviews returned, independent release reviews returned for every increment, three DAT-01 increments built (one merged). Nothing is operational, measured or accepted under this program.  
 **Program:** December 2026–February 2027 (13-wave-week planning window; closeout can extend to early March).  
 **Authoritative execution plan:** docs/45_90_DAY_MULTI_AGENT_EXECUTION_PLAN.md  
 **Source roadmap:** LifeSupply 90-Day Technology Development and Deployment Roadmap, December 2026, provided to the program owner as a DOCX outside this repository.  
@@ -31,7 +31,7 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 | COM-03 checkout/accounts | P0 | 3–4 | PLANNED | Commerce | COM-02 | TBD | Authorized test transaction only |
 | COM-04 release candidate/UAT | P0 | 4–5 | PLANNED | Commerce + QA | COM-03 | TBD | Named go/no-go |
 | COM-05 optional live commerce cutover | P0 | 6 | BLOCKED | Product Owner + Commerce | COM-04 + COM-GO | TBD | Explicit cutover authorization |
-| DAT-01 data/KPI reconciliation | P0 | 1–3 | IN DEVELOPMENT (DAT-01a) | Lead, then Data | DAT-POL-1 to -7 for later increments | work-packages/DAT-01.md; DAT-01a PR #291 open (typecheck, lint, format, 1860 tests, build pass locally; reviewed read-only) | DAT-POL decisions |
+| DAT-01 data/KPI reconciliation | P0 | 1–3 | IN DEVELOPMENT: DAT-01a on PR #291 (CI green, owner merge); DAT-01a2 IMPLEMENTED (PR #293 merged `1739214`, December 10 UTC; production run is the owner's); DAT-01b on PR #294 (reviewed GO) | Lead, then Data | DAT-POL-1 to -7 for later increments | work-packages/DAT-01.md; each PR carries its own check table and review outcome | DAT-POL decisions |
 | RPT-01 management reporting v1 | P0 | 2–4 | PLANNED | Data | DAT-01a, DAT-POL-2/3/5 | Gap register §1 | KPI review |
 | MKT-01 eligible lifecycle cohorts | P1 | 2–3 | PLANNED | Growth | DAT-01a + consent source | work-packages/MKT-01.md | No send |
 | MKT-02 campaign/replenishment drafts | P1 | 3–4 | PLANNED | Growth | MKT-01 | TBD | Human approval |
@@ -70,7 +70,7 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 
 | Wave | Target | Outcome | Demo/PR | Data/QA | Business review |
 | --- | --- | --- | --- | --- | --- |
-| 0–1 | Baseline, Catalyst topology, read-only commercial audit | IN PROGRESS: baseline verified; topology paper written (decision open); audit returned; first increment on PR | Commissioning PR; DAT-01a PR #291 | Production read-only SQL 2026-12-09, aggregates only; independent review returned | Pending owner |
+| 0–1 | Baseline, Catalyst topology, read-only commercial audit | IN PROGRESS: baseline verified; topology paper written (decision open); audit returned; DAT-01a on PR, DAT-01a2 merged, DAT-01b on PR | Commissioning PR #292; DAT-01a PR #291; DAT-01a2 PR #293 (`1739214`); DAT-01b PR #294 | Production read-only SQL 2026-12-09, aggregates only; three independent reviews returned (GO); served-build phone check for the scorecard | Pending owner |
 | 2 | Product discovery/cart, report preview, cohort/quality queue | NOT STARTED | TBD | TBD | TBD |
 | 3 | Checkout and financial report v1; pilot SKU analysis | NOT STARTED | TBD | TBD | TBD |
 | 4 | Commerce UAT, funnel events, clinic/service demos | NOT STARTED | TBD | TBD | TBD |
