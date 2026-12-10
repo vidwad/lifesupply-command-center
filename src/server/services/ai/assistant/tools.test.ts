@@ -26,7 +26,16 @@ vi.mock("@/server/services/product-studio/candidate-queue", () => ({
   getCandidateQueue: async () => ({ top20: [], rest: [] }),
 }));
 vi.mock("@/server/services/reports/commercial-pack", () => ({
-  getCommercialPack: async () => null,
+  getCommercialPack: async (args: { month: string }) =>
+    args.month === "2026-10"
+      ? {
+          generatedAt: "2026-12-10T03:40:00.000Z",
+          period: { month: "2026-10" },
+          stores: [],
+          consolidated: { currency: "mixed" },
+          decisions: [],
+        }
+      : null,
 }));
 vi.mock("@/server/services/sales-intelligence", () => ({
   getSalesOverview: async () => ({}),
@@ -255,8 +264,18 @@ describe("the 90-day program's read-only commercial tools (AI-01a)", () => {
     expect(await byName("commercial_pack").run({ month: "Oct 2026" }, ctx)).toEqual({
       error: "month must be YYYY-MM.",
     });
-    expect(await byName("commercial_pack").run({ month: "2026-10" }, ctx)).toMatchObject({
-      error: /No pack for 2026-10/,
+    expect(await byName("commercial_pack").run({ month: "2027-05" }, ctx)).toMatchObject({
+      error: /No pack for 2027-05/,
+    });
+    const pack = (await byName("commercial_pack").run(
+      { month: "2026-10", storeId: "s/1" },
+      ctx,
+    )) as {
+      source: { page: string; computedAt: string };
+    };
+    expect(pack.source).toMatchObject({
+      page: "/reports/commercial?month=2026-10&store=s%2F1",
+      computedAt: "2026-12-10T03:40:00.000Z",
     });
     expect(await byName("lifecycle_cohorts").run({}, ctx)).toEqual({
       error: "storeId is required.",
@@ -274,5 +293,26 @@ describe("the 90-day program's read-only commercial tools (AI-01a)", () => {
     expect(queue.rest).toEqual([]);
     expect(queue.restTotal).toBe(0);
     expect(queue.formula).toMatch(/10 per gap/);
+  });
+
+  it("carry a source the answer can cite: the page path and the computed time", async () => {
+    const trimmed = (await byName("lifecycle_cohorts").run({ storeId: "s" }, ctx)) as {
+      source: { page: string; cache: string };
+    };
+    expect(trimmed.source).toMatchObject({
+      page: "/marketing/cohorts?store=s",
+      cache: "30 minutes",
+    });
+    const queue = (await byName("listing_candidate_queue").run({ storeId: "s" }, ctx)) as {
+      source: { page: string };
+    };
+    expect(queue.source.page).toBe("/products/studio/queue?store=s");
+    const scorecard = (await byName("data_quality_scorecard").run({}, ctx)) as {
+      source: { page: string };
+    };
+    expect(scorecard.source.page).toBe("/admin/data-quality");
+    const prompt = readFileSync(join(__dirname, "prompt.ts"), "utf8");
+    expect(prompt).toContain("cite its page path and computed time");
+    expect(prompt).toContain("never give 0 or an estimate for it");
   });
 });
