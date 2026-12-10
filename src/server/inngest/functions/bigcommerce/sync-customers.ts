@@ -103,15 +103,14 @@ async function runCustomerSync(args: {
       where: { id: connectionId },
       data: { lastSyncAt: new Date() },
     });
-    if (triggeredById) {
-      await writeAudit({
-        actorUserId: triggeredById,
-        action: `sync.bigcommerce.customers.${args.mode}`,
-        entityType: "integration_sync_log",
-        entityId: syncLogId,
-        afterData: { status: "failed", error: message },
-      });
-    }
+    // Every run is audited, scheduled ones (no actor) included.
+    await writeAudit({
+      actorUserId: triggeredById,
+      action: `sync.bigcommerce.customers.${args.mode}`,
+      entityType: "integration_sync_log",
+      entityId: syncLogId,
+      afterData: { status: "failed", error: message },
+    });
     throw err;
   }
 
@@ -145,22 +144,21 @@ async function runCustomerSync(args: {
     },
   });
 
-  if (triggeredById) {
-    await writeAudit({
-      actorUserId: triggeredById,
-      action: `sync.bigcommerce.customers.${args.mode}`,
-      entityType: "integration_sync_log",
-      entityId: syncLogId,
-      afterData: {
-        status,
-        ordersScanned: counts.ordersScanned,
-        customersUpserted: counts.customersUpserted,
-        customersCreated: counts.customersCreated,
-        customersUpdated: counts.customersUpdated,
-        customersFailed: counts.customersFailed,
-      },
-    });
-  }
+  // Every run is audited, scheduled ones (no actor) included.
+  await writeAudit({
+    actorUserId: triggeredById,
+    action: `sync.bigcommerce.customers.${args.mode}`,
+    entityType: "integration_sync_log",
+    entityId: syncLogId,
+    afterData: {
+      status,
+      ordersScanned: counts.ordersScanned,
+      customersUpserted: counts.customersUpserted,
+      customersCreated: counts.customersCreated,
+      customersUpdated: counts.customersUpdated,
+      customersFailed: counts.customersFailed,
+    },
+  });
 
   return { status, counts };
 }

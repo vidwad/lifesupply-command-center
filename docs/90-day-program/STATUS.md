@@ -55,7 +55,7 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 | DAT-POL-1 | Dashboard leaderboards to the sale rule; "cost unknown" instead of 0% margin | OPEN | Product Owner / Finance | Gap register §3 |
 | DAT-POL-2 | Incomplete/pending, Awaiting Payment and Disputed/paid orders: exclude or report as separate rows | OPEN | Product Owner / Finance | Gap register §3 |
 | DAT-POL-3 | Seed customers, seed financial summaries and seed website metrics live in production: filter now, delete later by one-off job | OPEN | Product Owner | Gap register §3 |
-| DAT-POL-4 | Authorise the watermark fix to ship, one customers re-sync from the Admin UI, then nightly incremental syncs | OPEN | Product Owner | Gap register §3 |
+| DAT-POL-4 | Authorise the watermark fix to ship, one customers re-sync from the Admin UI, then nightly incremental syncs | AUTHORISED December 10, 2026 (owner's words in DAT-01.md, DAT-01c row) | Product Owner | Gap register §3 |
 | DAT-POL-5 | Reporting timezone and currency statement for the pack (recommend America/Toronto, CAD) | OPEN | Product Owner / Finance | Gap register §3 |
 | DAT-POL-6 | Cost source for margin | OPEN | Product Owner | Gap register §3 |
 | DAT-POL-7 | GA4 read-only credentials and property ids; Balkowitsch Store row | OPEN | Product Owner | Gap register §3 |

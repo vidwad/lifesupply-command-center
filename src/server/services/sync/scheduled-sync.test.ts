@@ -8,18 +8,32 @@ import { join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const findMany = vi.fn();
+const count = vi.fn();
 const dispatch = vi.fn();
 const audit = vi.fn();
 
 vi.mock("@/server/db/client", () => ({
-  prisma: { integrationSyncLog: { findMany: (...a: unknown[]) => findMany(...a) } },
+  prisma: {
+    integrationSyncLog: {
+      findMany: (...a: unknown[]) => findMany(...a),
+      count: (...a: unknown[]) => count(...a),
+    },
+  },
 }));
 vi.mock("@/server/audit", () => ({ writeAudit: (...a: unknown[]) => audit(...a) }));
 vi.mock("./bigcommerce-dispatch", () => ({
   dispatchBigCommerceSync: (...a: unknown[]) => dispatch(...a),
 }));
 
-import { dispatchScheduledIncremental, NIGHTLY_CRONS, runningSkips } from "./scheduled-sync";
+import {
+  customersRunStillRunning,
+  dispatchScheduledIncremental,
+  NIGHTLY_CRONS,
+  ORDERS_WAIT_FOR_CUSTOMERS,
+  RUNNING_GUARD_HOURS,
+  runningSkips,
+} from "./scheduled-sync";
+import { STUCK_SYNC_THRESHOLD_MS } from "./stuck-syncs";
 
 const now = new Date("2026-12-11T07:40:00Z");
 
@@ -114,8 +128,44 @@ describe("dispatchScheduledIncremental", () => {
     expect(audit.mock.calls[0]![0]).toMatchObject({
       actorUserId: null,
       action: "sync.bigcommerce.scheduled_dispatch",
-      afterData: { entity: "customers", mode: "incremental" },
+      afterData: { entity: "customers", mode: "incremental", note: null },
     });
+  });
+
+  it("records the orders wait in the audit row", async () => {
+    await dispatchScheduledIncremental(
+      "orders",
+      now,
+      "waited 20 minutes for tonight's customers run",
+    );
+    expect(audit.mock.calls[0]![0]).toMatchObject({
+      afterData: { entity: "orders", note: "waited 20 minutes for tonight's customers run" },
+    });
+  });
+});
+
+describe("the orders wait for tonight's customers run", () => {
+  it("asks whether any customers run is still running inside the guard window", async () => {
+    count.mockReset().mockResolvedValue(1);
+    await expect(customersRunStillRunning(now)).resolves.toBe(true);
+    const where = (count.mock.calls[0]![0] as { where: Record<string, unknown> }).where;
+    expect(where).toMatchObject({
+      status: "running",
+      syncType: { in: ["customers.full", "customers.incremental"] },
+      startedAt: { gte: new Date(now.getTime() - STUCK_SYNC_THRESHOLD_MS) },
+    });
+    count.mockResolvedValue(0);
+    await expect(customersRunStillRunning(now)).resolves.toBe(false);
+  });
+
+  it("is bounded so orders still run the same night", () => {
+    const minutes = ORDERS_WAIT_FOR_CUSTOMERS.checks * ORDERS_WAIT_FOR_CUSTOMERS.intervalMinutes;
+    expect(minutes).toBeGreaterThan(0);
+    expect(minutes).toBeLessThanOrEqual(90);
+  });
+
+  it("uses the stuck-sync threshold as its guard window", () => {
+    expect(RUNNING_GUARD_HOURS * 3_600_000).toBe(STUCK_SYNC_THRESHOLD_MS);
   });
 });
 
@@ -129,5 +179,13 @@ describe("registration", () => {
     ]) {
       expect(worker).toContain(name);
     }
+  });
+
+  it("the crons never retry: a retry would skip its own half-dispatched store", () => {
+    const source = readFileSync(
+      join(__dirname, "../../inngest/functions/bigcommerce/nightly-incrementals.ts"),
+      "utf8",
+    );
+    expect(source.match(/retries: 0/g)).toHaveLength(3);
   });
 });

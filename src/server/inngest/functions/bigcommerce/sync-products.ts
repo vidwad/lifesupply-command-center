@@ -91,15 +91,14 @@ async function runCatalogSync(args: {
       where: { id: connectionId },
       data: { lastSyncAt: new Date() },
     });
-    if (triggeredById) {
-      await writeAudit({
-        actorUserId: triggeredById,
-        action: `sync.bigcommerce.products.${args.mode}`,
-        entityType: "integration_sync_log",
-        entityId: syncLogId,
-        afterData: { status: "failed", error: message },
-      });
-    }
+    // Every run is audited, scheduled ones (no actor) included.
+    await writeAudit({
+      actorUserId: triggeredById,
+      action: `sync.bigcommerce.products.${args.mode}`,
+      entityType: "integration_sync_log",
+      entityId: syncLogId,
+      afterData: { status: "failed", error: message },
+    });
     throw err;
   }
 
@@ -139,26 +138,25 @@ async function runCatalogSync(args: {
     },
   });
 
-  if (triggeredById) {
-    await writeAudit({
-      actorUserId: triggeredById,
-      action: `sync.bigcommerce.products.${args.mode}`,
-      entityType: "integration_sync_log",
-      entityId: syncLogId,
-      afterData: {
-        status,
-        categoriesUpserted: counts.categoriesUpserted,
-        productsUpserted: counts.productsUpserted,
-        productsCreated: counts.productsCreated,
-        productsUpdated: counts.productsUpdated,
-        productsFailed: counts.productsFailed,
-        variantsUpserted: counts.variantsUpserted,
-        variantsDeleted: counts.variantsDeleted,
-        productsRetired: counts.productsRetired,
-        retirementNote: counts.retirementNote,
-      },
-    });
-  }
+  // Every run is audited, scheduled ones (no actor) included.
+  await writeAudit({
+    actorUserId: triggeredById,
+    action: `sync.bigcommerce.products.${args.mode}`,
+    entityType: "integration_sync_log",
+    entityId: syncLogId,
+    afterData: {
+      status,
+      categoriesUpserted: counts.categoriesUpserted,
+      productsUpserted: counts.productsUpserted,
+      productsCreated: counts.productsCreated,
+      productsUpdated: counts.productsUpdated,
+      productsFailed: counts.productsFailed,
+      variantsUpserted: counts.variantsUpserted,
+      variantsDeleted: counts.variantsDeleted,
+      productsRetired: counts.productsRetired,
+      retirementNote: counts.retirementNote,
+    },
+  });
 
   return { status, counts };
 }

@@ -20,10 +20,20 @@ import { writeAudit } from "@/server/audit";
 import { SyncStatus } from "@prisma/client";
 
 import { dispatchBigCommerceSync, type DispatchedJob } from "./bigcommerce-dispatch";
+import { STUCK_SYNC_THRESHOLD_MS } from "./stuck-syncs";
 
 export type ScheduledEntity = "products" | "customers" | "orders";
 
-export const RUNNING_GUARD_HOURS = 6;
+/** The guard window is the stuck-sync threshold: past it a running row is stuck, not live. */
+export const RUNNING_GUARD_HOURS = STUCK_SYNC_THRESHOLD_MS / 3_600_000;
+
+/**
+ * Orders wait for tonight's customers run so new orders link to new accounts:
+ * the orders run reads its customer map once, at its start, and an order
+ * whose customer is not in it stays unlinked until a manual relink. The wait
+ * is bounded; after it the orders run goes ahead and the audit row says so.
+ */
+export const ORDERS_WAIT_FOR_CUSTOMERS = { checks: 6, intervalMinutes: 10 } as const;
 
 /** The UTC cron for each entity: products first, customers next, orders last so new orders link to new accounts. */
 export const NIGHTLY_CRONS: Record<ScheduledEntity, string> = {
@@ -54,10 +64,23 @@ export function runningSkips(
   return skips;
 }
 
+/** True while a customers run on any store is still marked running inside the guard window. */
+export async function customersRunStillRunning(now = new Date()): Promise<boolean> {
+  const count = await prisma.integrationSyncLog.count({
+    where: {
+      status: SyncStatus.running,
+      syncType: { in: ["customers.full", "customers.incremental"] },
+      startedAt: { gte: new Date(now.getTime() - RUNNING_GUARD_HOURS * 3_600_000) },
+    },
+  });
+  return count > 0;
+}
+
 /** Queues tonight's incremental for one entity across every mapped store. */
 export async function dispatchScheduledIncremental(
   entity: ScheduledEntity,
   now = new Date(),
+  note: string | null = null,
 ): Promise<DispatchedJob[]> {
   const running = await prisma.integrationSyncLog.findMany({
     where: {
@@ -80,6 +103,7 @@ export async function dispatchScheduledIncremental(
     afterData: {
       entity,
       mode: "incremental",
+      note,
       jobs: jobs.map((j) => ({
         status: j.status,
         storeId: j.storeId,

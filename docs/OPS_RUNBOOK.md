@@ -640,9 +640,9 @@ mapped BigCommerce store:
 | `bc-nightly-customers-incremental` | customers | 07:40 |
 | `bc-nightly-orders-incremental` | orders | 08:10 |
 
-That is about 02:10 to 03:10 in Toronto. The schedule avoids the 03:15 UTC
-audit-retention job and the six-hourly delay sweep, and runs products first
-so order lines can link to them.
+That is 02:10 to 03:10 in Toronto in winter and 03:10 to 04:10 in summer.
+The schedule avoids the 03:15 UTC audit-retention job and the six-hourly
+delay sweep, and runs products first so order lines can link to them.
 
 How they run:
 - Each cron only dispatches, through the same `dispatchBigCommerceSync` the
@@ -651,11 +651,29 @@ How they run:
 - A store whose run of the same entity is still marked running from the last
   six hours is skipped, with its reason in the audit row.
 - Every dispatch writes one `sync.bigcommerce.scheduled_dispatch` audit row
-  with no actor.
+  with no actor, and every run writes its own `sync.bigcommerce.<entity>.incremental`
+  outcome row, failed runs included.
+- The orders cron first waits for any customers run still marked running,
+  checking every 10 minutes up to an hour, because the orders run reads its
+  customer map once at its start. If it gave up waiting, the audit row's
+  `note` says so; the orders stored meanwhile without a customer need
+  `pnpm orders:relink-customers`.
+- The crons never retry; the next night is the retry. An event that fails to
+  send closes its sync-log row as `failed` rather than leaving it running.
 - The syncs read from BigCommerce and write only to the Command Center.
 
+Each morning, check `integration_sync_logs` for the night's rows: every
+store should show a `success` per entity. A `partial` or `failed` run does not
+advance that entity's watermark, so the next night's window grows until a run
+succeeds.
+
+Before merging a migration that touches the sync tables, pause the three
+functions, or merge outside 06:30 to 08:45 UTC, so no nightly run meets a
+half-applied schema (see "Store-scoped keys" below for the rule).
+
 To stop them, pause the three functions in the Inngest dashboard (Functions →
-Pause). That takes effect at once and survives deploys. The kill-switch does
+Pause). A pause takes effect at once and stays until someone resumes the
+function; confirm after the first deploy that a paused function stays paused. The kill-switch does
 not cover them because they write nothing outside the Command Center. To
 remove them, revert `src/server/inngest/functions/bigcommerce/nightly-incrementals.ts`
 and its registration in `src/worker.ts`.

@@ -169,15 +169,29 @@ export async function dispatchBigCommerceSync(args: {
       },
     });
 
-    await inngest.send({
-      name: eventName,
-      data: {
-        syncLogId: syncLog.id,
-        connectionId: item.connectionId,
-        storeId: item.store.id,
-        triggeredById: args.actorUserId,
-      },
-    });
+    try {
+      await inngest.send({
+        name: eventName,
+        data: {
+          syncLogId: syncLog.id,
+          connectionId: item.connectionId,
+          storeId: item.store.id,
+          triggeredById: args.actorUserId,
+        },
+      });
+    } catch (err) {
+      // No event, no run: close the row so it never sits in `running` and
+      // blocks the nightly guard for six hours.
+      await prisma.integrationSyncLog.update({
+        where: { id: syncLog.id },
+        data: {
+          status: SyncStatus.failed,
+          completedAt: new Date(),
+          errorSummary: `Event not sent: ${err instanceof Error ? err.message : String(err)}`,
+        },
+      });
+      throw err;
+    }
 
     results.push({
       status: "queued",

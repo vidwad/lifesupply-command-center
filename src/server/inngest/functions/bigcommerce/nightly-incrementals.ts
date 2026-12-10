@@ -5,9 +5,18 @@
  * delay sweep. Each only dispatches; the existing sync functions do the work.
  * Read-only toward BigCommerce. To stop them, pause the functions in the
  * Inngest dashboard or revert this file.
+ *
+ * No retries: a retry after a partial dispatch would find its own running
+ * row and skip that store, so the next night is the retry. The orders cron
+ * waits, within a bound, for tonight's customers run to finish first.
  */
 import { inngest } from "@/server/inngest/client";
-import { dispatchScheduledIncremental, NIGHTLY_CRONS } from "@/server/services/sync/scheduled-sync";
+import {
+  customersRunStillRunning,
+  dispatchScheduledIncremental,
+  NIGHTLY_CRONS,
+  ORDERS_WAIT_FOR_CUSTOMERS,
+} from "@/server/services/sync/scheduled-sync";
 
 export const nightlyProductsIncremental = inngest.createFunction(
   {
@@ -15,8 +24,9 @@ export const nightlyProductsIncremental = inngest.createFunction(
     name: "BigCommerce — Nightly Products Incremental",
     triggers: [{ cron: NIGHTLY_CRONS.products }],
     concurrency: { limit: 1 },
+    retries: 0,
   },
-  async () => dispatchScheduledIncremental("products"),
+  async ({ step }) => step.run("dispatch", () => dispatchScheduledIncremental("products")),
 );
 
 export const nightlyCustomersIncremental = inngest.createFunction(
@@ -25,8 +35,9 @@ export const nightlyCustomersIncremental = inngest.createFunction(
     name: "BigCommerce — Nightly Customers Incremental",
     triggers: [{ cron: NIGHTLY_CRONS.customers }],
     concurrency: { limit: 1 },
+    retries: 0,
   },
-  async () => dispatchScheduledIncremental("customers"),
+  async ({ step }) => step.run("dispatch", () => dispatchScheduledIncremental("customers")),
 );
 
 export const nightlyOrdersIncremental = inngest.createFunction(
@@ -35,6 +46,17 @@ export const nightlyOrdersIncremental = inngest.createFunction(
     name: "BigCommerce — Nightly Orders Incremental",
     triggers: [{ cron: NIGHTLY_CRONS.orders }],
     concurrency: { limit: 1 },
+    retries: 0,
   },
-  async () => dispatchScheduledIncremental("orders"),
+  async ({ step }) => {
+    let waited = 0;
+    for (let check = 0; check < ORDERS_WAIT_FOR_CUSTOMERS.checks; check++) {
+      const busy = await step.run(`customers-running-${check}`, () => customersRunStillRunning());
+      if (!busy) break;
+      await step.sleep(`wait-customers-${check}`, `${ORDERS_WAIT_FOR_CUSTOMERS.intervalMinutes}m`);
+      waited += ORDERS_WAIT_FOR_CUSTOMERS.intervalMinutes;
+    }
+    const note = waited === 0 ? null : `waited ${waited} minutes for tonight's customers run`;
+    return step.run("dispatch", () => dispatchScheduledIncremental("orders", new Date(), note));
+  },
 );
