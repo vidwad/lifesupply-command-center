@@ -76,6 +76,7 @@ the entry stale (`expire()`) or drop it (`clear()`). What is shared, and for how
 | Customers count per filter combination | customers list header and page count | 1 minute, 8 keys | Walks all 74,930 index entries, 0.9 s; only the syncs and imports (in the worker) write it |
 | Open-exception count | the shell's bell on every full page load; the dashboard KPI | 1 minute | 2,695 rows with a heap fetch each, 0.4 s; resolving an exception marks it stale |
 | Executive dashboard | `/dashboard`, the AI briefing, the assistant | 1 minute | About three seconds of order counts and aggregates; regenerating the briefing clears it, resolving an exception marks it stale |
+| Data-quality scorecard | `/admin/data-quality` (admin only) | 30 minutes | Four store-month aggregates, about five seconds in sequence; only the syncs and the relink job (other processes) change what it reads, so nothing in the web process can mark it stale and it trails them by up to the TTL (DAT-01b, December 9, 2026) |
 
 The rows themselves are never cached: a list page always reads its fifty rows live. Only totals and
 figures derived from whole tables are shared, so after a sync the header total or a pill count can
@@ -84,7 +85,8 @@ trail the rows by up to a minute. Each page says so in a comment beside the call
 ### 4.3 The shared figures are loaded as the web process starts
 
 `src/instrumentation.ts` warms them one after another, cheapest and most visited first: products
-population, customers count, open-exception count, dashboard, then the product sales figures. The
+population, customers count, open-exception count, dashboard, the product sales figures, then the
+data-quality scorecard (admin only, so last). The
 first visit to a page after a deploy no longer pays the cold load. Each warm-up logs its own
 outcome (`… warmed` or `… could not be warmed`) and never throws. The Render log of the 22:02 UTC
 deploy on November 5 shows the lines for the first two; the rest follow from this round.

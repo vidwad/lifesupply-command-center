@@ -139,7 +139,8 @@ export default async function DataQualityPage() {
         <p className="text-xs text-muted-foreground" data-testid="scorecard-stamp">
           Computed {formatDateTime(scorecard.computedAt)}; refreshed every 30 minutes. Months are
           UTC until the reporting timezone is decided (DAT-POL-5). Orders count as sales under the
-          shared sale rule; a cost is known only when it is above zero.
+          shared sale rule; a cost is known only when it is above zero. Rates read green at 95% or
+          more (cost: 90%), red under 60% (cost: 10%), and show a dash when nothing was counted.
         </p>
 
         <Card>

@@ -17,8 +17,11 @@
  * thirty minutes, served stale while the next load runs, and warmed at
  * process start after the dashboard figures. The customer-link backlog
  * query walks `orders_customerId_idx` (about two seconds on production).
- * Syncs run in the worker process, so the figures can trail a sync by up
- * to the TTL.
+ * Syncs and the relink run in other processes, so nothing here can mark
+ * the entry stale; the figures trail them by up to the TTL. `orderDate`
+ * is a timestamp without time zone holding UTC, so `date_trunc` on it is
+ * the UTC month whatever the session's TimeZone; wrapping it in
+ * AT TIME ZONE would make the bucket depend on that setting.
  */
 import { Prisma } from "@prisma/client";
 
@@ -152,7 +155,7 @@ export function orderMonthSql(since: Date): Prisma.Sql {
     FROM (
       SELECT
         o."storeId",
-        to_char(date_trunc('month', o."orderDate" AT TIME ZONE 'UTC'), 'YYYY-MM') AS month,
+        to_char(date_trunc('month', o."orderDate"), 'YYYY-MM') AS month,
         ${saleCondition()} AS is_sale,
         (o."customerId" IS NOT NULL) AS has_customer,
         EXISTS (SELECT 1 FROM order_items i WHERE i."orderId" = o.id) AS has_lines,
@@ -169,7 +172,7 @@ export function lineMonthSql(since: Date): Prisma.Sql {
   return Prisma.sql`
     SELECT
       o."storeId" AS "storeId",
-      to_char(date_trunc('month', o."orderDate" AT TIME ZONE 'UTC'), 'YYYY-MM') AS month,
+      to_char(date_trunc('month', o."orderDate"), 'YYYY-MM') AS month,
       count(*)::int AS lines,
       count(i."productId")::int AS "linesWithProduct",
       count(i."productVariantId")::int AS "linesWithVariant",
@@ -307,11 +310,6 @@ const scorecardCache = createTtlCache<DataQualityScorecard>(SCORECARD_TTL_MS, {
 /** The shared scorecard; the last one is served while the next loads. */
 export function getDataQualityScorecard(): Promise<DataQualityScorecard> {
   return scorecardCache.get(() => loadDataQualityScorecard());
-}
-
-/** Marks the figures stale so the next reader triggers a refresh (a relink, for instance). */
-export function expireDataQualityScorecard(): void {
-  scorecardCache.expire();
 }
 
 /** Loads ahead of the first reader at process start. Never throws. */

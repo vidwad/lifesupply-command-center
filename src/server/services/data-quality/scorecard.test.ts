@@ -205,6 +205,10 @@ describe("query shape", () => {
     expect(orders).toContain(`x.bc_status = '13'`);
     expect(orders).toContain(`x.bc_status = '0'`);
     expect(orderMonthSql(since).values).toEqual([since]);
+    // A naked timestamp column: no AT TIME ZONE, or the month would follow the session TimeZone.
+    expect(orders).toContain(`date_trunc('month', o."orderDate")`);
+    expect(orders).not.toContain("AT TIME ZONE");
+    expect(flat(lineMonthSql(since).text)).not.toContain("AT TIME ZONE");
 
     const lines = flat(lineMonthSql(since).text);
     expect(lines).toContain(`WHERE o."orderDate" >= $1 AND (o.status NOT IN`);
@@ -220,6 +224,14 @@ describe("query shape", () => {
     expect(backlog).toContain(`c."sourceId" = o.metadata -> 'bcRaw' ->> 'customer_id'`);
     expect(backlog).toContain(`c."storeId" = o."storeId"`);
     expect(backlog).toContain(`WHERE o."customerId" IS NULL`);
+  });
+
+  it("is warmed last at process start, after the product sales figures", () => {
+    const instrumentation = readFileSync(join(__dirname, "../../../instrumentation.ts"), "utf8");
+    const sales = instrumentation.indexOf("await warmProductSales();");
+    const scorecard = instrumentation.indexOf("await warmDataQualityScorecard();");
+    expect(sales).toBeGreaterThan(-1);
+    expect(scorecard).toBeGreaterThan(sales);
   });
 
   it("runs its queries one after another and only reads", () => {
