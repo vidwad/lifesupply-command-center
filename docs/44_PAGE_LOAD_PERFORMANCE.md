@@ -145,6 +145,21 @@ percent that triggers autovacuum. A one-time `VACUUM (ANALYZE) orders` on the pr
 would bring that count to tens of milliseconds. It is a maintenance statement on the production
 database, so it is the owner's call and is recorded here rather than run.
 
+### `/admin/data-quality` (DAT-01b, December 9, 2026)
+
+New page, measured before shipping with `EXPLAIN (ANALYZE, BUFFERS)` on production. Four queries,
+run one after another, shared through one 30-minute cache warmed last at process start (§4.2–4.4):
+
+| Query | Plan | Time |
+| --- | --- | --- |
+| Orders per store-month (six months, `orderDate` bitmap scan) | First draft grouped the full rows: `GroupAggregate` over a 1,498-byte-wide sort, 4.8 MB external merge on disk, 2.1 s. Shipped form narrows the rows in a fenced subquery (`OFFSET 0`): `HashAggregate`, 37 kB, no sort | 0.6 s |
+| Lines per store-month (sale orders, six months) | Parallel bitmap scan on `orders_orderDate_idx`, nested loop on `order_items_orderId_idx`, hash aggregate | 2.4 s |
+| Last successful run per connection and sync type | Small | — |
+| Orders without a customer (all time) | `orders_customerId_idx` serves `IS NULL`; unique-index lookups on customers | 2.0 s |
+
+The planner flattens an unfenced subquery and sorts before projecting, so the narrowing only holds
+with the fence; the test asserts it. Nothing on the page queries per visitor.
+
 ## 6. Open items
 
 | Item | Measured | Note |
