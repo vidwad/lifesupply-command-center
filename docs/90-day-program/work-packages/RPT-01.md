@@ -7,7 +7,7 @@
 - **Task ID / wave / priority:** RPT-01 / waves 2–4 / P0. Increments: RPT-01a contract (this brief), RPT-01b read-only pack preview, RPT-01c export with analyst notes, RPT-01d reconciliation sample.
 - **Business problem and customer/management value:** Management has no monthly commercial pack it can trust. The existing Monthly Management Report reads `FinancialSummary`, which holds 16 seed rows and no QuickBooks data, and counts orders by a third sale rule (`status != cancelled`); `reports` has 0 rows in production. The dashboard's revenue KPI reads the same seed rows. A pack built on the order data the program has now verified (DAT-01a/a2/b/e/f/g) gives one set of monthly commercial figures per store with their source, rule, coverage and currency printed beside them.
 - **Success metric and baseline (source/date/confidence):** (1) One closed month per store produced from the contract with every figure labelled Measured / Estimated / Missing; baseline none. (2) The pack's sale count and sale revenue for that month match the Admin → Reconciliation report for the same month within the evaluator's tolerance; baseline no reconciliation has run (DAT-01e deployed December 10, owner runs it). (3) No figure in the pack comes from a seed row; baseline the current Monthly Management Report does.
-- **Task status:** IN DEVELOPMENT. RPT-01a contract drafted and revised. RPT-01b DEPLOYED: PR #299 squash-merged `6cb7c7c` on December 10, 2026 (health confirmation in STATUS.md); renders UTC months provisionally under the lead's decision below. RPT-01c and RPT-01d PLANNED.
+- **Task status:** IN DEVELOPMENT. RPT-01a contract drafted and revised. RPT-01b DEPLOYED: PR #299 squash-merged `6cb7c7c` on December 10, 2026 (health confirmation in STATUS.md); renders UTC months provisionally under the lead's decision below. RPT-01c DEPLOYED: PR #302 squash-merged `86464d8` on December 10, 2026, live on Render web at 03:57 UTC, health ok; the lead applied RPT-DEC-2 provisionally (a plain month period on the report row). RPT-01d PLANNED.
 - **Owner / implementation agent / reviewer:** Lead (contract) / lifesupply-data (RPT-01b–d) / lifesupply-release-review.
 - **Base SHA / branch / upstream PRs:** main `e3a453e` (DAT-01f); DAT-01g on PR #297 (channel column; owner's merge). Increments branch as `claude/90d-rpt-01-<slug>`.
 
@@ -109,23 +109,23 @@ Every page prints: period and timezone; the sale rule in one sentence; the tax b
 | --- | --- | --- |
 | RPT-01a | This contract; reviewed by the data specialist and the release reviewer; owner reads §1.1 and §1.2 and records DAT-POL-5 | PLANNED (drafted December 10, 2026) |
 | RPT-01b | `commercial-pack` module: queries one after another, bounded by `orderDate`, store-month cached (ttl-cache, 30 minutes); `/reports/commercial` page per store and month with the §1.5 statements; 390 px check | DEPLOYED (PR #299, merged `6cb7c7c`; reviewed GO; review findings applied: freshness and backlog from the scorecard cache, shipped orders in the delay evaluation, no row limit on open orders, an "other non-sale" row with the all-orders count, guest share and currency notes) |
-| RPT-01c | `commercial_pack` report type: generate a `Report` row (`status: generated`, as the pipeline sets) with the pack as metadata and a plain month period (RPT-DEC-2), PDF through the existing route, XLSX export of the figure table, analyst notes and decisions captured on the row; approval workflow unchanged; no distribution | PLANNED |
+| RPT-01c | `commercial_pack` report type: generate a `Report` row (`status: generated`, as the pipeline sets) with the pack as metadata and a plain month period (RPT-DEC-2), PDF through the existing route, XLSX export of the figure table, analyst notes and decisions captured on the row; approval workflow unchanged; no distribution | DEPLOYED (PR #302, merged `86464d8`; reviewed GO; findings applied: lean report list, month-key period dates, WP-06 service test) |
 | RPT-01d | Reconciliation sample: the pack's orders and gross sales for one closed month per store against the Admin → Reconciliation report for the same month; recorded in docs/42 §8 and here | PLANNED (needs the owner's DAT-01e runs) |
 
 ## Test-first acceptance examples
 
 | ID | Given / action / expected result | Test or evidence | Status |
 | --- | --- | --- | --- |
-| WP-01 | Given a store-month with sale, cancelled, refunded and declined orders, when the pack is built, then orders and gross sales count only the sale orders, and the figure's class is `measured` | contract test with fixtures | NOT RUN |
-| WP-02 | Given no QuickBooks connection, then every accounting figure is `missing` with value null and renders as "not connected", never 0 | contract test; page test | NOT RUN |
-| WP-03 | Given a user without `REPORTS_VIEW`, when they open the pack, then the page refuses; without `REPORTS_GENERATE` the export is refused | page test | NOT RUN |
-| WP-04 | Given the pack at 390 px, then the figure table scrolls inside its card and the statements block is readable | manual Playwright, as DAT-01b | NOT RUN |
+| WP-01 | Given a store-month with sale, cancelled, refunded and declined orders, when the pack is built, then orders and gross sales count only the sale orders, and the figure's class is `measured` | `commercial-pack.test.ts` | PASS |
+| WP-02 | Given no QuickBooks connection, then every accounting figure is `missing` with value null and renders as "not connected", never 0 | `commercial-pack.test.ts`, `rows.test.ts`; served page showed 31 "not connected" cells | PASS |
+| WP-03 | Given a user without `REPORTS_VIEW`, when they open the pack, then the page refuses; without `REPORTS_GENERATE` the filing form is not shown and the action refuses | served-build refusal check (manual, December 10); `requirePermission` first in the action | PASS (manual) |
+| WP-04 | Given the pack at 390 px, then the figure table scrolls inside its card and the statements block is readable | served-build run at 390×844: `scrollWidth` 390, stamp and three store cards (December 10) | PASS (manual) |
 | WP-05 | Given a closed month reconciled by the owner, then the pack's orders and gross sales match the reconciliation report's sale-rule rows within the evaluator's tolerance | docs/42 §8 rows | NOT RUN |
-| WP-06 | Given a generated pack, then it is a `Report` row in `generated` with a plain month period and no `FinancialPeriod` created, the audit row names the actor, nothing is sent anywhere | service test; audit log | NOT RUN |
-| WP-07 | Given seed orders or customers in the database, then no pack figure includes them | contract test with a seed fixture | NOT RUN |
-| WP-08 | Given a month with mixed currencies, then the pack lists them and does not sum across them, per store and consolidated | contract test | NOT RUN |
-| WP-09 | Given a fully refunded order and a partially refunded sale order in the month, then the first appears only in the excluded rows and the second's refund only in partial refunds, and net sales equals gross minus partial refunds | contract test | NOT RUN |
-| WP-10 | Given the pack's queries, then none runs concurrently with another and each is bounded by `orderDate` | source canary, as `scorecard.test.ts` | NOT RUN |
+| WP-06 | Given a generated pack, then it is a `Report` row in `generated` with a plain month period and no `FinancialPeriod` created, the audit row names the actor, nothing is sent anywhere | `commercial-pack/generate-report.test.ts` (mocked client); served-build filing with local fixtures, December 10, 2026: report `generated`, period 2026-10-01 to 2026-10-31, `periodClosed` null, PDF and XLSX downloaded, three audit rows | PASS |
+| WP-07 | Given seed orders or customers in the database, then no pack figure includes them | SQL-shape canary (`COALESCE(sourceSystem,'') <> 'seed'` on every order query and the customer join); served page with the seed-only local database showed zero sales until bigcommerce fixtures were added | PASS |
+| WP-08 | Given a month with mixed currencies, then the pack lists them and does not sum across them, per store and consolidated | `commercial-pack.test.ts`, `rows.test.ts` | PASS |
+| WP-09 | Given a fully refunded order and a partially refunded sale order in the month, then the first appears only in the excluded rows and the second's refund only in partial refunds, and net sales equals gross minus partial refunds | `commercial-pack.test.ts` | PASS |
+| WP-10 | Given the pack's queries, then none runs concurrently with another and each is bounded by `orderDate` | source canary in `commercial-pack.test.ts` (no `Promise.all`, no write, freshness from the scorecard cache) | PASS |
 
 ## Execution and review
 
@@ -135,11 +135,11 @@ Every page prints: period and timezone; the sale rule in one sentence; the tax b
 - Screenshot/log evidence (sanitize): aggregates only; no dollar figures in this public repository.
 - Independent reviewer findings: data specialist, December 10, 2026 (read-only): B1 the report pipeline requires a `FinancialPeriod` and sets `generated` (applied: period refactor in allowed paths, RPT-DEC-2, WP-06); B2 refunds over sale orders are partial refunds only and PR #58 is incompatible (applied: rows split, net sales defined, RPT-DEC-1); S1 per-column tax basis (applied); S2 as-at semantics (applied); S3 new-versus-returning bias and guest link rate (applied); S4 one sequential raw pass per store-month, lazy cache, no `getSalesOverview` (applied, §1.4); S5 excluded-order rows, payment mix, customer type and direct costs (applied). Nits on vocabulary, DAT-POL-5 wording, category walk, consolidated currency and note authorship applied.
 - Production/release change classification: see "Expected release type".
-- PR link / head SHA / merge SHA: RPT-01a on the commissioning PR #298 (merged `898141e`). RPT-01b PR #299, head `9854260`, squash-merged `6cb7c7c`.
+- PR link / head SHA / merge SHA: RPT-01a on the commissioning PR #298 (merged `898141e`). RPT-01b PR #299, head `9854260`, squash-merged `6cb7c7c`. RPT-01c PR #302, head `afa494a`, squash-merged `86464d8`.
 - Deployed host/SHA and exact authorization if applicable: none.
 - KPI impact (observed / not yet measurable): not yet measurable.
 - Open defects and blockers: DAT-POL-2, -3, -5, -6, -8; RPT-DEC-1 to -3; no QuickBooks, GA4 or Mailchimp connection.
-- Next task: RPT-01c (Report row with a plain month period, PDF and XLSX export, analyst notes; RPT-DEC-2) and RPT-01d once the owner's reconciliation runs exist. **Lead decision, December 10, 2026:** RPT-01b renders UTC months provisionally, labelled on every page, with the timezone a parameter of the service; DAT-POL-5 changes a constant and the label, not the queries. Recorded in STATUS.md.
+- Next task: RPT-01d once the owner's reconciliation runs exist; then the `(storeId, orderDate)` index (class B, lead) that three new queries now wait on (docs/44 §6). **Lead decision, December 10, 2026:** RPT-01b renders UTC months provisionally, labelled on every page, with the timezone a parameter of the service; DAT-POL-5 changes a constant and the label, not the queries. Recorded in STATUS.md.
 
 ## Stage closure
 
