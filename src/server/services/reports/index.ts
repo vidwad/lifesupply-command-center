@@ -412,6 +412,7 @@ export async function generateBoardReport(args: {
         name: true,
         summaries: {
           where: { OR: [{ divisionId: null }, { division: { code: "CONS" } }] },
+          orderBy: CONSOLIDATED_ORDER,
           select: { divisionId: true, revenue: true, grossProfit: true },
         },
       },
@@ -433,7 +434,7 @@ export async function generateBoardReport(args: {
   const trend = trendPeriods
     .reverse()
     .map((tp) => {
-      const s = tp.summaries.find((x) => x.divisionId === null) ?? tp.summaries[0];
+      const s = pickConsolidated(tp.summaries);
       return s
         ? { period: tp.name, revenue: num(s.revenue), grossProfit: num(s.grossProfit) }
         : null;
@@ -586,6 +587,7 @@ export async function generateInvestorLenderPackage(args: {
       name: true,
       summaries: {
         where: { OR: [{ divisionId: null }, { division: { code: "CONS" } }] },
+        orderBy: CONSOLIDATED_ORDER,
         select: { divisionId: true, revenue: true, grossProfit: true },
       },
     },
@@ -594,7 +596,7 @@ export async function generateInvestorLenderPackage(args: {
   let ttmGrossProfit = 0;
   let ttmMonths = 0;
   for (const tp of ttmPeriods) {
-    const s = tp.summaries.find((x) => x.divisionId === null) ?? tp.summaries[0];
+    const s = pickConsolidated(tp.summaries);
     if (!s) continue;
     ttmRevenue += num(s.revenue);
     ttmGrossProfit += num(s.grossProfit);
