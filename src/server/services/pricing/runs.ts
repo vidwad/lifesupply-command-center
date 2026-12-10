@@ -169,14 +169,20 @@ export async function selectTopProducts(args: {
   return rankCandidates(candidates, args.basis, args.targetCount);
 }
 
-/** Candidates from an uploaded file, matched to catalogue rows by SKU. */
+/**
+ * Candidates from an uploaded file, matched to catalogue rows by SKU within
+ * the run's store. The same SKU in two stores is two rows since DAT-01j, so
+ * an unscoped match could price this store's item against the other store's
+ * listing.
+ */
 export async function candidatesFromUpload(args: {
+  storeId: string;
   rows: readonly UploadRow[];
 }): Promise<CandidateItem[]> {
   const skus = args.rows.map((row) => row.sku).filter((sku): sku is string => Boolean(sku));
   const variants = skus.length
     ? await prisma.productVariant.findMany({
-        where: { sku: { in: skus } },
+        where: { sku: { in: skus }, product: { storeId: args.storeId } },
         select: {
           id: true,
           productId: true,

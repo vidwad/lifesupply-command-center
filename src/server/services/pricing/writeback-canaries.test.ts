@@ -341,3 +341,25 @@ describe("the operator is told what this button does", () => {
     expect(copy).toContain("Write approved price to BigCommerce");
   });
 });
+
+describe("the live-SKU identity gate (DAT-01k)", () => {
+  it("runs after the live read and before the queued log row and the write", () => {
+    const code = stripComments(read(SERVICE));
+    const liveRead = code.indexOf("await readBigCommercePrice(");
+    const gate = code.indexOf("liveSkuMatches(item!.sku, before.snapshot.sku)");
+    const logRow = code.indexOf("priceWritebackLog.create(");
+    const write = code.indexOf("await writeBigCommerceSalePrice(");
+    expect(liveRead).toBeGreaterThan(0);
+    expect(gate).toBeGreaterThan(liveRead);
+    expect(logRow).toBeGreaterThan(gate);
+    expect(write).toBeGreaterThan(gate);
+    expect(code).toContain('reason: "listing_identity_mismatch"');
+    expect(code).toContain('reason: "listing_identity_unverifiable"');
+    const storeCheck = code.indexOf("(item!.product?.storeId ?? null) !== storeId");
+    expect(storeCheck).toBeGreaterThan(0);
+    expect(storeCheck).toBeLessThan(liveRead);
+    const refusalThrow = code.indexOf("throw new PricingValidationError(identityRefusal.message)");
+    expect(refusalThrow).toBeGreaterThan(gate);
+    expect(refusalThrow).toBeLessThan(logRow);
+  });
+});

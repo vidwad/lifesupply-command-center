@@ -18,6 +18,9 @@
  *   5. A pre-write read of the live price must succeed. Without it there is
  *      nothing to restore, and a writeback with no rollback story is a one-way
  *      change to a customer-facing price.
+ *   6. The catalogue row must belong to the item's store, and the live SKU
+ *      from that read must match the SKU the pricing run recorded, so a price
+ *      never lands on a different product's listing. No SKU means no write.
  *
  * One recommendation per explicit user action. There is no loop, no batch, no
  * scheduler, and no Inngest function in this file — deliberately, so no code
@@ -46,6 +49,7 @@ import { flagsBlockingWriteback } from "./writeback-read";
 import {
   canWriteBack,
   describeMissingMapping,
+  liveSkuMatches,
   resolveBigCommerceTarget,
   type ResolvedTarget,
   type WritebackVerdict,
@@ -73,7 +77,7 @@ async function loadRecommendation(recommendationId: string) {
           storeId: true,
           productId: true,
           productVariantId: true,
-          product: { select: { id: true, sourceSystem: true, sourceId: true } },
+          product: { select: { id: true, sourceSystem: true, sourceId: true, storeId: true } },
           productVariant: { select: { id: true, sourceSystem: true, sourceId: true } },
         },
       },
@@ -248,6 +252,23 @@ export async function writeRecommendationToBigCommerce(args: {
   }
   const credentials = credentialOutcome.credentials;
 
+  // ---- Gate 4b: the catalogue row belongs to this store -------------------
+  // Checked before any call, since it needs none. Since DAT-01j the same
+  // BigCommerce id can exist in both stores as two rows.
+  if ((item!.product?.storeId ?? null) !== storeId) {
+    const message =
+      "The catalogue row this recommendation points at belongs to a different store. " +
+      "Refusing to write a price to another store's listing.";
+    await auditRefusal({
+      actorUserId: args.actorUserId,
+      row,
+      target: resolvedTarget,
+      reason: "listing_identity_mismatch",
+      message,
+    });
+    throw new PricingValidationError(message);
+  }
+
   // ---- Gate 5: pre-write read, so rollback evidence exists ---------------
   const before = await readBigCommercePrice({ credentials, target: resolvedTarget });
   if (!before.ok) {
@@ -263,6 +284,37 @@ export async function writeRecommendationToBigCommerce(args: {
         "Refusing to write. " +
         before.message,
     );
+  }
+
+  // ---- Gate 6: the live listing is the one that was priced ---------------
+  // Fails closed: the live SKU must match the SKU the run recorded, and a
+  // listing with no SKU on either side cannot be verified, so it is refused.
+  const identity = liveSkuMatches(item!.sku, before.snapshot.sku);
+  const identityRefusal = !identity.compared
+    ? {
+        reason: "listing_identity_unverifiable",
+        message:
+          "The live listing or the priced item has no SKU, so it cannot be confirmed as the " +
+          "product that was priced. Refusing to write.",
+      }
+    : !identity.ok
+      ? {
+          reason: "listing_identity_mismatch",
+          message:
+            `The live listing's SKU (${before.snapshot.sku?.trim()}) is not the SKU this ` +
+            `recommendation was priced for (${item!.sku?.trim()}). Refusing to write a price ` +
+            "to what may be a different product.",
+        }
+      : null;
+  if (identityRefusal) {
+    await auditRefusal({
+      actorUserId: args.actorUserId,
+      row,
+      target: resolvedTarget,
+      reason: identityRefusal.reason,
+      message: identityRefusal.message,
+    });
+    throw new PricingValidationError(identityRefusal.message);
   }
 
   const requestPayload = buildSalePriceRequestPayload({
