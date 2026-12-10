@@ -229,7 +229,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
   {
     name: "data_quality_scorecard",
     description:
-      "How complete and how fresh the synced order data is, per store and month for the last six months: sale orders, customer link rate, line coverage, product/variant link rates, cost-known rate, Awaiting Payment / Disputed / Incomplete counts, the last successful sync run per type, and the orders stored without a customer (the relink backlog). Use before trusting any figure, and to answer 'when did we last sync' questions.",
+      "How complete and how fresh the synced order data is, per store and month for the last six months: sale orders, customer link rate, line coverage, product/variant link rates, cost-known rate, Awaiting Payment / Disputed / Incomplete counts, the last successful sync run per type, and the orders stored without a customer (the relink backlog). Read-only. Use before trusting any figure, and to answer 'when did we last sync' questions.",
     permissions: [PERMISSIONS.AI_USE, PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS],
     parameters: { type: "object", properties: {}, additionalProperties: false },
     run: async () => getDataQualityScorecard(),
