@@ -160,7 +160,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
   {
     name: "sales_overview",
     description:
-      "Revenue, order count, units and gross margin for a date range, optionally one store or division. Cancelled, refunded and declined orders are excluded. Use for any 'how are sales' question.",
+      "Revenue, order count, units and gross margin for a date range, optionally one store or division. Cancelled, refunded and declined orders are excluded. revenue is the billed total; productRevenueIncTax is the header subtotal, tax-inclusive, before shipping; lineRevenue is ex tax and lineRevenueIncTax inc tax; headerLineGapIncTax is the only like-for-like header-versus-lines comparison. Use for any 'how are sales' question.",
     permissions: [PERMISSIONS.AI_USE_FINANCIAL_CONTEXT],
     parameters: { type: "object", properties: DATE_RANGE_PROPERTIES, additionalProperties: false },
     run: async (args, ctx) => {

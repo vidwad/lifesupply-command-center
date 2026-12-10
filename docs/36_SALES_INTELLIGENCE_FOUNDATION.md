@@ -133,7 +133,7 @@ Measured against production, 2026-08-24:
 ### 5.4 Reconciliation approach
 
 - **Order count and revenue** per store per month, Command Center vs BigCommerce.
-- **Line-item subtotal vs order subtotal** per order — a systematic gap indicates missing lines.
+- **Line-item total vs order subtotal** per order, both inc tax (`lineTotal` against `Order.subtotal`; see §7.2.1) — a systematic gap indicates missing lines.
 - **Order revenue vs QuickBooks** per period, at summary level only; QuickBooks stays the accounting source of truth per `CLAUDE.md` §12.
 
 ---
@@ -192,6 +192,10 @@ This layer does not silently "fix" the dashboard. Changing a headline revenue fi
 `positiveOrNull()` requires a strictly positive value. This matches `positive()` in the pricing engine and the upload parser's *"treats a zero cost as absent, never as a zero floor"* — and avoids the trap that produced a fabricated 100% margin across 50,024 variants (`docs/35` F-16).
 
 Consequence: gross profit and margin are `null`, not `0`, when cost is unknown. **A missing margin and a zero margin are different facts.**
+
+### 7.2.1 The header subtotal is tax-inclusive, and is compared only with the inc-tax line total
+
+**Addendum, December 10, 2026 (DAT-01f).** The order sync stores `Order.subtotal` from BigCommerce `subtotal_inc_tax` (falling back to `subtotal_ex_tax` only when no inclusive figure is sent), so the overview's header product figure is tax-inclusive. It was named `productRevenue`, documented as excluding tax, and set beside `lineRevenue`, which is the ex-tax `lineSubtotal`; the two were never like for like. The field is now `productRevenueIncTax`; `lineRevenueIncTax` (the sum of `lineTotal`, BigCommerce `total_inc_tax`) is added; and `headerLineGapIncTax` is the header subtotal of the orders that carry lines minus their inc-tax line total, which is zero when every order's lines add up to its header and positive when lines are missing or short. `lineRevenue` stays ex tax for the per-product figures. Gap register §2.5 of the 90-day program recorded the mismatch.
 
 ### 7.3 Margin opportunity is derived from the pricing rule
 
