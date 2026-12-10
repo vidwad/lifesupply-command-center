@@ -219,6 +219,12 @@ Provide management with a structured monthly review of financial performance.
 
 ---
 
+### Addendum, December 10, 2026 (90-day program, RPT-01)
+
+Until QuickBooks is connected, the monthly financial sections above cannot be produced from live data: the Monthly Management Report reads `FinancialSummary`, which holds seed rows only. The **monthly commercial pack** (`/reports/commercial`, report type `commercial_pack`) is the order-data companion defined in `docs/90-day-program/work-packages/RPT-01.md` §1: sales under the shared sale rule, excluded rows, lines, customers, products, operations as at generation, and every accounting, traffic and marketing figure marked Missing rather than estimated. Its period is a plain calendar month on the report row, not a `FinancialPeriod`. It never substitutes order figures for accounting figures.
+
+---
+
 ## 9. Board Report
 
 ### Purpose

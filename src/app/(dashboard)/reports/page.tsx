@@ -23,6 +23,7 @@ const STATUS_BADGE: Record<string, "success" | "secondary" | "warning" | "outlin
 };
 
 const TYPE_LABEL: Record<string, string> = {
+  commercial_pack: "Commercial pack",
   monthly_management: "Monthly Management",
   daily_brief: "Daily Operating Brief",
   customer_reactivation: "Customer Reactivation",

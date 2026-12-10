@@ -188,8 +188,16 @@ category mix, operational states as at generation, and every figure's basis
 and marketing figures read "not connected"; nothing is substituted. Months are
 UTC until DAT-POL-5; the contract is `docs/90-day-program/work-packages/RPT-01.md`.
 Read on request, nine bounded queries in sequence per store-month plus the
-data-quality scorecard's cached freshness and backlog, held 30 minutes;
-nothing is filed or sent (that is RPT-01c).
+data-quality scorecard's cached freshness and backlog, held 30 minutes.
+**Filing (RPT-01c, December 10, 2026):** a user with `REPORTS_GENERATE` can
+file the pack on screen as a `commercial_pack` report row, with one optional
+analyst note; the row starts `generated` with a plain month period (no
+`FinancialPeriod` is created; `sourcePeriods` is empty and `periodClosed` null)
+and follows the existing approval workflow. The report page shows every figure
+with its basis; `REPORTS_EXPORT` downloads the image-free PDF (one page per
+store with the statements block) or the XLSX (one row per figure with unit,
+currency, basis, coverage and note), both audited. Nothing is sent or
+distributed.
 
 **Data quality (DAT-01b, December 9, 2026):** **Admin → Data quality**
 (`ADMIN_MANAGE_INTEGRATIONS`) shows, per store and UTC month for the last six
