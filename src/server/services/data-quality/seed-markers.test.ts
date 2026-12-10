@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  connectionState,
   countSeedRows,
   financialSeedNotice,
   isSeedFinancialSummary,
@@ -92,6 +93,26 @@ describe("countSeedRows", () => {
   });
 });
 
+describe("connectionState", () => {
+  it("is true only when a connection is configured", () => {
+    expect(connectionState(["configured"])).toBe(true);
+    expect(connectionState(["not_configured", "configured"])).toBe(true);
+    expect(connectionState(["error", "configured"])).toBe(true);
+  });
+
+  it("is false only when every connection is not_configured, or there is none", () => {
+    expect(connectionState(["not_configured"])).toBe(false);
+    expect(connectionState(["not_configured", "not_configured"])).toBe(false);
+    expect(connectionState([])).toBe(false);
+  });
+
+  it("says nothing (null) for error or disabled connections", () => {
+    expect(connectionState(["error"])).toBeNull();
+    expect(connectionState(["disabled"])).toBeNull();
+    expect(connectionState(["not_configured", "error"])).toBeNull();
+  });
+});
+
 describe("notices appear only when seed rows are present", () => {
   it("gives no financial notice when no row is seed, whatever the connection state", () => {
     for (const connected of [true, false, null]) {
@@ -100,15 +121,18 @@ describe("notices appear only when seed rows are present", () => {
     }
   });
 
-  it("labels seed financial figures and says QuickBooks is not connected only when known", () => {
+  it("names the seed financial figures, and says QuickBooks is not configured only when known", () => {
     expect(financialSeedNotice({ rows: 7, seedRows: 7 }, false)).toBe(
-      "Sample data: these figures come from seed rows, not QuickBooks; QuickBooks is not connected. 7 of 7 rows are seed.",
-    );
-    expect(financialSeedNotice({ rows: 2, seedRows: 1 }, true)).toBe(
-      "Sample data: these figures come from seed rows, not QuickBooks. 1 of 2 rows are seed.",
+      "Sample data: revenue, gross profit, gross margin, operating income, cash and the six-period trend come from seed rows, not QuickBooks; QuickBooks is not configured. 7 of 7 rows are seed.",
     );
     expect(financialSeedNotice({ rows: 1, seedRows: 1 }, null)).toBe(
-      "Sample data: these figures come from seed rows, not QuickBooks. 1 of 1 row is seed.",
+      "Sample data: revenue, gross profit, gross margin, operating income, cash and the six-period trend come from seed rows, not QuickBooks. 1 of 1 row is seed.",
+    );
+  });
+
+  it("says 'some of' when only part of the financial rows are seed, with a singular verb for one", () => {
+    expect(financialSeedNotice({ rows: 2, seedRows: 1 }, true)).toBe(
+      "Sample data: some of the revenue, gross profit, gross margin, operating income, cash and the six-period trend figures come from seed rows, not QuickBooks. 1 of 2 rows is seed.",
     );
   });
 
@@ -118,22 +142,34 @@ describe("notices appear only when seed rows are present", () => {
     }
   });
 
-  it("labels seed metrics and says GA4 is not connected only when known", () => {
+  it("labels seed metrics and says GA4 is not configured only when known", () => {
     expect(websiteMetricSeedNotice({ rows: 60, seedRows: 60 }, false)).toBe(
-      "Sample data: GA4 is not connected; these metrics are seed rows. 60 of 60 rows are seed.",
+      "Sample data: GA4 is not configured; these metrics are seed rows. 60 of 60 rows are seed.",
+    );
+    expect(websiteMetricSeedNotice({ rows: 60, seedRows: 60 }, null)).toBe(
+      "Sample data: these metrics are seed rows, not GA4. 60 of 60 rows are seed.",
     );
     expect(websiteMetricSeedNotice({ rows: 60, seedRows: 30 }, true)).toBe(
-      "Sample data: these metrics are seed rows, not GA4. 30 of 60 rows are seed.",
+      "Sample data: some of these metrics are seed rows, not GA4. 30 of 60 rows are seed.",
+    );
+    expect(websiteMetricSeedNotice({ rows: 3, seedRows: 1 }, false)).toBe(
+      "Sample data: GA4 is not configured; some of these metrics are seed rows. 1 of 3 rows is seed.",
     );
   });
 
-  it("renders each page's notice only from the service's notice, which is null without seed rows", () => {
+  it("renders each page's notice and assistant note only from the service's notice", () => {
     const dashboardPage = read(FILES.dashboardPage);
     const analyticsPage = read(FILES.analyticsPage);
     expect(dashboardPage).toMatch(/\{data\.financialSource\.seedNotice && \(/);
-    expect(dashboardPage.match(/seedNotice/g)).toHaveLength(2);
-    expect(analyticsPage).toMatch(/\{data\.metricSource\?\.seedNotice && \(/);
-    expect(analyticsPage.match(/seedNotice/g)).toHaveLength(2);
+    expect(dashboardPage).toMatch(
+      /\.\.\.\(data\.financialSource\.seedNotice\s*\?\s*\{ dataSource: data\.financialSource\.seedNotice \}\s*:\s*\{\}\)/,
+    );
+    expect(dashboardPage.match(/seedNotice/g)).toHaveLength(4);
+    expect(analyticsPage).toMatch(/\{data\.metricSource\.seedNotice && \(/);
+    expect(analyticsPage).toMatch(
+      /\.\.\.\(data\.metricSource\.seedNotice \? \{ dataSource: data\.metricSource\.seedNotice \} : \{\}\)/,
+    );
+    expect(analyticsPage.match(/seedNotice/g)).toHaveLength(4);
 
     expect(read(FILES.dashboard)).toMatch(
       /seedNotice: financialSeedNotice\(summaries, quickbooksConnected\)/,

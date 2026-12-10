@@ -45,7 +45,12 @@ export default async function DashboardPage() {
         value={{
           route: "/dashboard",
           title: "Executive Dashboard",
-          filters: { period: periodLabel },
+          filters: {
+            period: periodLabel,
+            ...(data.financialSource.seedNotice
+              ? { dataSource: data.financialSource.seedNotice }
+              : {}),
+          },
           figures: [
             { label: "Revenue", value: formatCurrency(data.revenue.current) },
             { label: "Gross profit", value: formatCurrency(data.grossProfit.current) },

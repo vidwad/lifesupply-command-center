@@ -1,6 +1,6 @@
 /**
  * Source provenance for the seed-row markers (DAT-01i, December 9, 2026):
- * whether QuickBooks and GA4 are connected, and when the first GA4 sync
+ * whether QuickBooks and GA4 are configured, and when the first GA4 sync
  * started for each store. Read-only.
  *
  * Performance (docs/44): this reads only `integration_connections` (a
@@ -15,15 +15,27 @@
  */
 import { createTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
+import { connectionState } from "@/server/services/data-quality/seed-markers";
 
 export const SEED_PROVENANCE_TTL_MS = 30 * 60 * 1000;
 
 export type SourceProvenance = {
-  quickbooksConnected: boolean;
-  ga4Connected: boolean;
+  /** `connectionState` of the QuickBooks connections: true, false or null. */
+  quickbooksConnected: boolean | null;
+  /** `connectionState` of the GA4 connections: true, false or null. */
+  ga4Connected: boolean | null;
   /** Earliest GA4 sync start per store id, any outcome. */
   firstGa4SyncByStore: Map<string, Date>;
 };
+
+/**
+ * What the pages use when the lookup fails: no store has a GA4 sync, so
+ * every metric row is labelled, and nothing is said about either
+ * connection. Errs towards the label.
+ */
+export function unknownSourceProvenance(): SourceProvenance {
+  return { quickbooksConnected: null, ga4Connected: null, firstGa4SyncByStore: new Map() };
+}
 
 const provenanceCache = createTtlCache<SourceProvenance>(SEED_PROVENANCE_TTL_MS, {
   staleWhileRevalidate: true,
@@ -33,7 +45,8 @@ export function getSourceProvenance(): Promise<SourceProvenance> {
   return provenanceCache.get(loadSourceProvenance);
 }
 
-async function loadSourceProvenance(): Promise<SourceProvenance> {
+/** Exported for tests; callers use `getSourceProvenance`, which caches it. */
+export async function loadSourceProvenance(): Promise<SourceProvenance> {
   const connections = await prisma.integrationConnection.findMany({
     where: { integrationType: { in: ["quickbooks", "ga4"] } },
     select: {
@@ -67,10 +80,10 @@ async function loadSourceProvenance(): Promise<SourceProvenance> {
   }
 
   return {
-    quickbooksConnected: connections.some(
-      (c) => c.integrationType === "quickbooks" && c.status === "configured",
+    quickbooksConnected: connectionState(
+      connections.filter((c) => c.integrationType === "quickbooks").map((c) => c.status),
     ),
-    ga4Connected: ga4Connections.some((c) => c.status === "configured"),
+    ga4Connected: connectionState(ga4Connections.map((c) => c.status)),
     firstGa4SyncByStore,
   };
 }

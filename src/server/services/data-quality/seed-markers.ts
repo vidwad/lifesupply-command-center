@@ -67,40 +67,60 @@ export function countSeedRows<T>(rows: readonly T[], isSeed: (row: T) => boolean
 }
 
 /**
- * The notice for figures built from FinancialSummary rows, or null when
- * none of them is seed. "QuickBooks is not connected" is said only when it
- * is known that no QuickBooks connection is configured (`false`); `null`
- * means the connection state could not be read.
+ * What a source's connections say about it: `true` when one is configured,
+ * `false` when every one is `not_configured` (or none exists), and `null`
+ * otherwise (`error` or `disabled`), in which case the notices make no
+ * statement about the connection.
+ */
+export function connectionState(statuses: readonly string[]): boolean | null {
+  if (statuses.includes("configured")) return true;
+  if (statuses.every((s) => s === "not_configured")) return false;
+  return null;
+}
+
+/** The dashboard figures built from FinancialSummary rows. */
+export const SEED_FINANCIAL_FIGURES =
+  "revenue, gross profit, gross margin, operating income, cash and the six-period trend";
+
+/**
+ * The notice for the dashboard figures built from FinancialSummary rows, or
+ * null when none of them is seed. It names those figures, because the rest
+ * of the page is live. "QuickBooks is not configured" is said only when
+ * `quickbooksConnected` is `false` (see `connectionState`).
  */
 export function financialSeedNotice(
   count: SeedCount,
   quickbooksConnected: boolean | null,
 ): string | null {
   if (count.seedRows === 0) return null;
-  const lead =
-    quickbooksConnected === false
-      ? "Sample data: these figures come from seed rows, not QuickBooks; QuickBooks is not connected."
-      : "Sample data: these figures come from seed rows, not QuickBooks.";
-  return `${lead} ${seedRowsSentence(count)}`;
+  const figures =
+    count.seedRows < count.rows
+      ? `some of the ${SEED_FINANCIAL_FIGURES} figures come`
+      : `${SEED_FINANCIAL_FIGURES} come`;
+  const connection = quickbooksConnected === false ? "; QuickBooks is not configured" : "";
+  return `Sample data: ${figures} from seed rows, not QuickBooks${connection}. ${seedRowsSentence(count)}`;
 }
 
 /**
  * The notice for figures built from WebsiteMetric rows, or null when none
- * of them is seed. "GA4 is not connected" is said only when it is known
- * that no GA4 connection is configured (`false`).
+ * of them is seed. "GA4 is not configured" is said only when `ga4Connected`
+ * is `false` (see `connectionState`).
  */
 export function websiteMetricSeedNotice(
   count: SeedCount,
   ga4Connected: boolean | null,
 ): string | null {
   if (count.seedRows === 0) return null;
+  const which = count.seedRows < count.rows ? "some of these metrics are" : "these metrics are";
   const lead =
     ga4Connected === false
-      ? "Sample data: GA4 is not connected; these metrics are seed rows."
-      : "Sample data: these metrics are seed rows, not GA4.";
+      ? `Sample data: GA4 is not configured; ${which} seed rows.`
+      : `Sample data: ${which} seed rows, not GA4.`;
   return `${lead} ${seedRowsSentence(count)}`;
 }
 
 function seedRowsSentence(count: SeedCount): string {
-  return `${count.seedRows} of ${count.rows} ${count.rows === 1 ? "row is" : "rows are"} seed.`;
+  const noun = count.rows === 1 ? "row" : "rows";
+  const verb = count.seedRows === 1 ? "is" : "are";
+  return `${count.seedRows} of ${count.rows} ${noun} ${verb} seed.`;
 }

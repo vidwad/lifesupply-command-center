@@ -41,7 +41,11 @@ export type DashboardData = {
    */
   financialSource: {
     summaries: SeedCount;
-    /** Null when no row is seed (not looked up) or the state could not be read. */
+    /**
+     * `connectionState` of the QuickBooks connections. Null when no row is
+     * seed (not looked up), the lookup failed, or a connection is in
+     * `error` or `disabled`.
+     */
     quickbooksConnected: boolean | null;
     /** Shown beside the financial KPIs; null when no row is seed. */
     seedNotice: string | null;
@@ -411,7 +415,7 @@ async function loadDashboardData(): Promise<DashboardData> {
   // Counted among the summaries already loaded: no query reads
   // financial_summaries for it. The connection state comes from a cache
   // shared for thirty minutes; if it cannot be read the label still shows,
-  // without the "not connected" clause.
+  // without the "not configured" clause.
   const summaryRows = new Map<string, { sourceSystem: string | null }>();
   for (const s of [currentSummary, previousSummary, ...trendPeriods.flatMap((p) => p.summaries)]) {
     if (s) summaryRows.set(s.id, s);
