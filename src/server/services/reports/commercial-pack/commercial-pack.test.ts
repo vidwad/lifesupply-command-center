@@ -62,6 +62,7 @@ describe("currencyOf", () => {
 });
 
 const orders: OrdersRow = {
+  allOrders: 125,
   saleOrders: 100,
   grossSales: 13000.5,
   productSales: 11300,
@@ -114,7 +115,13 @@ function rows(overrides: Partial<StoreRows> = {}): StoreRows {
       { category: "Equipment", lineSalesExTax: 1500 },
       { category: null, lineSalesExTax: 1000 },
     ],
-    customers: { buying: 40, guests: 10, newCustomers: 15, returningCustomers: 25 },
+    customers: {
+      buying: 40,
+      guests: 10,
+      newCustomers: 15,
+      returningCustomers: 25,
+      unknownFirstOrder: 0,
+    },
     openOrders: [
       {
         id: "o1",
@@ -150,6 +157,9 @@ describe("assembleStorePack", () => {
     expect(pack.sales.averageOrderValue).toMatchObject({ value: 130.01, class: "derived" });
     expect(pack.excluded.fullyRefunded.count.value).toBe(3);
     expect(pack.excluded.cancelledOrDeclined.value.value).toBe(2500);
+    // 125 − 100 − 3 − 20: a non-sale order in neither row still lands somewhere.
+    expect(pack.excluded.otherNonSale.count.value).toBe(2);
+    expect(pack.excluded.allOrders.value).toBe(125);
     expect(pack.sales.paymentMethods).toEqual([
       { method: "Visa", orders: 60, grossSales: 8000 },
       { method: "unknown", orders: 40, grossSales: 5000.5 },
@@ -165,7 +175,10 @@ describe("assembleStorePack", () => {
     expect(pack.customers.noCustomer.value).toBe(56);
     expect(pack.customers.newCustomers).toMatchObject({ class: "estimated", coverage: 0.44 });
     expect(pack.customers.newCustomers.note).toMatch(/read as new/);
-    expect(pack.customers.guestShare.value).toBe(0.25);
+    expect(pack.customers.guestShare).toMatchObject({
+      value: 0.25,
+      note: "share of distinct buyers",
+    });
     expect(pack.coverage).toMatchObject({
       lineCoverage: 1,
       customerLinkRate: 0.44,
@@ -283,6 +296,11 @@ describe("query shape (WP-07, WP-10)", () => {
   it("walks categories to the top level and limits the top products", () => {
     expect(flat(categoryMixSql("s", start, end).text)).toContain("WITH RECURSIVE walk AS");
     expect(flat(topProductsSql("s", start, end).text)).toContain("LIMIT $4");
+    const open = flat(openOrdersSql("s", start, end).text);
+    expect(open).toContain("o.status NOT IN ('completed', 'delivered')");
+    expect(open).not.toContain("LIMIT");
+    expect(open).not.toContain("'shipped'");
+    expect(flat(customersSql("s", start, end).text)).toContain(`c."deletedAt" IS NULL`);
     expect(customersSql("s", start, end).values).toEqual(expect.arrayContaining(["s", start, end]));
     expect(customersSql("s", start, end).values).toHaveLength(6);
   });
@@ -293,5 +311,8 @@ describe("query shape (WP-07, WP-10)", () => {
     expect(index).not.toMatch(/\$executeRaw|\.update\(|\.create\(|\.delete|\.upsert\(/);
     expect(index).toContain("staleWhileRevalidate: true");
     expect(index).not.toMatch(/warm\w*\(/);
+    // Freshness and the backlog come from the scorecard's shared cache, once per pack.
+    expect(index).not.toMatch(/freshnessSql|backlogSql/);
+    expect(index).toContain("getDataQualityScorecard()");
   });
 });

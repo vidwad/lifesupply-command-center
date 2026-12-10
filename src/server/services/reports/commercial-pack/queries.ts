@@ -26,6 +26,7 @@ function orderScope(storeId: string, start: Date, end: Date): Prisma.Sql {
 }
 
 export type OrdersRow = {
+  allOrders: number;
   saleOrders: number;
   grossSales: number;
   productSales: number;
@@ -54,6 +55,7 @@ export type OrdersRow = {
 export function ordersSql(storeId: string, start: Date, end: Date): Prisma.Sql {
   return Prisma.sql`
     SELECT
+      count(*)::int AS "allOrders",
       count(*) FILTER (WHERE x.is_sale)::int AS "saleOrders",
       COALESCE(sum(x.grand) FILTER (WHERE x.is_sale), 0)::float AS "grossSales",
       COALESCE(sum(x.sub) FILTER (WHERE x.is_sale), 0)::float AS "productSales",
@@ -192,6 +194,8 @@ export type CustomersRow = {
   guests: number;
   newCustomers: number;
   returningCustomers: number;
+  /** Linked buyers whose firstOrderAt is null (not yet recomputed); in neither new nor returning. */
+  unknownFirstOrder: number;
 };
 
 export function customersSql(storeId: string, start: Date, end: Date): Prisma.Sql {
@@ -200,14 +204,15 @@ export function customersSql(storeId: string, start: Date, end: Date): Prisma.Sq
       count(*)::int AS buying,
       count(*) FILTER (WHERE c."sourceSystem" = 'bigcommerce_guest')::int AS guests,
       count(*) FILTER (WHERE c."firstOrderAt" >= ${start} AND c."firstOrderAt" < ${end})::int AS "newCustomers",
-      count(*) FILTER (WHERE c."firstOrderAt" < ${start})::int AS "returningCustomers"
+      count(*) FILTER (WHERE c."firstOrderAt" < ${start})::int AS "returningCustomers",
+      count(*) FILTER (WHERE c."firstOrderAt" IS NULL)::int AS "unknownFirstOrder"
     FROM (
       SELECT DISTINCT o."customerId" AS id
       FROM orders o
       WHERE ${orderScope(storeId, start, end)} AND ${SALE} AND o."customerId" IS NOT NULL
     ) b
     JOIN customers c ON c.id = b.id
-    WHERE COALESCE(c."sourceSystem", '') <> 'seed'
+    WHERE COALESCE(c."sourceSystem", '') <> 'seed' AND c."deletedAt" IS NULL
   `;
 }
 
@@ -218,16 +223,19 @@ export type OpenOrderRow = {
   shipmentDates: (Date | null)[];
 };
 
-/** Orders in the period that could still be delayed, with their shipment dates, for the delay rules. */
-export function openOrdersSql(storeId: string, start: Date, end: Date, limit = 2000): Prisma.Sql {
+/**
+ * Orders in the period the delay rules can still flag, with their shipment
+ * dates: shipped orders stay in, since a shipped-but-undelivered order is
+ * one of the rules' kinds. Month-bounded, so no row limit.
+ */
+export function openOrdersSql(storeId: string, start: Date, end: Date): Prisma.Sql {
   return Prisma.sql`
     SELECT o.id, o.status::text AS status, o."orderDate" AS "orderDate",
       COALESCE(array_agg(s."shippedAt") FILTER (WHERE s.id IS NOT NULL), '{}') AS "shipmentDates"
     FROM orders o
     LEFT JOIN order_shipments s ON s."orderId" = o.id
     WHERE ${orderScope(storeId, start, end)} AND ${SALE}
-      AND o.status NOT IN ('completed', 'delivered', 'shipped')
+      AND o.status NOT IN ('completed', 'delivered')
     GROUP BY o.id
-    LIMIT ${limit}
   `;
 }

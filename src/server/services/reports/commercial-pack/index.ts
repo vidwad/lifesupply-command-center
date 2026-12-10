@@ -4,8 +4,9 @@
  * One store-month is nine bounded queries run one after another (docs/44
  * §4.4): the month's orders, payment methods, lines, top products, category
  * mix, customers and open orders, then the prior month's and the same month
- * last year's orders for the comparison columns; freshness and the
- * all-time customer backlog are read once per store. The result is held per
+ * last year's orders for the comparison columns. Freshness and the all-time
+ * customer backlog come from the data-quality scorecard's shared cache,
+ * read once per pack, not per store. The result is held per
  * store-month in a keyed TTL cache for thirty minutes, served stale while
  * the next load runs, and is not warmed at process start: the pack is read
  * rarely. Nothing here writes; the Report row and the export are RPT-01c.
@@ -15,11 +16,7 @@
  */
 import { createKeyedTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
-import {
-  backlogSql,
-  freshnessSql,
-  type FreshnessRow,
-} from "@/server/services/data-quality/scorecard";
+import { getDataQualityScorecard } from "@/server/services/data-quality/scorecard";
 
 import { assemblePack, assembleStorePack, type StoreRows } from "./assemble";
 import type { CommercialPack, PackTimezone, StorePack } from "./contract";
@@ -65,6 +62,9 @@ export async function loadStorePack(args: {
   month: string;
   timezone: PackTimezone;
   now: Date;
+  /** From the data-quality scorecard, read once per pack. */
+  freshness: Record<string, string>;
+  ordersWithoutCustomerAllTime: number;
 }): Promise<StorePack | null> {
   const period = packPeriod(args.month, args.timezone, args.now);
   if (!period) return null;
@@ -89,12 +89,6 @@ export async function loadStorePack(args: {
   const openOrders = await prisma.$queryRaw<OpenOrderRow[]>(
     openOrdersSql(args.storeId, start, end),
   );
-  const freshnessRows = await prisma.$queryRaw<FreshnessRow[]>(freshnessSql());
-  const backlogRows =
-    await prisma.$queryRaw<
-      { storeId: string; registeredUnlinked: number; guestUnlinked: number }[]
-    >(backlogSql());
-
   const priorPeriod = packPeriod(shiftMonth(args.month, -1), args.timezone, args.now)!;
   const prior = await ordersFor(
     args.storeId,
@@ -108,12 +102,6 @@ export async function loadStorePack(args: {
     new Date(lastYearPeriod.rangeEnd),
   );
 
-  const freshness: Record<string, string> = {};
-  for (const row of freshnessRows) {
-    if (row.storeId === args.storeId) freshness[row.syncType] = row.lastStartedAt.toISOString();
-  }
-  const backlog = backlogRows.find((r) => r.storeId === args.storeId);
-
   const rows: StoreRows = {
     storeId: args.storeId,
     storeName: args.storeName,
@@ -125,9 +113,8 @@ export async function loadStorePack(args: {
     categoryMix,
     customers,
     openOrders,
-    freshness,
-    ordersWithoutCustomerAllTime:
-      (backlog?.registeredUnlinked ?? 0) + (backlog?.guestUnlinked ?? 0),
+    freshness: args.freshness,
+    ordersWithoutCustomerAllTime: args.ordersWithoutCustomerAllTime,
     prior: { period: priorPeriod, orders: prior },
     lastYear: { period: lastYearPeriod, orders: lastYear },
   };
@@ -149,8 +136,10 @@ export async function getCommercialPack(args: {
     select: { id: true, name: true },
     orderBy: { name: "asc" },
   });
+  const scorecard = await getDataQualityScorecard();
   const packs: StorePack[] = [];
   for (const store of stores) {
+    const quality = scorecard.stores.find((s) => s.storeId === store.id);
     const key = `${store.id}|${args.month}|${args.timezone}`;
     const pack = await storeCache.get(key, async () => {
       const loaded = await loadStorePack({
@@ -159,6 +148,9 @@ export async function getCommercialPack(args: {
         month: args.month,
         timezone: args.timezone,
         now,
+        freshness: quality?.freshness.lastSuccessfulRunByType ?? {},
+        ordersWithoutCustomerAllTime:
+          (quality?.backlog.registeredUnlinked ?? 0) + (quality?.backlog.guestUnlinked ?? 0),
       });
       if (!loaded) throw new Error(`No period for ${args.month}`);
       return loaded;
@@ -170,6 +162,7 @@ export async function getCommercialPack(args: {
 
 function emptyOrders(): OrdersRow {
   return {
+    allOrders: 0,
     saleOrders: 0,
     grossSales: 0,
     productSales: 0,
@@ -208,5 +201,5 @@ function emptyLines(): LinesRow {
 }
 
 function emptyCustomers(): CustomersRow {
-  return { buying: 0, guests: 0, newCustomers: 0, returningCustomers: 0 };
+  return { buying: 0, guests: 0, newCustomers: 0, returningCustomers: 0, unknownFirstOrder: 0 };
 }

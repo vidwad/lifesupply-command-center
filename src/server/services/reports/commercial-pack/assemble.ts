@@ -124,7 +124,11 @@ export function assembleStorePack(rows: StoreRows, now: Date): StorePack {
   const o = rows.orders;
   const l = rows.lines;
   const c = rows.customers;
-  const period = { ...rows.period, currency: currencyOf(o.currencies, rows.period.currency) };
+  const period = {
+    ...rows.period,
+    // A month with no sale order shows the default currency; stated on the page.
+    currency: currencyOf(o.currencies, rows.period.currency),
+  };
   const linkRate = rate(o.saleOrdersWithCustomer, o.saleOrders);
   const lineCoverage = rate(o.saleOrdersWithLines, o.saleOrders);
   const walked = rows.categoryMix.filter((r) => r.category !== null);
@@ -145,6 +149,14 @@ export function assembleStorePack(rows: StoreRows, now: Date): StorePack {
         count: figure.measured(o.cancelledOrDeclinedCount),
         value: figure.measured(cents(o.cancelledOrDeclinedValue)),
       },
+      otherNonSale: {
+        count: figure.measured(
+          o.allOrders - o.saleOrders - o.fullyRefundedCount - o.cancelledOrDeclinedCount,
+          undefined,
+          "non-sale orders in neither row above, e.g. a refunded status with a partial amount",
+        ),
+      },
+      allOrders: figure.measured(o.allOrders, undefined, "sales plus the excluded rows"),
     },
     lines: {
       units: figure.measured(l.units, lineCoverage),
@@ -164,8 +176,14 @@ export function assembleStorePack(rows: StoreRows, now: Date): StorePack {
         linkRate,
         "over linked customers; unlinked earlier orders make a returning customer read as new",
       ),
-      returningCustomers: figure.estimated(c.returningCustomers, linkRate, "over linked customers"),
-      guestShare: figure.measured(rate(c.guests, c.buying), linkRate),
+      returningCustomers: figure.estimated(
+        c.returningCustomers,
+        linkRate,
+        c.unknownFirstOrder > 0
+          ? `over linked customers; ${c.unknownFirstOrder} buyers have no first-order date yet and are in neither row`
+          : "over linked customers",
+      ),
+      guestShare: figure.measured(rate(c.guests, c.buying), linkRate, "share of distinct buyers"),
       customerType: figure.missing("every customer is customerType = unknown"),
     },
     products: {

@@ -190,8 +190,9 @@ function StoreSection({ store }: { store: StorePack }) {
         <CardTitle className="text-base">{store.storeName}</CardTitle>
         <CardDescription>
           {store.period.label}, {store.period.timezone} month,{" "}
-          {c === "mixed" ? "mixed currencies: figures are not summed" : c}. Operational states as at{" "}
-          {formatDateTime(store.operations.asAt)}.
+          {c === "mixed" ? "mixed currencies: figures are not summed" : c}
+          {store.sales.orders.value === 0 ? " (no sale orders; the default currency is shown)" : ""}
+          . Operational states as at {formatDateTime(store.operations.asAt)}.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6 pt-0">
@@ -234,6 +235,12 @@ function StoreSection({ store }: { store: StorePack }) {
                 f: store.excluded.cancelledOrDeclined.value,
                 kind: "money",
               },
+              {
+                label: "Other non-sale orders",
+                f: store.excluded.otherNonSale.count,
+                kind: "count",
+              },
+              { label: "All orders in the month", f: store.excluded.allOrders, kind: "count" },
             ]}
           />
         </section>

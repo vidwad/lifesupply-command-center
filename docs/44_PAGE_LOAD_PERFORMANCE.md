@@ -166,8 +166,9 @@ with the fence; the test asserts it. Nothing on the page queries per visitor.
 
 The monthly commercial pack reads one store-month as nine bounded queries in sequence (contract in
 `docs/90-day-program/work-packages/RPT-01.md` §1.4), held per store-month in a keyed cache for 30
-minutes with stale-while-revalidate, loaded on first request and not warmed at start. Measured on
-production with `EXPLAIN (ANALYZE, BUFFERS)` for LifeSupply.ca, October 2026 (679 orders):
+minutes with stale-while-revalidate, loaded on first request and not warmed at start. Sync freshness
+and the all-time customer backlog come from the data-quality scorecard's cache, read once per pack.
+Measured on production with `EXPLAIN (ANALYZE, BUFFERS)` for LifeSupply.ca, October 2026 (679 orders):
 
 | Query | Plan | Time |
 | --- | --- | --- |
@@ -178,6 +179,22 @@ production with `EXPLAIN (ANALYZE, BUFFERS)` for LifeSupply.ca, October 2026 (67
 
 The Toronto variant of a month (DAT-POL-5) changes only the bounds, not the plan.
 
+### `/marketing/cohorts` (MKT-01, December 10, 2026)
+
+Lifecycle cohorts and the replenishment worklist read two bounded queries per store (24 months of
+`orderDate`, sale rule, linked customers only), held per store for 30 minutes with
+stale-while-revalidate and not warmed. Measured on production with `EXPLAIN (ANALYZE, BUFFERS)` for
+LifeSupply.ca before the page shipped:
+
+| Query | Plan | Time (cold) |
+| --- | --- | --- |
+| Customers with sale orders in the window (5,798 rows) | `BitmapAnd` of `orders_orderDate_idx` and `orders_storeId_channelId_idx`, hash aggregate, then a primary-key lookup per customer (2.6 s of the total) | 3.6 s |
+| Distinct customer-product purchases, window count, repeat pairs only (12,361 distinct, 4,017 kept) | Same bitmap scan, nested loop on `order_items_orderId_idx`, sort in 741 kB, incremental sort | 4.0 s |
+
+Both are one cold load per store per half hour on a page read occasionally; the `(storeId, channelId)`
+index from DAT-01g now serves the store filter. A `(storeId, orderDate)` index would remove the
+`BitmapAnd` and the customer lookups could become a hash join; both are open items below.
+
 ## 6. Open items
 
 | Item | Measured | Note |
@@ -187,3 +204,4 @@ The Toronto variant of a month (DAT-POL-5) changes only the bounds, not the plan
 | `VACUUM (ANALYZE) orders` | 5,208 heap fetches on the open-order count | Owner's decision; see §5 |
 | Trigram index for customer search | about 1 s per search | Needs `pg_trgm` and a migration |
 | Postgres plan | a tenth of a core, 64 MB of cache | Owner's billing decision; every figure above moves with it |
+| `(storeId, orderDate)` index on orders | 3.6 s and 4.0 s cold on the cohort queries; 81 ms on the pack's month pass | Every per-store, per-period query would use it; a migration (class B) |

@@ -59,6 +59,10 @@ export type SalesSection = {
 export type ExcludedSection = {
   fullyRefunded: { count: Figure; value: Figure };
   cancelledOrDeclined: { count: Figure; value: Figure };
+  /** Non-sale orders in neither row above (e.g. BigCommerce "Refunded" with a partial amount), so every order lands somewhere. */
+  otherNonSale: { count: Figure };
+  /** Every order in the month, whatever its status: the reconciliation identity. */
+  allOrders: Figure;
 };
 
 export type LinesSection = {

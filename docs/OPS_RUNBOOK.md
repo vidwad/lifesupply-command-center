@@ -187,8 +187,9 @@ category mix, operational states as at generation, and every figure's basis
 (Measured / Derived / Estimated / Missing) and coverage. Accounting, traffic
 and marketing figures read "not connected"; nothing is substituted. Months are
 UTC until DAT-POL-5; the contract is `docs/90-day-program/work-packages/RPT-01.md`.
-Read on request, nine bounded queries in sequence per store-month, held 30
-minutes; nothing is filed or sent (that is RPT-01c).
+Read on request, nine bounded queries in sequence per store-month plus the
+data-quality scorecard's cached freshness and backlog, held 30 minutes;
+nothing is filed or sent (that is RPT-01c).
 
 **Data quality (DAT-01b, December 9, 2026):** **Admin → Data quality**
 (`ADMIN_MANAGE_INTEGRATIONS`) shows, per store and UTC month for the last six
