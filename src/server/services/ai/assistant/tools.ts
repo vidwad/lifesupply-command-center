@@ -224,7 +224,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
           },
         })),
         source: {
-          page: `/reports/commercial?month=${month}${str(args.storeId) ? `&store=${str(args.storeId)}` : ""}`,
+          page: `/reports/commercial?month=${month}${str(args.storeId) ? `&store=${encodeURIComponent(str(args.storeId)!)}` : ""}`,
           computedAt: pack.generatedAt,
           cache: "30 minutes",
         },
@@ -271,7 +271,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         ...cohorts,
         worklist: { ...cohorts.worklist, entries: cohorts.worklist.entries.slice(0, 20) },
         source: {
-          page: `/marketing/cohorts?store=${storeId}`,
+          page: `/marketing/cohorts?store=${encodeURIComponent(storeId)}`,
           computedAt: cohorts.computedAt,
           cache: "30 minutes",
         },
@@ -307,7 +307,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         rest: queue.rest.slice(0, limit),
         restTotal: queue.rest.length,
         source: {
-          page: `/products/studio/queue?store=${storeId}`,
+          page: `/products/studio/queue?store=${encodeURIComponent(storeId)}`,
           computedAt: queue.computedAt,
           cache: "30 minutes",
         },
