@@ -5,7 +5,7 @@
 - **Task ID / wave / priority:** MKT-01 / waves 2–3 / P1
 - **Business problem and customer/management value:** Repeat purchasing is the cheapest growth available. LifeSupply.ca has 623 individual and 310 company customers with at least one repeat purchase pair of the same product, a median gap of 112 days, and 148 pairs due within 30 days of today (growth specialist, production read, December 9, 2026). Nobody can act on this because there is no cohort view, consent is unknown for every one of 74,597 customers, and half of recent sales are unlinked from a customer record. MKT-01 defines and shows the cohorts; MKT-02 drafts; MKT-03 (not authorised) would send.
 - **Success metric and baseline (source/date/confidence):** (1) A replenishment-due worklist and three lifecycle cohorts (active repeat, lapsing, lapsed) computed from the Order table through the sale rule, refreshed on sync; baseline none. (2) Consent coverage shown as a figure on the page: baseline 0% known (measured). (3) Cohort sizes after DAT-01a's customers re-sync compared with before: the 5,701 customers with purchases in 24 months (growth specialist) versus the lead's 7,271 order-based count including unsynced accounts is the gap DAT-01a closes.
-- **Task status:** IMPLEMENTED (PR #300, built by lifesupply-growth in its own worktree, reviewed GO, lead-verified; merge SHA recorded below once merged). Production figures become reliable after the customers full sync and the relink (owner actions). Eligible counts are 0 until a consent source exists.
+- **Task status:** IMPLEMENTED (PR #300, built by lifesupply-growth in its own worktree, reviewed GO, lead-verified, squash-merged `8edaf44`); DEPLOYED once Render health is confirmed (STATUS.md). Production figures become reliable after the customers full sync and the relink (owner actions). Eligible counts are 0 until a consent source exists.
 - **Owner / implementation agent / reviewer:** Lead / lifesupply-growth / lifesupply-release-review.
 - **Base SHA / branch / upstream PRs:** main `f799812`; branch `claude/90d-mkt-01-<slug>`; depends on DAT-01a PR.
 
@@ -39,7 +39,7 @@
 - Screenshot/log evidence (sanitize): cohort sizes only; no names or emails in any capture.
 - Independent reviewer findings: lifesupply-release-review, December 10, 2026 (read-only): GO; seed exclusion and a last-sync line applied before merge; owner items: consent source, GATE-08 should name `transactional` explicitly (casl-v1 case 6 would otherwise grant implied consent from purchase history to Mailchimp transactional contacts), DAT-POL-3 applied read-side here. Production plans (lead, read-only EXPLAIN, LifeSupply.ca): customers-with-sales 3.6 s cold, repeat purchases 4.0 s cold; one cold load per store per half hour; docs/44 §5.
 - Production/release change classification: class A.
-- PR link / head SHA / merge SHA: PR #300, head `57de028`; merge SHA in STATUS.md.
+- PR link / head SHA / merge SHA: PR #300, head `57de028`, squash-merged `8edaf44` on December 10, 2026.
 - Deployed host/SHA and exact authorization if applicable: Render auto-deploy from main.
 - KPI impact (observed / not yet measurable): not yet measurable.
 - Open defects and blockers: consent source; DAT-01a.
