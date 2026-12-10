@@ -135,6 +135,13 @@ export default async function OperationsPage({
               <AlertTriangle className="h-4 w-4" />
               Exception queue
             </Link>
+            <Link
+              href="/operations/service-exceptions"
+              className="inline-flex items-center gap-1 rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
+            >
+              <ClipboardList className="h-4 w-4" />
+              Service exceptions
+            </Link>
           </div>
         }
       />
