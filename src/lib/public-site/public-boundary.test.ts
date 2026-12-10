@@ -57,6 +57,8 @@ const PUBLIC_DIR = "src/components/public-site";
 const COMMAND_CENTER_MIGRATIONS_SINCE_WEBSITE_STAGES = new Set([
   // Order channel id from BigCommerce (90-day program DAT-01g, 2026-12-10).
   "20261210120000_order_channel_id",
+  // Orders by store and date for the per-store period figures (DAT-01h, 2026-12-10).
+  "20261210130000_orders_store_date_index",
   // Product Studio publishing to BigCommerce (product owner, 2026-10-22).
   "20261022120000_product_studio_publish",
   // Product Studio batches from the products list (product owner, 2026-10-26).
