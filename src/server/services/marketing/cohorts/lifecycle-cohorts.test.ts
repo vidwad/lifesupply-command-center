@@ -315,7 +315,11 @@ describe("query shape", () => {
     expect(text).toContain(`o.status NOT IN ('cancelled', 'refunded')`);
     expect(text).toContain(`o."paymentStatus" NOT IN ('failed', 'refunded')`);
     expect(text).toContain(`GROUP BY o."customerId" OFFSET 0 ) s`);
-    expect(text).toContain(`JOIN customers c ON c.id = s."customerId" AND c."deletedAt" IS NULL`);
+    expect(text).toContain(
+      `JOIN customers c ON c.id = s."customerId" AND c."deletedAt" IS NULL AND COALESCE(c."sourceSystem", '') <> 'seed'`,
+    );
+    // Seed rows never count, on either side (release review of PR #300).
+    expect(text).toContain(`AND COALESCE(o."sourceSystem", '') <> 'seed'`);
     expect(text).toContain(`LIMIT $3`);
     expect(query.values).toEqual(["store-1", since, COHORT_ROW_LIMIT]);
   });

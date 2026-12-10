@@ -18,12 +18,21 @@ import {
   type LifecycleCohort,
   type ReplenishmentWorklistEntry,
 } from "@/server/services/marketing/cohorts";
+import { getDataQualityScorecard } from "@/server/services/data-quality/scorecard";
 import { requirePermission } from "@/server/permissions";
 
 export const metadata = { title: "Lifecycle cohorts" };
 export const dynamic = "force-dynamic";
 
 type SearchParams = { store?: string };
+
+/** The sync runs shown as last-sync evidence, in display order. */
+const SYNC_TYPES = [
+  ["orders.full", "orders full"],
+  ["orders.incremental", "orders incremental"],
+  ["customers.full", "customers full"],
+  ["customers.incremental", "customers incremental"],
+] as const;
 
 const CONFIDENCE_VARIANT: Record<
   ReplenishmentWorklistEntry["confidence"],
@@ -151,6 +160,10 @@ export default async function LifecycleCohortsPage({
   const data = await getStoreLifecycleCohorts(store.id);
   const { worklist } = data;
   const cohortTotal = data.cohorts.reduce((n, c) => n + c.size, 0);
+  // Last-sync evidence (docs/45 §5.7) from the shared, read-only scorecard; cached 30 minutes.
+  const scorecard = await getDataQualityScorecard();
+  const lastRuns =
+    scorecard.stores.find((s) => s.storeId === store.id)?.freshness.lastSuccessfulRunByType ?? {};
 
   return (
     <div>
@@ -280,6 +293,16 @@ export default async function LifecycleCohortsPage({
           </CardContent>
         </Card>
 
+        <p className="text-xs text-muted-foreground" data-testid="cohorts-freshness">
+          Last successful sync runs for {store.name}:{" "}
+          {SYNC_TYPES.map(([type, label], i) => (
+            <span key={type} className="tabular-nums">
+              {i > 0 && "; "}
+              {label} {lastRuns[type] ? formatDateTime(lastRuns[type]) : "never"}
+            </span>
+          ))}
+          .
+        </p>
         <p className="text-xs text-muted-foreground" data-testid="cohorts-stamp">
           Computed {formatDateTime(data.computedAt)}; refreshed every 30 minutes. Dates are UTC
           until DAT-POL-5. Orders count as sales under the shared sale rule; the window is the last{" "}

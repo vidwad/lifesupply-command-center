@@ -180,6 +180,8 @@ describe("query shape", () => {
     const text = flat(query.text);
     expect(text).toContain(`WHERE o."storeId" = $1 AND o."orderDate" >= $2`);
     expect(text).toContain(`AND o."customerId" IS NOT NULL AND i."productId" IS NOT NULL`);
+    // Seed rows never count (release review of PR #300).
+    expect(text).toContain(`AND COALESCE(o."sourceSystem", '') <> 'seed'`);
     expect(text).toContain(`o.status NOT IN ('cancelled', 'refunded')`);
     expect(text).toContain(`o."paymentStatus" NOT IN ('failed', 'refunded')`);
     // Distinct purchases are fenced, counted per customer-product, and filtered before leaving.

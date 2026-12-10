@@ -376,12 +376,16 @@ export function cohortCustomersSql(args: {
       WHERE o."storeId" = ${args.storeId}
         AND o."orderDate" >= ${args.since}
         AND o."customerId" IS NOT NULL
+        AND COALESCE(o."sourceSystem", '') <> 'seed'
         AND o.status NOT IN (${literalList(NON_SALE_ORDER_STATUSES)})
         AND o."paymentStatus" NOT IN (${literalList(NON_SALE_PAYMENT_STATUSES)})
       GROUP BY o."customerId"
       OFFSET 0
     ) s
-    JOIN customers c ON c.id = s."customerId" AND c."deletedAt" IS NULL
+    JOIN customers c
+      ON c.id = s."customerId"
+     AND c."deletedAt" IS NULL
+     AND COALESCE(c."sourceSystem", '') <> 'seed'
     ORDER BY s."lastSaleAt" DESC, c.id
     LIMIT ${args.limit}
   `;

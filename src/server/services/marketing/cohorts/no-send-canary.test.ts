@@ -45,6 +45,7 @@ describe("MKT-01 no-send canary", () => {
     expect(page).toContain("await requirePermission(PERMISSIONS.MARKETING_VIEW);");
     expect(page).toContain('data-testid="consent-banner"');
     expect(page).toContain('data-testid="cohorts-stamp"');
+    expect(page).toContain('data-testid="cohorts-freshness"');
     expect(prose).toContain("UTC until DAT-POL-5");
     expect(prose).toContain("no send, export or sync exists on this page");
     expect(prose).toContain("refreshed every 30 minutes");
