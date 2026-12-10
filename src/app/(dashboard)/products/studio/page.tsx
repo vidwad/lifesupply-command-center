@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowLeft, LayoutGrid, List, Plus, Sparkles } from "lucide-react";
+import { ArrowLeft, LayoutGrid, List, ListOrdered, Plus, Sparkles } from "lucide-react";
 
 import { DataTable, TBody, TD, TH, THead, TR } from "@/components/data/DataTable";
 import { SortHeader } from "@/components/data/SortHeader";
@@ -155,6 +155,12 @@ export default async function ProductStudioPage({
                 </Link>
               </Button>
             </div>
+            {/* The read-only candidate queue (CAT-01a): a ranking, not a batch. */}
+            <Button asChild variant="outline">
+              <Link href="/products/studio/queue">
+                <ListOrdered /> Candidate queue
+              </Link>
+            </Button>
             <Button asChild>
               <Link href="/products/studio/new">
                 <Plus /> New project
