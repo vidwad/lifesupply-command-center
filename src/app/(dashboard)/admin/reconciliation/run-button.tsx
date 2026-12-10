@@ -33,7 +33,11 @@ type State =
 /** "" means the worker's default window. */
 const LAST_30_DAYS = "";
 
-export function RunReconciliationButton({ now = new Date() }: { now?: Date }): React.JSX.Element {
+/**
+ * `now` comes from the server page so the month list is the same on the
+ * server render and at hydration, even across a month boundary.
+ */
+export function RunReconciliationButton({ now }: { now: Date }): React.JSX.Element {
   const [state, setState] = useState<State>({ kind: "idle" });
   const [month, setMonth] = useState<string>(LAST_30_DAYS);
   const router = useRouter();
