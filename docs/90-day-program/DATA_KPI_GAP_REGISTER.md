@@ -33,7 +33,7 @@ Vocabulary: **Measured** (read from a source system record), **Estimated** (deri
 5. **Tax-inclusive subtotal mislabelled.** `getSalesOverview.productRevenue` is documented as excluding tax and compared against `lineRevenue` (ex tax); the comparison is not like for like. **Fixed in PR #296 (DAT-01f):** `productRevenueIncTax`, `lineRevenueIncTax` and `headerLineGapIncTax` over orders with lines.
 6. **Cost sentinel.** `order-item-mapper.ts` writes `unitCost = 0` when BigCommerce sends a zero cost price; only a `> 0` guard is correct.
 7. **No scheduled BigCommerce sync.** Every `bc/sync.*` Inngest function is event-triggered only; the only crons are the delay sweep and audit retention.
-8. **Orders do not record their channel.** `order-mapper.ts` stores no `channel_id`, so an order placed on a future Catalyst prelaunch channel would enter sales undistinguished from channel 1. Channel capture and a sale-rule policy for test channels must land before any test order (COM-03). Release reviewer finding, December 9, 2026.
+8. **Orders do not record their channel.** `order-mapper.ts` stores no `channel_id`, so an order placed on a future Catalyst prelaunch channel would enter sales undistinguished from channel 1. Channel capture and a sale-rule policy for test channels must land before any test order (COM-03). Release reviewer finding, December 9, 2026. **Capture built in PR #297 (DAT-01g):** `Order.channelId`, written by the sync and by `pnpm orders:backfill-channel` from the stored payload; production read December 10: every order on both stores is channel 1. The policy is DAT-POL-8.
 9. **Seed website metrics are indistinguishable by source.** `WebsiteMetric.sourceSystem` defaults to `ga4`, so the 60 seed rows must be identified by date range or import id, not by source. Release reviewer finding.
 
 ## 3. Owner decisions (DAT-POL), each with the lead's recommendation
@@ -47,6 +47,7 @@ Vocabulary: **Measured** (read from a source system record), **Estimated** (deri
 | DAT-POL-5 | Reporting timezone (UTC vs America/Toronto) and currency statement for the pack | America/Toronto store-local months, CAD, stated on every page of the pack | RPT-01a |
 | DAT-POL-6 | Cost source for margin: supplier price lists, QuickBooks COGS, or a controlled CSV upload | Decide before PRC-01; no backfill can create costs that were never captured | PRC-01 |
 | DAT-POL-7 | GA4 service-account credentials and property ids; whether Balkowitsch gets a `Store` row now | Provide GA4 read-only credentials for ANL-01; create the Balkowitsch `Store` row only when its sync is in scope | ANL-01 |
+| DAT-POL-8 (docs/42 D-4) | Orders from channels other than the storefront: how the sale rule and every order-derived figure treat an order placed on a Catalyst prelaunch (test) channel | Each store names its live channels (an allow-list; channel 1 today); orders from any other channel are excluded from every order-derived figure and shown on the data-quality scorecard as their own row, so a test order is visible but never a sale. Decide before the first COM-03 test order; the column exists (DAT-01g) and no rule reads it yet | COM-03, DAT-01d, RPT-01 |
 
 ## 4. Reuse, not rebuild
 
