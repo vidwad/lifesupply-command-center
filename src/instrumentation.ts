@@ -29,12 +29,15 @@ export async function register(): Promise<void> {
     const { warmOpenExceptionCount } = await import("@/server/services/orders/open-exceptions");
     const { warmDashboard } = await import("@/server/services/dashboard");
     const { warmProductSales } = await import("@/server/services/products/performance");
+    const { warmDataQualityScorecard } = await import("@/server/services/data-quality/scorecard");
     void (async () => {
       await warmProductPopulation();
       await warmCustomerCount();
       await warmOpenExceptionCount();
       await warmDashboard();
       await warmProductSales();
+      // Admin-only and the least visited, so last (DAT-01b).
+      await warmDataQualityScorecard();
     })();
   }
 }

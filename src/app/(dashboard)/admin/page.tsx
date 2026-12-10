@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {
   Building2,
+  ClipboardCheck,
   Flag,
   Key,
   Scale,
@@ -77,6 +78,14 @@ const TILES: AdminTile[] = [
     title: "Reconciliation",
     description: "Command Center totals vs BigCommerce source totals, by store.",
     icon: Scale,
+    permission: PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS,
+  },
+  {
+    href: "/admin/data-quality",
+    title: "Data quality",
+    description:
+      "Completeness and freshness of synced orders, customers, lines and costs, by store and month.",
+    icon: ClipboardCheck,
     permission: PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS,
   },
   {

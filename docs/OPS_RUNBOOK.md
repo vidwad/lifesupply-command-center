@@ -165,6 +165,18 @@ catalogue (`retirementNote` says which). The incremental walk never retires,
 so run a full walk from the Products page when listings have been deleted in
 BigCommerce. See docs/27 §5.5.1.
 
+**Data quality (DAT-01b, December 9, 2026):** **Admin → Data quality**
+(`ADMIN_MANAGE_INTEGRATIONS`) shows, per store and UTC month for the last six
+months, how many orders count as sales under the sale rule, what share of them
+have a customer and lines, what share of lines link to a product and a variant
+and carry a cost above zero, and how many orders BigCommerce holds as Awaiting
+Payment, Disputed or Incomplete; above each store, when each sync type last
+succeeded, and at the top the orders stored without a customer and how many the
+relink job could link now. Read-only. The figures are shared through one
+30-minute cache, warmed as the web process starts, so a sync or relink shows up
+within half an hour; nothing on the page runs a query per visitor. Months stay
+UTC until DAT-POL-5 is decided.
+
 **Reconciliation (Phase 3E):** **Admin → Reconciliation** compares Command
 Center totals against BigCommerce source totals per store — lifetime counts
 (customers, orders, products — three cheap count calls) plus a 30-day range
