@@ -166,7 +166,7 @@ function WorklistRow({
             >
               <ClipboardList className="h-3 w-3" aria-hidden /> Open task
             </Link>
-            {canUpdateTasks && (
+            {canUpdateTasks && entry.openTaskSourceType === "service_exception" && (
               <RecordResolutionForm
                 taskId={entry.openTaskId}
                 orderId={entry.orderId}

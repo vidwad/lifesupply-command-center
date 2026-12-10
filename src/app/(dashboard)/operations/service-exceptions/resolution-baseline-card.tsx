@@ -106,7 +106,8 @@ export function ResolutionBaselineCard({
       <CardHeader className="pb-3">
         <CardTitle className="text-base">Resolution baseline</CardTitle>
         <CardDescription className="text-xs">
-          Service-exception tasks per UTC week over the last {RESOLUTION_METRICS_WEEKS} weeks:
+          Service-exception tasks per UTC week over the last {RESOLUTION_METRICS_WEEKS}
+          {" weeks: "}
           created, resolved, hours from creation to completion (median and p90 of the week&apos;s
           resolved tasks), still open at the week&apos;s end, and the share of new tasks whose order
           had one before.

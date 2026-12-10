@@ -36,7 +36,7 @@ export function RecordResolutionForm({
 
   if (state?.ok) {
     return (
-      <p className="text-[10px] text-success" role="status">
+      <p className="max-w-[16rem] whitespace-normal text-[10px] text-success" role="status">
         {state.ok}
       </p>
     );
@@ -93,7 +93,7 @@ export function RecordResolutionForm({
           {pending ? "Recording…" : "Complete task with this resolution"}
         </Button>
         {state?.error && (
-          <p className="text-[10px] text-destructive" role="alert">
+          <p className="max-w-[16rem] whitespace-normal text-[10px] text-destructive" role="alert">
             {state.error}
           </p>
         )}

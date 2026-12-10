@@ -26,15 +26,17 @@
  *   repeat      — a task created in the week whose order already had an
  *                 earlier service-exception task in the rows read.
  *
- * One statement, bounded by `createdAt` to the window and by a row limit,
- * joins each task to its order for the store. Tasks has no index on
- * `sourceType` or `createdAt`, so this is a scan of the tasks table (small
- * today); the lead's production EXPLAIN decides whether that holds. A task
- * created before the window and still open is not read and so not counted
- * in the backlog; none can exist until March 2027 and the module comment
- * is the record of that limit. The result is shared per store for thirty
- * minutes, served stale while the next load runs, marked stale when a
- * resolution is recorded, and not warmed at start.
+ * One statement joins each task to its order for the store and reads the
+ * tasks created in the window plus every task still in an active status,
+ * whatever its age, so the backlog and the open count stay true once the
+ * flow is older than twelve weeks (lead's decision, December 2026). It is
+ * read newest first under a row limit, so hitting the cap drops the oldest
+ * weeks, not the newest; the arithmetic sorts the rows oldest first again
+ * before the repeat detection. Tasks has no index on `sourceType` or
+ * `createdAt`, so this is a scan of the tasks table (13 rows on production
+ * on December 10, 2026; the lead's EXPLAIN measured 0.2 ms). The result is
+ * shared per store for thirty minutes, served stale while the next load
+ * runs, marked stale when a resolution is recorded, and not warmed at start.
  */
 import { Prisma } from "@prisma/client";
 
@@ -159,10 +161,16 @@ const round1 = (value: number | null): number | null =>
 
 const hoursBetween = (from: Date, to: Date): number => (to.getTime() - from.getTime()) / HOUR_MS;
 
+/** The statuses the tasks service treats as active, as a quoted SQL list. Our own constants. */
+const ACTIVE_TASK_STATUS_LIST = Prisma.raw(
+  [...ACTIVE_TASK_STATUSES].map((status) => `'${status}'`).join(", "),
+);
+
 /**
- * The one statement: service-exception tasks created in the window, oldest
- * first, each with its order's store. The order join is a primary-key
- * lookup per task; no customer column is read.
+ * The one statement: service-exception tasks created in the window, plus
+ * any still active whatever their age, newest first under the limit, each
+ * with its order's store. The order join is a primary-key lookup per task;
+ * no customer column is read.
  */
 export function resolutionTasksSql(args: {
   since: Date;
@@ -182,11 +190,18 @@ export function resolutionTasksSql(args: {
     JOIN orders o ON o.id = t."relatedEntityId"
     WHERE t."sourceType" = 'service_exception'
       AND t."relatedEntityType" = 'Order'
-      AND t."createdAt" >= ${args.since}
+      AND (t."createdAt" >= ${args.since} OR t.status IN (${ACTIVE_TASK_STATUS_LIST}))
       ${args.storeId ? Prisma.sql`AND o."storeId" = ${args.storeId}` : Prisma.empty}
-    ORDER BY t."createdAt" ASC, t.id ASC
+    ORDER BY t."createdAt" DESC, t.id DESC
     LIMIT ${args.limit}
   `;
+}
+
+/** Pure: the rows oldest first, whatever order they arrived in. */
+function oldestFirst(rows: readonly ResolutionTaskRow[]): ResolutionTaskRow[] {
+  return [...rows].sort(
+    (a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id),
+  );
 }
 
 type Week = { start: Date; end: Date };
@@ -280,10 +295,12 @@ export function assembleResolutionMetrics(args: {
   rowLimit: number;
 }): ResolutionMetrics {
   const weeks = weekBuckets(args.windowStart, args.now);
-  const total = computeStoreMetrics({ storeId: "all", rows: args.rows, weeks, now: args.now });
+  // The statement reads newest first so the cap drops old weeks; the arithmetic wants oldest first.
+  const rows = oldestFirst(args.rows);
+  const total = computeStoreMetrics({ storeId: "all", rows, weeks, now: args.now });
 
   const byStore = new Map<string, ResolutionTaskRow[]>();
-  for (const row of args.rows) {
+  for (const row of rows) {
     const list = byStore.get(row.storeId);
     if (list) list.push(row);
     else byStore.set(row.storeId, [row]);

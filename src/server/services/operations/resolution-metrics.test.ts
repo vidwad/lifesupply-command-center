@@ -272,22 +272,63 @@ describe("assembleResolutionMetrics", () => {
     });
     expect(metrics.total.summary.medianHours).toBe(1.3);
   });
+
+  it("sorts the rows oldest first before the repeat detection, whatever order the statement returned", () => {
+    // The statement returns newest first; the first task on o1 must still be the non-repeat.
+    const newestFirst = [
+      task("t3", "o1", "ca", "2026-12-09T08:00:00.000Z", null),
+      task("t2", "o2", "ca", "2026-12-08T09:00:00.000Z", null),
+      task("t1", "o1", "ca", "2026-11-30T08:00:00.000Z", 2),
+    ];
+    const metrics = assembleResolutionMetrics({
+      rows: newestFirst,
+      now: NOW,
+      windowStart,
+      storeId: null,
+      rowLimit: RESOLUTION_METRICS_ROW_LIMIT,
+    });
+    const nov30 = metrics.total.weeks.find((w) => w.weekStart === "2026-11-30")!;
+    const dec7 = metrics.total.weeks.find((w) => w.weekStart === "2026-12-07")!;
+    expect(nov30.repeatCreated).toBe(0);
+    expect(dec7.repeatCreated).toBe(1);
+    expect(metrics.total.summary.ordersWithRepeat).toBe(1);
+  });
+
+  it("counts an open task created before the window in every week's backlog", () => {
+    const rows = [task("t0", "o0", "ca", "2026-06-01T08:00:00.000Z", null)];
+    const metrics = assembleResolutionMetrics({
+      rows,
+      now: NOW,
+      windowStart,
+      storeId: null,
+      rowLimit: RESOLUTION_METRICS_ROW_LIMIT,
+    });
+    expect(metrics.total.weeks.every((w) => w.backlogAtWeekEnd === 1 && w.created === 0)).toBe(
+      true,
+    );
+    expect(metrics.total.summary.openNow).toBe(1);
+    expect(metrics.firstWeekWithData).toBeNull();
+  });
 });
 
 describe("resolutionTasksSql", () => {
   const since = new Date("2026-09-21T00:00:00.000Z");
 
-  it("is bounded by createdAt and a limit, filters to Assign-action tasks on orders, and reads no customer column", () => {
+  it("reads the window plus every still-active task, newest first under a limit, Assign-action tasks on orders only, and no customer column", () => {
     const sql = resolutionTasksSql({ since, storeId: null, limit: 5000 });
     const text = sql.text.replace(/\s+/g, " ");
     expect(text).toContain(`t."sourceType" = 'service_exception'`);
     expect(text).toContain(`t."relatedEntityType" = 'Order'`);
-    expect(text).toMatch(/t\."createdAt" >= \$1/);
+    // Pinned (lead's decision): an open task older than the window stays in the backlog.
+    expect(text).toContain(
+      `AND (t."createdAt" >= $1 OR t.status IN ('open', 'in_progress', 'blocked', 'awaiting_approval'))`,
+    );
     expect(text).toMatch(/LIMIT \$2/);
     expect(sql.values).toEqual([since, 5000]);
     expect(text).toContain(`JOIN orders o ON o.id = t."relatedEntityId"`);
     expect(text).toContain(`t.metadata -> 'resolution' ->> 'code' AS "resolutionCode"`);
-    expect(text).toMatch(/ORDER BY t\."createdAt" ASC, t\.id ASC/);
+    // Newest first, so hitting the cap drops the oldest weeks, not the newest.
+    expect(text).toMatch(/ORDER BY t\."createdAt" DESC, t\.id DESC/);
     expect(text).not.toMatch(
       /customers|"customerId"|email|firstName|lastName|billing|title|description/,
     );

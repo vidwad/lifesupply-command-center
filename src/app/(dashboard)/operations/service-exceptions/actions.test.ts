@@ -65,6 +65,7 @@ const ENTRY: ServiceExceptionEntry = {
   primaryKind: "delayed",
   nextAction: "contact supplier",
   openTaskId: null,
+  openTaskSourceType: null,
   taskCount: 0,
   exceptionCount: 0,
   repeatContact: false,

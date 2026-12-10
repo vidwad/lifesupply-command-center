@@ -36,6 +36,7 @@ function row(overrides: Partial<ServiceExceptionOrderRow> = {}): ServiceExceptio
     shipments: null,
     taskCount: 0,
     openTaskId: null,
+    openTaskSourceType: null,
     exceptionCount: 0,
     ...overrides,
   };
@@ -275,12 +276,31 @@ describe("classifyServiceException — delayed, aged, exception, supplier, payme
 });
 
 describe("classifyServiceException — repeat contact and tasks", () => {
-  it("a task ever raised on the order marks it a repeat contact", () => {
-    const entry = classifyServiceException(
+  it("a closed task on the order marks it a repeat contact; its own open task alone does not", () => {
+    const closed = classifyServiceException(
       row({ orderDate: daysAgo(8), taskCount: 1, openTaskId: null }),
       NOW,
     );
-    expect(entry).toMatchObject({ repeatContact: true, openTaskId: null, taskCount: 1 });
+    expect(closed).toMatchObject({ repeatContact: true, openTaskId: null, taskCount: 1 });
+
+    // The one task is the open one Assign action just created: this case, not a previous one.
+    const ownOnly = classifyServiceException(
+      row({
+        orderDate: daysAgo(8),
+        taskCount: 1,
+        openTaskId: "task_1",
+        openTaskSourceType: "service_exception",
+      }),
+      NOW,
+    );
+    expect(ownOnly).toMatchObject({ repeatContact: false, openTaskId: "task_1", taskCount: 1 });
+
+    // An open task plus an earlier one: someone has been here before.
+    const openPlusEarlier = classifyServiceException(
+      row({ orderDate: daysAgo(8), taskCount: 2, openTaskId: "task_2" }),
+      NOW,
+    );
+    expect(openPlusEarlier).toMatchObject({ repeatContact: true, taskCount: 2 });
   });
 
   it("more than one exception on the order marks it a repeat contact; one does not", () => {
@@ -298,13 +318,24 @@ describe("classifyServiceException — repeat contact and tasks", () => {
     ).toMatchObject({ repeatContact: true });
   });
 
-  it("the open task id is carried through for the link", () => {
+  it("the open task id and its source are carried through for the link and the resolution form", () => {
     expect(
       classifyServiceException(
         row({ orderDate: daysAgo(8), taskCount: 2, openTaskId: "task_9" }),
         NOW,
       ),
-    ).toMatchObject({ openTaskId: "task_9" });
+    ).toMatchObject({ openTaskId: "task_9", openTaskSourceType: null });
+    expect(
+      classifyServiceException(
+        row({
+          orderDate: daysAgo(8),
+          taskCount: 1,
+          openTaskId: "task_9",
+          openTaskSourceType: "manual",
+        }),
+        NOW,
+      ),
+    ).toMatchObject({ openTaskId: "task_9", openTaskSourceType: "manual", repeatContact: false });
   });
 
   it("the entry carries no customer field", () => {
@@ -377,7 +408,8 @@ describe("assembleServiceExceptionWorklist", () => {
       "complete review": 0,
       "resolve exception": 1,
     });
-    expect(worklist.counts.repeatContact).toBe(2);
+    // delayed_long has a closed task; flagged's only task is its own open one, so it is not a repeat.
+    expect(worklist.counts.repeatContact).toBe(1);
     expect(worklist.counts.withOpenTask).toBe(1);
     expect(worklist.counts.nonSale).toBe(1);
   });
@@ -420,6 +452,18 @@ describe("serviceExceptionOrdersSql", () => {
     );
     expect(sql.text).toMatch(/ORDER BY o\."orderDate" ASC, o\.id ASC/);
     expect(sql.text).not.toMatch(/customers|"customerId"|email|firstName|lastName|billing/);
+  });
+
+  it("picks the newest active service-exception task, else the newest active task, with its source", () => {
+    const text = serviceExceptionOrdersSql({ since, storeId: null, limit: 500 }).text.replace(
+      /\s+/g,
+      " ",
+    );
+    expect(text).toContain(`SELECT y.id AS "openTaskId", y."sourceType" AS "openTaskSourceType"`);
+    expect(text).toContain(
+      `y.status IN ('open', 'in_progress', 'blocked', 'awaiting_approval') ORDER BY (y."sourceType" = 'service_exception') DESC NULLS LAST, y."createdAt" DESC LIMIT 1`,
+    );
+    expect(text).toContain(`ot."openTaskId", ot."openTaskSourceType"`);
   });
 
   it("scopes to a store when asked", () => {

@@ -1,7 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, TaskStatus } from "@prisma/client";
 
 import { PERMISSIONS } from "@/lib/permissions";
 import { writeAudit } from "@/server/audit";
@@ -34,11 +34,14 @@ const HOUR_MS = 60 * 60 * 1000;
  * Behind tasks.update, the permission the Tasks page uses to change a status.
  * The task is re-read and must be open, created by Assign action
  * (sourceType `service_exception`) and linked to the order on the form; the
- * code and note go into the task's metadata, then the tasks service
- * completes it (setting `completedAt` and writing its own `task.status_change`
- * audit row), and this action records `operations.service_exception.resolved`.
- * Nothing is sent to the customer and the order record is not changed: if the
- * order still meets a delay rule it stays on the worklist for a fresh action.
+ * code and note go into the task's metadata by a conditional update that
+ * only touches a still-active task (so two submissions cannot both record),
+ * then the tasks service completes it (setting `completedAt` and writing its
+ * own `task.status_change` audit row), and this action records
+ * `operations.service_exception.resolved`. If the completion fails the code
+ * is taken off again, so no active task keeps a stale resolution. Nothing is
+ * sent to the customer and the order record is not changed: if the order
+ * still meets a delay rule it stays on the worklist for a fresh action.
  */
 export async function recordServiceResolution(
   _prev: RecordResolutionState,
@@ -93,10 +96,15 @@ export async function recordServiceResolution(
       ? (task.metadata as Prisma.JsonObject)
       : {};
 
+  const stillActive = { id: task.id, status: { in: [...ACTIVE_TASK_STATUSES] as TaskStatus[] } };
+
+  // The code goes in first, and only onto a task that is still active, so a
+  // completed service-exception task always carries one and a second
+  // submission (or another operator) finds nothing to update.
+  let marked: number;
   try {
-    // The code goes in first, so a completed service-exception task always carries one.
-    await prisma.task.update({
-      where: { id: task.id },
+    const result = await prisma.task.updateMany({
+      where: stillActive,
       data: {
         metadata: {
           ...existingMetadata,
@@ -104,6 +112,17 @@ export async function recordServiceResolution(
         } as Prisma.InputJsonValue,
       },
     });
+    marked = result.count;
+  } catch (err) {
+    logger.error(
+      { err, taskId: task.id, orderId, code: resolution.code },
+      "service_exception.resolution_failed",
+    );
+    return { error: "Could not record the resolution." };
+  }
+  if (marked === 0) return { error: "This task was already resolved." };
+
+  try {
     await updateTaskStatus({ taskId: task.id, status: "completed", actorUserId: actor.id });
   } catch (err) {
     // The cause goes to the server log; the operator gets a plain sentence.
@@ -111,6 +130,18 @@ export async function recordServiceResolution(
       { err, taskId: task.id, orderId, code: resolution.code },
       "service_exception.resolution_failed",
     );
+    // Take the code off again while the task is still active, so it cannot carry a stale one.
+    try {
+      await prisma.task.updateMany({
+        where: stillActive,
+        data: { metadata: existingMetadata as Prisma.InputJsonValue },
+      });
+    } catch (undoErr) {
+      logger.error(
+        { err: undoErr, taskId: task.id, orderId },
+        "service_exception.resolution_undo_failed",
+      );
+    }
     return { error: "Could not record the resolution." };
   }
 

@@ -129,8 +129,10 @@ export type ServiceExceptionOrderRow = {
   shipments: ServiceExceptionShipment[] | null;
   /** Tasks ever linked to the order, any status. */
   taskCount: number;
-  /** The newest active task linked to the order, if any. */
+  /** The newest active service-exception task on the order, else the newest active task of any kind. */
   openTaskId: string | null;
+  /** That task's sourceType (`service_exception` for one Assign action created), or null. */
+  openTaskSourceType: string | null;
   /** Exception rows ever raised on the order, any state. */
   exceptionCount: number;
 };
@@ -163,9 +165,11 @@ export type ServiceExceptionEntry = {
   primaryKind: ServiceExceptionKind;
   nextAction: NextAction;
   openTaskId: string | null;
+  /** `service_exception` when Assign action created the open task; the page offers Record resolution only then. */
+  openTaskSourceType: string | null;
   taskCount: number;
   exceptionCount: number;
-  /** A task was ever raised, or more than one exception: someone has been here before. */
+  /** A task other than the open one was raised, or more than one exception: someone has been here before. */
   repeatContact: boolean;
 };
 
@@ -232,7 +236,8 @@ export function serviceExceptionOrdersSql(
       o.metadata -> 'bcRaw' ->> 'status_id' AS "bcStatusId",
       sh.shipments,
       t."taskCount",
-      t."openTaskId",
+      ot."openTaskId",
+      ot."openTaskSourceType",
       (SELECT count(*)::int FROM exceptions e
         WHERE e."entityType" = 'order' AND e."entityId" = o.id) AS "exceptionCount"
     FROM orders o
@@ -246,14 +251,17 @@ export function serviceExceptionOrdersSql(
       FROM order_shipments x WHERE x."orderId" = o.id
     ) sh ON true
     LEFT JOIN LATERAL (
-      SELECT
-        count(*)::int AS "taskCount",
-        (SELECT y.id FROM tasks y
-          WHERE y."relatedEntityType" = 'Order' AND y."relatedEntityId" = o.id
-            AND y.status IN (${literalList(ACTIVE_TASK_STATUSES)})
-          ORDER BY y."createdAt" DESC LIMIT 1) AS "openTaskId"
+      SELECT count(*)::int AS "taskCount"
       FROM tasks x WHERE x."relatedEntityType" = 'Order' AND x."relatedEntityId" = o.id
     ) t ON true
+    LEFT JOIN LATERAL (
+      SELECT y.id AS "openTaskId", y."sourceType" AS "openTaskSourceType"
+      FROM tasks y
+      WHERE y."relatedEntityType" = 'Order' AND y."relatedEntityId" = o.id
+        AND y.status IN (${literalList(ACTIVE_TASK_STATUSES)})
+      ORDER BY (y."sourceType" = 'service_exception') DESC NULLS LAST, y."createdAt" DESC
+      LIMIT 1
+    ) ot ON true
     WHERE ${where}
     ORDER BY o."orderDate" ASC, o.id ASC
     LIMIT ${limit}
@@ -378,9 +386,11 @@ export function classifyServiceException(
     primaryKind,
     nextAction,
     openTaskId: row.openTaskId,
+    openTaskSourceType: row.openTaskSourceType,
     taskCount: row.taskCount,
     exceptionCount: row.exceptionCount,
-    repeatContact: row.taskCount > 0 || row.exceptionCount > 1,
+    // The open task is this case's own; a repeat is a task besides it, or a second exception.
+    repeatContact: row.taskCount - (row.openTaskId ? 1 : 0) > 0 || row.exceptionCount > 1,
   };
 }
 

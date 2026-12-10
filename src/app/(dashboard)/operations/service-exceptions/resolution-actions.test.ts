@@ -2,15 +2,17 @@
  * OPS-01b "Record resolution": the second write path on the worklist, with
  * every module behind it mocked. Permission first; refusals for a bad code,
  * a long note, a missing task, a task of another order, a task not created
- * by Assign action and a task already closed; the metadata write before the
- * completion through the tasks service; the audit row; cache expiry; only a
- * plain sentence reaches the browser on failure.
+ * by Assign action and a task already closed; the conditional metadata write
+ * (active tasks only, so a second submission records nothing) before the
+ * completion through the tasks service; the undo when the completion fails;
+ * the audit row; cache expiry; only a plain sentence reaches the browser on
+ * failure.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const requirePermission = vi.fn();
 const findUnique = vi.fn();
-const update = vi.fn();
+const updateMany = vi.fn();
 const updateTaskStatus = vi.fn();
 const writeAudit = vi.fn();
 const revalidatePath = vi.fn();
@@ -22,11 +24,12 @@ vi.mock("@/server/permissions", () => ({
   requirePermission: (...args: unknown[]) => requirePermission(...args),
 }));
 vi.mock("@/server/audit", () => ({ writeAudit: (...args: unknown[]) => writeAudit(...args) }));
+vi.mock("@/server/logger", () => ({ logger: { error: vi.fn() } }));
 vi.mock("@/server/db/client", () => ({
   prisma: {
     task: {
       findUnique: (...args: unknown[]) => findUnique(...args),
-      update: (...args: unknown[]) => update(...args),
+      updateMany: (...args: unknown[]) => updateMany(...args),
     },
   },
 }));
@@ -54,6 +57,12 @@ const TASK = {
   metadata: { nextAction: "contact supplier", primaryKind: "delayed" },
 };
 
+/** The guard on every metadata write: the task by id, and only while still active. */
+const STILL_ACTIVE = {
+  id: "task_1",
+  status: { in: ["open", "in_progress", "blocked", "awaiting_approval"] },
+};
+
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
   for (const [key, value] of Object.entries(fields)) data.set(key, value);
@@ -67,12 +76,21 @@ const VALID = {
   note: " ref 4471 ",
 };
 
+/** The metadata the n-th updateMany call wrote. */
+function writtenMetadata(call: number): Record<string, unknown> {
+  const args = updateMany.mock.calls[call]?.[0] as
+    | { data: { metadata: Record<string, unknown> } }
+    | undefined;
+  if (!args) throw new Error(`updateMany call ${call} did not happen`);
+  return args.data.metadata;
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   vi.useRealTimers();
   requirePermission.mockResolvedValue(ACTOR);
   findUnique.mockResolvedValue(TASK);
-  update.mockResolvedValue({ id: "task_1" });
+  updateMany.mockResolvedValue({ count: 1 });
   updateTaskStatus.mockResolvedValue({ id: "task_1", status: "completed" });
   writeAudit.mockResolvedValue(undefined);
 });
@@ -85,7 +103,7 @@ describe("recordServiceResolution", () => {
     );
     expect(requirePermission).toHaveBeenCalledWith("tasks.update");
     expect(findUnique).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
     expect(updateTaskStatus).not.toHaveBeenCalled();
     expect(writeAudit).not.toHaveBeenCalled();
   });
@@ -104,7 +122,7 @@ describe("recordServiceResolution", () => {
       await recordServiceResolution(undefined, form({ ...VALID, note: "x".repeat(501) })),
     ).toEqual({ error: "The note is 501 characters; the limit is 500." });
     expect(findUnique).not.toHaveBeenCalled();
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
     expect(updateTaskStatus).not.toHaveBeenCalled();
   });
 
@@ -153,13 +171,13 @@ describe("recordServiceResolution", () => {
         metadata: true,
       },
     });
-    expect(update).not.toHaveBeenCalled();
+    expect(updateMany).not.toHaveBeenCalled();
     expect(updateTaskStatus).not.toHaveBeenCalled();
     expect(writeAudit).not.toHaveBeenCalled();
     expect(expireServiceExceptionWorklist).not.toHaveBeenCalled();
   });
 
-  it("stores the code and trimmed note in the task's metadata, completes it through the tasks service, then audits", async () => {
+  it("writes the code and trimmed note onto the still-active task, completes it through the tasks service, then audits", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-12-11T14:30:00.000Z"));
 
@@ -168,9 +186,9 @@ describe("recordServiceResolution", () => {
       ok: "Resolution recorded (supplier confirmed); the task is completed. The row leaves the worklist at its next refresh if the order no longer needs an action.",
     });
 
-    expect(update).toHaveBeenCalledTimes(1);
-    expect(update).toHaveBeenCalledWith({
-      where: { id: "task_1" },
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateMany).toHaveBeenCalledWith({
+      where: STILL_ACTIVE,
       data: {
         metadata: {
           nextAction: "contact supplier",
@@ -191,7 +209,7 @@ describe("recordServiceResolution", () => {
       actorUserId: "user_1",
     });
     // The code is written before the completion, so a completed task always carries one.
-    expect(update.mock.invocationCallOrder[0]).toBeLessThan(
+    expect(updateMany.mock.invocationCallOrder[0]).toBeLessThan(
       updateTaskStatus.mock.invocationCallOrder[0]!,
     );
 
@@ -218,19 +236,26 @@ describe("recordServiceResolution", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/operations/service-exceptions");
   });
 
+  it("refuses a second submission: when no active task took the code, nothing is completed or audited", async () => {
+    updateMany.mockResolvedValueOnce({ count: 0 });
+    const result = await recordServiceResolution(undefined, form(VALID));
+    expect(result).toEqual({ error: "This task was already resolved." });
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    expect(updateTaskStatus).not.toHaveBeenCalled();
+    expect(writeAudit).not.toHaveBeenCalled();
+    expect(expireServiceExceptionWorklist).not.toHaveBeenCalled();
+    expect(expireResolutionMetrics).not.toHaveBeenCalled();
+  });
+
   it("keeps a null note and tolerates metadata that is not an object", async () => {
     findUnique.mockResolvedValueOnce({ ...TASK, metadata: null });
     await recordServiceResolution(undefined, form({ ...VALID, code: "shipped", note: "" }));
-    const data = (update.mock.calls[0]![0] as { data: { metadata: Record<string, unknown> } }).data
-      .metadata;
-    expect(Object.keys(data)).toEqual(["resolution"]);
-    expect(data.resolution).toMatchObject({ code: "shipped", note: null });
+    expect(Object.keys(writtenMetadata(0))).toEqual(["resolution"]);
+    expect(writtenMetadata(0).resolution).toMatchObject({ code: "shipped", note: null });
 
     findUnique.mockResolvedValueOnce({ ...TASK, metadata: ["not", "an", "object"] });
     await recordServiceResolution(undefined, form({ ...VALID, code: "shipped", note: "" }));
-    const second = (update.mock.calls[1]![0] as { data: { metadata: Record<string, unknown> } })
-      .data.metadata;
-    expect(Object.keys(second)).toEqual(["resolution"]);
+    expect(Object.keys(writtenMetadata(1))).toEqual(["resolution"]);
   });
 
   it('requires a note when the code is "other"', async () => {
@@ -242,20 +267,44 @@ describe("recordServiceResolution", () => {
     expect(findUnique).not.toHaveBeenCalled();
   });
 
-  it("hides a database error behind a plain sentence and audits nothing", async () => {
-    update.mockRejectedValueOnce(new Error("connect ECONNREFUSED 10.0.0.5:5432"));
+  it("hides a failed metadata write behind a plain sentence and completes nothing", async () => {
+    updateMany.mockRejectedValueOnce(new Error("connect ECONNREFUSED 10.0.0.5:5432"));
     const result = await recordServiceResolution(undefined, form(VALID));
     expect(result).toEqual({ error: "Could not record the resolution." });
     expect(JSON.stringify(result)).not.toContain("ECONNREFUSED");
+    expect(updateMany).toHaveBeenCalledTimes(1);
     expect(updateTaskStatus).not.toHaveBeenCalled();
     expect(writeAudit).not.toHaveBeenCalled();
     expect(expireServiceExceptionWorklist).not.toHaveBeenCalled();
     expect(expireResolutionMetrics).not.toHaveBeenCalled();
+  });
 
+  it("takes the code off the still-active task again when the completion fails, and audits nothing", async () => {
     updateTaskStatus.mockRejectedValueOnce(new Error("Task not found"));
-    expect(await recordServiceResolution(undefined, form(VALID))).toEqual({
-      error: "Could not record the resolution.",
+    const result = await recordServiceResolution(undefined, form(VALID));
+    expect(result).toEqual({ error: "Could not record the resolution." });
+
+    expect(updateMany).toHaveBeenCalledTimes(2);
+    expect(writtenMetadata(0)).toHaveProperty("resolution");
+    // The undo restores the metadata as it was, and only while the task is still active.
+    expect(updateMany.mock.calls[1]![0]).toEqual({
+      where: STILL_ACTIVE,
+      data: { metadata: { nextAction: "contact supplier", primaryKind: "delayed" } },
     });
+    expect(writtenMetadata(1)).not.toHaveProperty("resolution");
+    expect(writeAudit).not.toHaveBeenCalled();
+    expect(expireServiceExceptionWorklist).not.toHaveBeenCalled();
+    expect(expireResolutionMetrics).not.toHaveBeenCalled();
+  });
+
+  it("still returns the plain sentence when the undo itself fails", async () => {
+    updateTaskStatus.mockRejectedValueOnce(new Error("Task not found"));
+    updateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error("connection reset"));
+    const result = await recordServiceResolution(undefined, form(VALID));
+    expect(result).toEqual({ error: "Could not record the resolution." });
+    expect(JSON.stringify(result)).not.toContain("connection reset");
     expect(writeAudit).not.toHaveBeenCalled();
   });
 });

@@ -108,11 +108,15 @@ describe("OPS-01a no-send canary", () => {
     expect(actions).toContain('task.sourceType !== "service_exception"');
     expect(actions).toContain("task.relatedEntityId !== orderId");
     expect(actions).toContain("ACTIVE_TASK_STATUSES.has(task.status)");
-    // The prisma calls are the re-read and the metadata write; the completion is the service's.
+    // The prisma calls are the re-read, the conditional metadata write and its undo; the completion is the service's.
     expect(actions.match(/prisma\.\w+\.\w+\(/g)).toEqual([
       "prisma.task.findUnique(",
-      "prisma.task.update(",
+      "prisma.task.updateMany(",
+      "prisma.task.updateMany(",
     ]);
+    expect(actions).toContain(
+      'if (marked === 0) return { error: "This task was already resolved." };',
+    );
     expect(actions).toMatch(/status: "completed"/);
     expect(actions).not.toMatch(/prisma\.order\./);
     expect(actions).not.toMatch(/err instanceof Error \? err\.message/);
@@ -163,6 +167,8 @@ describe("OPS-01a no-send canary", () => {
     expect(page).toContain("await requirePermission(PERMISSIONS.DASHBOARD_OPERATIONS_VIEW);");
     expect(page).toContain("userHasPermission(user, PERMISSIONS.TASKS_CREATE)");
     expect(page).toContain("userHasPermission(user, PERMISSIONS.TASKS_UPDATE)");
+    // Record resolution is offered only for the task Assign action created; a manual task keeps the link alone.
+    expect(page).toContain('entry.openTaskSourceType === "service_exception"');
     expect(page).toContain('data-testid="service-exceptions-stamp"');
     expect(page).toContain('data-testid="service-exceptions-summary"');
     expect(prose).toContain("refreshed every 30 minutes");
