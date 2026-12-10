@@ -654,9 +654,9 @@ How they run:
   with no actor, and every run writes its own `sync.bigcommerce.<entity>.incremental`
   outcome row, failed runs included.
 - The orders cron first waits for any customers run still marked running,
-  checking every 10 minutes up to an hour, because the orders run reads its
+  checking every 10 minutes for up to 50 minutes, because the orders run reads its
   customer map once at its start. If it gave up waiting, the audit row's
-  `note` says so; the orders stored meanwhile without a customer need
+  `note` says "gave up"; the orders stored meanwhile without a customer need
   `pnpm orders:relink-customers`.
 - The crons never retry; the next night is the retry. An event that fails to
   send closes its sync-log row as `failed` rather than leaving it running.
@@ -668,8 +668,8 @@ advance that entity's watermark, so the next night's window grows until a run
 succeeds.
 
 Before merging a migration that touches the sync tables, pause the three
-functions, or merge outside 06:30 to 08:45 UTC, so no nightly run meets a
-half-applied schema (see "Store-scoped keys" below for the rule).
+functions, or merge outside 06:30 to 09:30 UTC, so no nightly run meets a
+half-applied schema (see "Store-scoped keys" above for the rule).
 
 To stop them, pause the three functions in the Inngest dashboard (Functions →
 Pause). A pause takes effect at once and stays until someone resumes the

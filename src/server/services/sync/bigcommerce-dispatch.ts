@@ -182,14 +182,16 @@ export async function dispatchBigCommerceSync(args: {
     } catch (err) {
       // No event, no run: close the row so it never sits in `running` and
       // blocks the nightly guard for six hours.
-      await prisma.integrationSyncLog.update({
-        where: { id: syncLog.id },
-        data: {
-          status: SyncStatus.failed,
-          completedAt: new Date(),
-          errorSummary: `Event not sent: ${err instanceof Error ? err.message : String(err)}`,
-        },
-      });
+      await prisma.integrationSyncLog
+        .update({
+          where: { id: syncLog.id },
+          data: {
+            status: SyncStatus.failed,
+            completedAt: new Date(),
+            errorSummary: `Event not sent: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        })
+        .catch(() => undefined); // the send error is the one to report
       throw err;
     }
 

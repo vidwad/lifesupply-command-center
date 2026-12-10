@@ -49,14 +49,21 @@ export const nightlyOrdersIncremental = inngest.createFunction(
     retries: 0,
   },
   async ({ step }) => {
-    let waited = 0;
-    for (let check = 0; check < ORDERS_WAIT_FOR_CUSTOMERS.checks; check++) {
+    const { checks, intervalMinutes } = ORDERS_WAIT_FOR_CUSTOMERS;
+    let note: string | null = null;
+    for (let check = 0; check < checks; check++) {
       const busy = await step.run(`customers-running-${check}`, () => customersRunStillRunning());
-      if (!busy) break;
-      await step.sleep(`wait-customers-${check}`, `${ORDERS_WAIT_FOR_CUSTOMERS.intervalMinutes}m`);
-      waited += ORDERS_WAIT_FOR_CUSTOMERS.intervalMinutes;
+      if (!busy) {
+        if (check > 0)
+          note = `waited ${check * intervalMinutes} minutes for tonight's customers run`;
+        break;
+      }
+      if (check === checks - 1) {
+        note = `gave up after ${check * intervalMinutes} minutes; a customers run is still running`;
+        break;
+      }
+      await step.sleep(`wait-customers-${check}`, `${intervalMinutes}m`);
     }
-    const note = waited === 0 ? null : `waited ${waited} minutes for tonight's customers run`;
     return step.run("dispatch", () => dispatchScheduledIncremental("orders", new Date(), note));
   },
 );
