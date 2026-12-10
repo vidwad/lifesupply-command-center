@@ -22,8 +22,9 @@
  *
  * Cancelled, refunded, delivered and completed orders are never listed
  * unless flagged. A BigCommerce "Incomplete" checkout (status_id 0) is an
- * abandoned cart, not a service case, and is left out unless flagged
- * (docs/42 records the open decision on those rows). Awaiting-payment orders
+ * abandoned cart, not a service case, and is left out unless flagged, both
+ * in the statement (so carts cannot fill the LIMIT ahead of real cases) and
+ * again in code (docs/42 records the open decision on those rows). Awaiting-payment orders
  * are not sales under the sale rule's payment axis only when the payment
  * failed; `isSale` carries the rule's answer so the page can say so.
  *
@@ -208,6 +209,10 @@ export function serviceExceptionOrdersSql(
       AND (
         o.status IN (${literalList(ACTIVE_ORDER_STATUSES)})
         OR o."exceptionStatus" IN ('flagged', 'in_review')
+      )
+      AND NOT (
+        (o.metadata -> 'bcRaw' ->> 'status_id') = '0'
+        AND o."exceptionStatus" NOT IN ('flagged', 'in_review')
       )`;
   const limit = "orderId" in args ? 1 : args.limit;
   return Prisma.sql`

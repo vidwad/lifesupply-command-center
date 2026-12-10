@@ -137,11 +137,27 @@ const OUTSTANDING_BY_ACTION: Record<NextAction, (input: DraftInput) => string> =
     "Our team is looking into this order. We will send a further update once we know more.",
 };
 
+/**
+ * Which template a record gets. A payment that failed (a dispute, a declined
+ * card on an order still open) is the team's to review, not the customer's
+ * to arrange, so it takes the review wording rather than "nothing more is
+ * needed"; the next action on the worklist stays "review payment".
+ */
+export function draftTemplateFor(
+  input: Pick<DraftInput, "nextAction" | "paymentStatus">,
+): NextAction {
+  if (input.nextAction === "review payment" && input.paymentStatus === "failed") {
+    return "complete review";
+  }
+  return input.nextAction;
+}
+
 /** The draft for one order, from its record alone. */
 export function draftCustomerUpdate(input: DraftInput): CustomerUpdateDraft {
   const orderDate = toDate(input.orderDate);
   const recordAsOf = toDate(input.recordAsOf);
   const statusWords = STATUS_WORDING[input.status] ?? input.status.replace(/_/g, " ");
+  const template = draftTemplateFor(input);
 
   const facts: DraftFact[] = [
     { field: "orders.orderNumber", label: "Order number", value: input.orderNumber, at: null },
@@ -164,7 +180,7 @@ export function draftCustomerUpdate(input: DraftInput): CustomerUpdateDraft {
       at: recordAsOf.toISOString(),
     },
   ];
-  if (input.nextAction === "review payment") {
+  if (template === "review payment") {
     facts.push({
       field: "orders.paymentStatus",
       label: "Payment status",
@@ -205,13 +221,13 @@ export function draftCustomerUpdate(input: DraftInput): CustomerUpdateDraft {
     `Hello,`,
     `This is an update on your ${input.storeName} order ${input.orderNumber}, placed on ${utcDay(orderDate)}. As of ${utcMinute(recordAsOf)} our records show it as ${statusWords}.`,
     ...(shipmentLines.length > 0 ? [shipmentLines.join(" ")] : []),
-    OUTSTANDING_BY_ACTION[input.nextAction](input),
+    OUTSTANDING_BY_ACTION[template](input),
     `Thank you for your patience.`,
     input.storeName,
   ];
 
   return {
-    template: input.nextAction,
+    template,
     subject: `Update on your order ${input.orderNumber}`,
     body: paragraphs.join("\n\n"),
     facts,

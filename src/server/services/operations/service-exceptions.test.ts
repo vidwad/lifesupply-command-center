@@ -414,6 +414,10 @@ describe("serviceExceptionOrdersSql", () => {
       "o.status IN ('received', 'processing', 'awaiting_supplier', 'in_supplier_queue', 'awaiting_human_review', 'shipped')",
     );
     expect(sql.text).toContain(`o."exceptionStatus" IN ('flagged', 'in_review')`);
+    // Incomplete checkouts are active by status; without this they could fill the LIMIT.
+    expect(sql.text.replace(/\s+/g, " ")).toContain(
+      `AND NOT ( (o.metadata -> 'bcRaw' ->> 'status_id') = '0' AND o."exceptionStatus" NOT IN ('flagged', 'in_review') )`,
+    );
     expect(sql.text).toMatch(/ORDER BY o\."orderDate" ASC, o\.id ASC/);
     expect(sql.text).not.toMatch(/customers|"customerId"|email|firstName|lastName|billing/);
   });

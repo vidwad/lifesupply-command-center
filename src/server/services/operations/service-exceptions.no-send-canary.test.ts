@@ -54,8 +54,9 @@ describe("OPS-01a no-send canary", () => {
     expect(text).not.toMatch(/customerName|firstName|lastName|email|phone|address/i);
   });
 
-  it("the page directory holds the page, one server action and the client row tools", () => {
+  it("the page directory holds the page, one server action with its test, and the client row tools", () => {
     expect(readdirSync(join(ROOT, PAGE_DIR)).sort()).toEqual([
+      "actions.test.ts",
       "actions.ts",
       "page.tsx",
       "row-tools.tsx",
@@ -72,6 +73,9 @@ describe("OPS-01a no-send canary", () => {
     expect(actions).toContain("await loadServiceExceptionEntry(orderId)");
     // The only prisma call is the duplicate check.
     expect(actions.match(/prisma\.\w+\.\w+\(/g)).toEqual(["prisma.task.findFirst("]);
+    // Only a validation message reaches the browser; other errors are generic.
+    expect(actions).toContain("err instanceof ZodError");
+    expect(actions).not.toMatch(/err instanceof Error \? err\.message/);
   });
 
   it("the client row tools copy to the clipboard and post only to the one action", () => {

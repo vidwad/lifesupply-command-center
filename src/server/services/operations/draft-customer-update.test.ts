@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   draftCustomerUpdate,
+  draftTemplateFor,
   findDraftViolations,
   FORBIDDEN_DRAFT_PATTERNS,
   utcDay,
@@ -139,6 +140,26 @@ describe("draftCustomerUpdate — content by template", () => {
     });
   });
 
+  it("a disputed order (payment failed) gets the review wording, never 'nothing more is needed'", () => {
+    const draft = draftCustomerUpdate(
+      input({
+        status: "awaiting_human_review",
+        paymentStatus: "failed",
+        nextAction: "review payment",
+        delayKind: "none",
+      }),
+    );
+    expect(draft.template).toBe("complete review");
+    expect(draft.body).toContain("our records show it as under review by our team");
+    expect(draft.body).toContain(
+      "Our team is reviewing the order before it is released for fulfilment.",
+    );
+    expect(draft.body).not.toContain("nothing more is needed");
+    expect(draft.body).not.toMatch(/payment/i);
+    expect(draft.facts.map((f) => f.field)).not.toContain("orders.paymentStatus");
+    expect(findDraftViolations(draft)).toEqual([]);
+  });
+
   it("confirm delivery quotes the shipment, carrier and tracking and no delivery date", () => {
     const draft = draftCustomerUpdate(FIXTURES["confirm delivery"]);
     expect(draft.body).toContain(
@@ -196,6 +217,20 @@ describe("draftCustomerUpdate — content by template", () => {
   it("falls back to the raw status when it has no wording", () => {
     const { body } = draftCustomerUpdate(input({ status: "some_new_status" }));
     expect(body).toContain("show it as some new status");
+  });
+});
+
+describe("draftTemplateFor", () => {
+  it("maps a failed payment under review payment to the review template and nothing else", () => {
+    expect(draftTemplateFor({ nextAction: "review payment", paymentStatus: "failed" })).toBe(
+      "complete review",
+    );
+    expect(draftTemplateFor({ nextAction: "review payment", paymentStatus: "pending" })).toBe(
+      "review payment",
+    );
+    expect(draftTemplateFor({ nextAction: "confirm shipment", paymentStatus: "failed" })).toBe(
+      "confirm shipment",
+    );
   });
 });
 

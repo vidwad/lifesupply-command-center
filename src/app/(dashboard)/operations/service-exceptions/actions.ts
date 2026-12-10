@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { ZodError } from "zod";
 
 import { PERMISSIONS } from "@/lib/permissions";
 import { writeAudit } from "@/server/audit";
@@ -99,7 +100,13 @@ export async function assignServiceAction(
     });
     taskId = task.id;
   } catch (err) {
-    return { error: err instanceof Error ? err.message : "Could not create the task." };
+    // A validation message is the actor's to read; anything else stays in the server log.
+    return {
+      error:
+        err instanceof ZodError
+          ? err.issues.map((issue) => issue.message).join(" ")
+          : "Could not create the task.",
+    };
   }
 
   await writeAudit({
