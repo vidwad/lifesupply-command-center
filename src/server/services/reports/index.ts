@@ -23,11 +23,25 @@ export async function listReports(filters: ListReportsFilters = {}) {
   const where: Prisma.ReportWhereInput = {};
   if (filters.reportType) where.reportType = filters.reportType;
 
+  // The list never needs a report's metadata or source references: a filed
+  // commercial pack carries tens of kilobytes of figures, and fifty such
+  // rows would be read on every visit to /reports (RPT-01c review).
   const reports = await prisma.report.findMany({
     where,
     orderBy: { createdAt: "desc" },
     take: 50,
-    include: {
+    select: {
+      id: true,
+      title: true,
+      reportType: true,
+      periodStart: true,
+      periodEnd: true,
+      version: true,
+      status: true,
+      summary: true,
+      createdAt: true,
+      updatedAt: true,
+      approvedAt: true,
       preparedBy: { select: { id: true, name: true, email: true } },
       approvedBy: { select: { id: true, name: true, email: true } },
     },
@@ -516,10 +530,16 @@ export async function generateCommercialPackReport(args: {
   return createGeneratedReport({
     title: `Commercial pack — ${pack.period.label} (${scope})`,
     reportType: "commercial_pack",
+    // The row's dates are the calendar month itself, from the month key, so
+    // a store-local month (DAT-POL-5) never stores the next month's first day.
     period: {
       name: `${pack.period.label} (${timezone})`,
-      startDate: new Date(pack.period.rangeStart),
-      endDate: new Date(new Date(pack.period.rangeEnd).getTime() - 1),
+      startDate: new Date(
+        Date.UTC(Number(args.month.slice(0, 4)), Number(args.month.slice(5, 7)) - 1, 1),
+      ),
+      endDate: new Date(
+        Date.UTC(Number(args.month.slice(0, 4)), Number(args.month.slice(5, 7)), 0),
+      ),
     },
     division: { code: "CONS" },
     preparedById: args.preparedById,

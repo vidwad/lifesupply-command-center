@@ -1,7 +1,8 @@
 /**
  * The commercial pack as a PDF (RPT-01c): one page per store, the
- * statements block on every page, every figure with its basis. Image-free,
- * as docs/44 §5 requires of every PDF (the web process has 512 MB).
+ * statements block on every page, every figure with its basis. Image-free:
+ * PDF images took the 512 MB web process down on October 28, 2026
+ * (docs/OPS_RUNBOOK.md, Render 502 note).
  */
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 
