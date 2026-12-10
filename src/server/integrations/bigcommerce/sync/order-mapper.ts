@@ -7,6 +7,7 @@
  *     orderNumber, status, paymentStatus, fulfillmentStatus, orderDate,
  *     subtotal, discountTotal, shippingTotal, taxTotal, grandTotal,
  *     currency, paymentMethod, refundedTotal (Phase 3D),
+ *     channelId (DAT-01g: the storefront channel the order was placed on),
  *     customerId (linked from synced Customer rows by BC id)
  *
  *   CC-OWNED (set on create only; NEVER touched by sync):
@@ -35,6 +36,8 @@ import { countsAsSale } from "@/server/services/orders/sale-rule";
 export type BcOrderPayload = {
   id: number;
   customer_id: number;
+  /** The storefront channel the order was placed on; 1 is the Stencil storefront. */
+  channel_id?: number | null;
   status_id?: number;
   status?: string;
   payment_status?: string;
@@ -189,6 +192,16 @@ function decimal(v: string | number | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/**
+ * The channel as BigCommerce sends it (a positive integer), or null when the
+ * payload has none. A payload without a channel is not channel 1: the column
+ * stays null so the gap is visible rather than guessed (DAT-01g).
+ */
+export function channelId(raw: unknown): number | null {
+  const n = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : NaN;
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 function parseBcDate(s: string | undefined): Date | null {
   if (!s) return null;
   const ms = new Date(s).getTime();
@@ -222,6 +235,7 @@ export function mapBcOrderToUpsert(
     currency: bc.currency_code?.trim() || "CAD",
     paymentMethod: bc.payment_method?.trim() || null,
     refundedTotal: decimal(bc.refunded_amount),
+    channelId: channelId(bc.channel_id),
   };
 
   // ---- METADATA ----

@@ -3,7 +3,12 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { bcOrderCountsAsSale, mapBcOrderToUpsert, type BcOrderPayload } from "./order-mapper";
+import {
+  bcOrderCountsAsSale,
+  channelId,
+  mapBcOrderToUpsert,
+  type BcOrderPayload,
+} from "./order-mapper";
 
 const baseBc: BcOrderPayload = {
   id: 1001,
@@ -148,6 +153,21 @@ describe("mapBcOrderToUpsert", () => {
     expect(create.refundedTotal).toBe(20);
     expect(update.paymentMethod).toBe("Visa");
     expect(update.refundedTotal).toBe(20);
+  });
+
+  it("stores the storefront channel the order was placed on, and null when the payload has none", () => {
+    const args = { storeId: "store-1", divisionId: null, customerId: null };
+    const withChannel = mapBcOrderToUpsert({ ...baseBc, channel_id: 1 }, args);
+    expect(withChannel.create.channelId).toBe(1);
+    expect(withChannel.update.channelId).toBe(1);
+    const prelaunch = mapBcOrderToUpsert({ ...baseBc, channel_id: 1234567 }, args);
+    expect(prelaunch.update.channelId).toBe(1234567);
+    const none = mapBcOrderToUpsert({ ...baseBc, channel_id: undefined }, args);
+    expect(none.create.channelId).toBeNull();
+    expect(channelId(0)).toBeNull();
+    expect(channelId("7")).toBe(7);
+    expect(channelId("x")).toBeNull();
+    expect(channelId(null)).toBeNull();
   });
 
   it("defaults paymentMethod null and refundedTotal 0 when absent", () => {
