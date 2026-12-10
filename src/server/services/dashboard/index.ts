@@ -2,6 +2,10 @@ import type { OrderStatus, Prisma } from "@prisma/client";
 
 import { createTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
+import {
+  consolidatedSummaryWhere,
+  pickConsolidated,
+} from "@/server/services/financials/consolidated";
 import { logger } from "@/server/logger";
 import {
   countSeedRows,
@@ -255,17 +259,16 @@ async function loadDashboardData(): Promise<DashboardData> {
         ...(currentPeriod ? { startDate: { lt: currentPeriod.startDate } } : {}),
       },
     });
-    const previousSummary =
-      consolidated && previousPeriod
-        ? await prisma.financialSummary.findUnique({
+    const previousSummary = previousPeriod
+      ? pickConsolidated(
+          await prisma.financialSummary.findMany({
             where: {
-              financialPeriodId_divisionId: {
-                financialPeriodId: previousPeriod.id,
-                divisionId: consolidated.id,
-              },
+              financialPeriodId: previousPeriod.id,
+              ...consolidatedSummaryWhere(consolidated?.id ?? null),
             },
-          })
-        : null;
+          }),
+        )
+      : null;
     return { previousPeriod, previousSummary };
   };
 
@@ -366,23 +369,21 @@ async function loadDashboardData(): Promise<DashboardData> {
     campaignRecords,
   ] = await Promise.all([
     loadPrevious(),
-    consolidated && currentPeriod
-      ? prisma.financialSummary.findUnique({
-          where: {
-            financialPeriodId_divisionId: {
+    currentPeriod
+      ? prisma.financialSummary
+          .findMany({
+            where: {
               financialPeriodId: currentPeriod.id,
-              divisionId: consolidated.id,
+              ...consolidatedSummaryWhere(consolidated?.id ?? null),
             },
-          },
-        })
+          })
+          .then(pickConsolidated)
       : null,
     prisma.financialPeriod.findMany({
       orderBy: { startDate: "desc" },
       take: 6,
       include: {
-        summaries: consolidated
-          ? { where: { divisionId: consolidated.id } }
-          : { where: { divisionId: "__none__" } },
+        summaries: { where: consolidatedSummaryWhere(consolidated?.id ?? null) },
       },
     }),
     loadOperations(),
@@ -417,7 +418,12 @@ async function loadDashboardData(): Promise<DashboardData> {
   // shared for thirty minutes; if it cannot be read the label still shows,
   // without the "not configured" clause.
   const summaryRows = new Map<string, { sourceSystem: string | null }>();
-  for (const s of [currentSummary, previousSummary, ...trendPeriods.flatMap((p) => p.summaries)]) {
+  // Only the rows shown: the trend picks one consolidated row per period.
+  for (const s of [
+    currentSummary,
+    previousSummary,
+    ...trendPeriods.map((p) => pickConsolidated(p.summaries)),
+  ]) {
     if (s) summaryRows.set(s.id, s);
   }
   const summaries = countSeedRows([...summaryRows.values()], isSeedFinancialSummary);
@@ -437,7 +443,7 @@ async function loadDashboardData(): Promise<DashboardData> {
 
   // ------- last 6 periods trend --------
   const trend = trendPeriods.reverse().map((p) => {
-    const summary = p.summaries[0];
+    const summary = pickConsolidated(p.summaries);
     return {
       period: p.name,
       revenue: num(summary?.revenue),

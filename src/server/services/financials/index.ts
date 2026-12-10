@@ -2,6 +2,8 @@ import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/server/db/client";
 
+import { consolidatedSummaryWhere, pickConsolidated } from "./consolidated";
+
 const num = (d: Prisma.Decimal | null | undefined): number => (d == null ? 0 : Number(d));
 const numOrNull = (d: Prisma.Decimal | null | undefined): number | null =>
   d == null ? null : Number(d);
@@ -129,21 +131,18 @@ export async function getFinancialDashboardData(args: {
   });
 
   // ---- current + previous summaries for selected division
-  const currentSummary = await prisma.financialSummary.findUnique({
-    where: {
-      financialPeriodId_divisionId: { financialPeriodId: period.id, divisionId: division.id },
-    },
-  });
-  const previousSummary = previousPeriod
-    ? await prisma.financialSummary.findUnique({
-        where: {
-          financialPeriodId_divisionId: {
-            financialPeriodId: previousPeriod.id,
-            divisionId: division.id,
-          },
-        },
-      })
-    : null;
+  // CONS is the consolidated view: it also reads the QuickBooks API row
+  // (divisionId null) and prefers it (DAT-01m). Other divisions read their own row.
+  const isConsolidated = division.code === "CONS";
+  const summaryWhere = isConsolidated
+    ? consolidatedSummaryWhere(division.id)
+    : { divisionId: division.id };
+  const summaryFor = async (financialPeriodId: string) =>
+    pickConsolidated(
+      await prisma.financialSummary.findMany({ where: { financialPeriodId, ...summaryWhere } }),
+    );
+  const currentSummary = await summaryFor(period.id);
+  const previousSummary = previousPeriod ? await summaryFor(previousPeriod.id) : null;
 
   if (!currentSummary) {
     // Period exists but no summary for this division — return a sparse shell.
@@ -206,11 +205,11 @@ export async function getFinancialDashboardData(args: {
     orderBy: { startDate: "desc" },
     take: 6,
     include: {
-      summaries: { where: { divisionId: division.id } },
+      summaries: { where: summaryWhere },
     },
   });
   const trend = trendPeriods.reverse().map((p) => {
-    const s = p.summaries[0];
+    const s = pickConsolidated(p.summaries);
     return {
       period: p.name,
       revenue: num(s?.revenue),
