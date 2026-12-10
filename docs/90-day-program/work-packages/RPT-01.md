@@ -7,7 +7,7 @@
 - **Task ID / wave / priority:** RPT-01 / waves 2–4 / P0. Increments: RPT-01a contract (this brief), RPT-01b read-only pack preview, RPT-01c export with analyst notes, RPT-01d reconciliation sample.
 - **Business problem and customer/management value:** Management has no monthly commercial pack it can trust. The existing Monthly Management Report reads `FinancialSummary`, which holds 16 seed rows and no QuickBooks data, and counts orders by a third sale rule (`status != cancelled`); `reports` has 0 rows in production. The dashboard's revenue KPI reads the same seed rows. A pack built on the order data the program has now verified (DAT-01a/a2/b/e/f/g) gives one set of monthly commercial figures per store with their source, rule, coverage and currency printed beside them.
 - **Success metric and baseline (source/date/confidence):** (1) One closed month per store produced from the contract with every figure labelled Measured / Estimated / Missing; baseline none. (2) The pack's sale count and sale revenue for that month match the Admin → Reconciliation report for the same month within the evaluator's tolerance; baseline no reconciliation has run (DAT-01e deployed December 10, owner runs it). (3) No figure in the pack comes from a seed row; baseline the current Monthly Management Report does.
-- **Task status:** PLANNED. RPT-01a drafted; nothing built.
+- **Task status:** IN DEVELOPMENT. RPT-01a contract drafted and revised. RPT-01b DEPLOYED: PR #299 squash-merged `6cb7c7c` on December 10, 2026 (health confirmation in STATUS.md); renders UTC months provisionally under the lead's decision below. RPT-01c and RPT-01d PLANNED.
 - **Owner / implementation agent / reviewer:** Lead (contract) / lifesupply-data (RPT-01b–d) / lifesupply-release-review.
 - **Base SHA / branch / upstream PRs:** main `e3a453e` (DAT-01f); DAT-01g on PR #297 (channel column; owner's merge). Increments branch as `claude/90d-rpt-01-<slug>`.
 
@@ -108,7 +108,7 @@ Every page prints: period and timezone; the sale rule in one sentence; the tax b
 | Increment | Content | Status |
 | --- | --- | --- |
 | RPT-01a | This contract; reviewed by the data specialist and the release reviewer; owner reads §1.1 and §1.2 and records DAT-POL-5 | PLANNED (drafted December 10, 2026) |
-| RPT-01b | `commercial-pack` module: queries one after another, bounded by `orderDate`, store-month cached (ttl-cache, 30 minutes); `/reports/commercial` page per store and month with the §1.4 statements; 390 px check | PLANNED |
+| RPT-01b | `commercial-pack` module: queries one after another, bounded by `orderDate`, store-month cached (ttl-cache, 30 minutes); `/reports/commercial` page per store and month with the §1.5 statements; 390 px check | DEPLOYED (PR #299, merged `6cb7c7c`; reviewed GO; review findings applied: freshness and backlog from the scorecard cache, shipped orders in the delay evaluation, no row limit on open orders, an "other non-sale" row with the all-orders count, guest share and currency notes) |
 | RPT-01c | `commercial_pack` report type: generate a `Report` row (`status: generated`, as the pipeline sets) with the pack as metadata and a plain month period (RPT-DEC-2), PDF through the existing route, XLSX export of the figure table, analyst notes and decisions captured on the row; approval workflow unchanged; no distribution | PLANNED |
 | RPT-01d | Reconciliation sample: the pack's orders and gross sales for one closed month per store against the Admin → Reconciliation report for the same month; recorded in docs/42 §8 and here | PLANNED (needs the owner's DAT-01e runs) |
 
@@ -135,11 +135,11 @@ Every page prints: period and timezone; the sale rule in one sentence; the tax b
 - Screenshot/log evidence (sanitize): aggregates only; no dollar figures in this public repository.
 - Independent reviewer findings: data specialist, December 10, 2026 (read-only): B1 the report pipeline requires a `FinancialPeriod` and sets `generated` (applied: period refactor in allowed paths, RPT-DEC-2, WP-06); B2 refunds over sale orders are partial refunds only and PR #58 is incompatible (applied: rows split, net sales defined, RPT-DEC-1); S1 per-column tax basis (applied); S2 as-at semantics (applied); S3 new-versus-returning bias and guest link rate (applied); S4 one sequential raw pass per store-month, lazy cache, no `getSalesOverview` (applied, §1.4); S5 excluded-order rows, payment mix, customer type and direct costs (applied). Nits on vocabulary, DAT-POL-5 wording, category walk, consolidated currency and note authorship applied.
 - Production/release change classification: see "Expected release type".
-- PR link / head SHA / merge SHA: RPT-01a on the commissioning PR #292.
+- PR link / head SHA / merge SHA: RPT-01a on the commissioning PR #298 (merged `898141e`). RPT-01b PR #299, head `9854260`, squash-merged `6cb7c7c`.
 - Deployed host/SHA and exact authorization if applicable: none.
 - KPI impact (observed / not yet measurable): not yet measurable.
 - Open defects and blockers: DAT-POL-2, -3, -5, -6, -8; RPT-DEC-1 to -3; no QuickBooks, GA4 or Mailchimp connection.
-- Next task: RPT-01b after DAT-POL-5.
+- Next task: RPT-01c (Report row with a plain month period, PDF and XLSX export, analyst notes; RPT-DEC-2) and RPT-01d once the owner's reconciliation runs exist. **Lead decision, December 10, 2026:** RPT-01b renders UTC months provisionally, labelled on every page, with the timezone a parameter of the service; DAT-POL-5 changes a constant and the label, not the queries. Recorded in STATUS.md.
 
 ## Stage closure
 
