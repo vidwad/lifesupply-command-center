@@ -84,7 +84,7 @@ export const SEED_FINANCIAL_FIGURES =
 
 /** The Financials page figures built from FinancialSummary rows (DAT-01o). */
 export const SEED_FINANCIALS_PAGE_FIGURES =
-  "the KPIs, the six-period trend, the division comparison and the monthly table";
+  "KPIs, six-period trend, division comparison and monthly table";
 
 /**
  * The notice for the dashboard figures built from FinancialSummary rows, or

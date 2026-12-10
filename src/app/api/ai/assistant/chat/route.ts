@@ -57,7 +57,8 @@ export function sanitisePageContext(raw: unknown): AssistantPageContext | null {
   if (r.filters && typeof r.filters === "object") {
     const filters: Record<string, string> = {};
     for (const [key, value] of Object.entries(r.filters as Record<string, unknown>).slice(0, 20)) {
-      const v = str(value, 120);
+      // The seed label (DAT-01i/o) is the one long filter; it must arrive whole.
+      const v = str(value, key === "dataSource" ? 260 : 120);
       if (v) filters[key.slice(0, 40)] = v;
     }
     if (Object.keys(filters).length) ctx.filters = filters;
