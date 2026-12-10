@@ -37,6 +37,17 @@ Vocabulary: **Measured** (read from a source system record), **Estimated** (deri
 10. **The products list's sales figures use half the sale rule.** `src/server/services/products/performance.ts` (`loadProductSalesSeries`, warmed at process start and read by the products list and its segments) filters only `status NOT IN (cancelled, refunded)`: declined and refunded payments and seed orders are counted, so the products list disagrees with the commercial pack, the scorecard and the candidate queue, which apply the shared rule. Found by the catalog specialist and confirmed by the release reviewer on December 10, 2026 (PR #303). Data lane; fix with DAT-01d under DAT-POL-1, since it is the same rule question as the leaderboards.
 11. **Three new per-store, per-period queries scan by `orderDate` then filter by store.** No `(storeId, orderDate)` index exists; the cohort, candidate-queue and pack queries cost 3.6–4.0 s cold on production and the pack's month pass 81 ms. An index migration (class B, lead) is the next data increment (docs/44 §6).
 9. **Seed website metrics are indistinguishable by source.** `WebsiteMetric.sourceSystem` defaults to `ga4`, so the 60 seed rows must be identified by date range or import id, not by source. Release reviewer finding.
+12. **Two stores shared rows (store-unscoped source keys).** Customers, categories, products and orders were keyed by `(sourceSystem, sourceId)` and their variants, items and shipments the same way, but BigCommerce ids are unique only within a store, and LifeSupply.ca and WellmartMedical.com reuse them. Each store's sync updated the other's rows; the update carries the record's content but not `storeId`, so a row kept one store's label and the other store's content. Measured on production, December 10, 2026:
+    - **Customers:** WellmartMedical.com's 1,118 registered customer rows hold ids 1–1,118, and 1,112 of them were last written by the LifeSupply.ca sync, so they show LifeSupply.ca people under the Wellmart label. Wellmart's customers 1,119–1,411 (293) and about 1,114 LifeSupply.ca customers have no row of their own. None of the affected rows has a consent status.
+    - **Orders:** 775 Wellmart-labelled orders are dated 2012–2015, older than the store; they are LifeSupply.ca orders. The September and October 2026 reconciliations show Wellmart at 8 and 11 orders against 42 and 42 in BigCommerce.
+    - **Products and Product Studio:** about 1,260 Wellmart products have no row of their own. Six LifeSupply.ca listings (BigCommerce ids 39656, 42414, 42920, 42933, 42953, 43020) received a description and two to four images researched for the Wellmart product with the same id, between October 29 and November 4, 2026. The publish log keeps each listing's before-snapshot. Restoring them is an external write and the owner's decision.
+
+    **Fixed in DAT-01j:**
+    - Keys are scoped by `storeId`, or by the parent row for children.
+    - Every upsert uses them.
+    - The Product Studio publish refuses a listing whose live name does not match the name the project recorded. On production history this test passes all 807 legitimate publishes and refuses exactly the six.
+
+    **Repair:** after the deploy, run a full sync per store for products, customers and orders, in that order (docs/OPS_RUNBOOK.md, "Store-scoped keys").
 
 ## 3. Owner decisions (DAT-POL), each with the lead's recommendation
 

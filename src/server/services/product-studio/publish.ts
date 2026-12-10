@@ -39,6 +39,7 @@
  * module. Only the publish server actions and autopilot-publish.ts may import
  * this file.
  */
+import { listingMatchesProject } from "./listing-identity";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import {
@@ -494,6 +495,32 @@ export async function publishProductStudioProject(args: {
       "Could not read the current BigCommerce listing, so there would be no record to restore " +
         "from. Refusing to publish. " +
         before.message,
+    );
+  }
+  // The live listing must look like the product this project was started
+  // from (DAT-01j): a row that two stores once shared could have switched
+  // products between the project's creation and now.
+  const identity = listingMatchesProject(before.snapshot.name, row.title);
+  if (!identity.ok) {
+    const message =
+      "The live listing is named \u201c" +
+      (before.snapshot.name ?? "") +
+      "\u201d, but this project was started from \u201c" +
+      row.title +
+      "\u201d.";
+    await auditRefusal({
+      actorUserId: args.actorUserId,
+      row,
+      target: resolvedTarget,
+      reason: "listing_identity_mismatch",
+      message,
+    });
+    throw new ProductStudioInputError(
+      message +
+        " They do not look like the same product, so nothing was sent to " +
+        (resolvedTarget.storeName ?? "the store") +
+        ". Check which product this project belongs to; if it was started from another " +
+        "listing, start a new project from the right product.",
     );
   }
   const beforeSnapshot = json({

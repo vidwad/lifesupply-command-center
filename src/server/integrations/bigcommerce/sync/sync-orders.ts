@@ -249,7 +249,11 @@ async function syncOrderItemsForOrder(args: {
       });
       const result = await prisma.orderItem.upsert({
         where: {
-          sourceSystem_sourceId: { sourceSystem: SOURCE_SYSTEM, sourceId: String(item.id) },
+          orderId_sourceSystem_sourceId: {
+            orderId,
+            sourceSystem: SOURCE_SYSTEM,
+            sourceId: String(item.id),
+          },
         },
         create,
         update,
@@ -310,7 +314,13 @@ async function syncShipmentsForOrder(args: {
     for (const s of shipments) {
       const { create, update } = mapBcShipmentToUpsert(s, { orderId });
       await prisma.orderShipment.upsert({
-        where: { sourceSystem_sourceId: { sourceSystem: SOURCE_SYSTEM, sourceId: String(s.id) } },
+        where: {
+          orderId_sourceSystem_sourceId: {
+            orderId,
+            sourceSystem: SOURCE_SYSTEM,
+            sourceId: String(s.id),
+          },
+        },
         create,
         update,
       });
@@ -375,7 +385,11 @@ async function resolveCustomerIdForOrder(
       });
       const guest = await prisma.customer.upsert({
         where: {
-          sourceSystem_sourceId: { sourceSystem: GUEST_SOURCE_SYSTEM, sourceId: link.email },
+          storeId_sourceSystem_sourceId: {
+            storeId: input.storeId,
+            sourceSystem: GUEST_SOURCE_SYSTEM,
+            sourceId: link.email,
+          },
         },
         create,
         update,
@@ -462,7 +476,8 @@ export async function syncBigCommerceOrders(input: SyncOrdersInput): Promise<Syn
 
         const result = await prisma.order.upsert({
           where: {
-            sourceSystem_sourceId: {
+            storeId_sourceSystem_sourceId: {
+              storeId: input.storeId,
               sourceSystem: SOURCE_SYSTEM,
               sourceId: String(bc.id),
             },

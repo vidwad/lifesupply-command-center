@@ -638,7 +638,13 @@ async function seedCategories(prisma: PrismaClient) {
       },
     });
     await prisma.category.upsert({
-      where: { sourceSystem_sourceId: { sourceSystem: SEED_SOURCE, sourceId: c.sourceId } },
+      where: {
+        storeId_sourceSystem_sourceId: {
+          storeId: store.id,
+          sourceSystem: SEED_SOURCE,
+          sourceId: c.sourceId,
+        },
+      },
       create: {
         storeId: store.id,
         sourceSystem: SEED_SOURCE,
@@ -652,14 +658,12 @@ async function seedCategories(prisma: PrismaClient) {
 
   for (const c of CATEGORIES) {
     if (!c.parentSourceId) continue;
-    const parent = await prisma.category.findUnique({
-      where: {
-        sourceSystem_sourceId: { sourceSystem: SEED_SOURCE, sourceId: c.parentSourceId },
-      },
+    const parent = await prisma.category.findFirst({
+      where: { sourceSystem: SEED_SOURCE, sourceId: c.parentSourceId },
     });
     if (!parent) continue;
-    await prisma.category.update({
-      where: { sourceSystem_sourceId: { sourceSystem: SEED_SOURCE, sourceId: c.sourceId } },
+    await prisma.category.updateMany({
+      where: { sourceSystem: SEED_SOURCE, sourceId: c.sourceId },
       data: { parentCategoryId: parent.id },
     });
   }
@@ -680,12 +684,18 @@ async function seedProducts(prisma: PrismaClient) {
         },
       },
     });
-    const category = await prisma.category.findUniqueOrThrow({
-      where: { sourceSystem_sourceId: { sourceSystem: SEED_SOURCE, sourceId: p.categorySourceId } },
+    const category = await prisma.category.findFirstOrThrow({
+      where: { sourceSystem: SEED_SOURCE, sourceId: p.categorySourceId },
     });
 
     const product = await prisma.product.upsert({
-      where: { sourceSystem_sourceId: { sourceSystem: SEED_SOURCE, sourceId: p.sourceId } },
+      where: {
+        storeId_sourceSystem_sourceId: {
+          storeId: store.id,
+          sourceSystem: SEED_SOURCE,
+          sourceId: p.sourceId,
+        },
+      },
       create: {
         storeId: store.id,
         divisionId: store.divisionId,
@@ -723,7 +733,8 @@ async function seedProducts(prisma: PrismaClient) {
     for (const v of p.variants) {
       await prisma.productVariant.upsert({
         where: {
-          sourceSystem_sourceId: {
+          productId_sourceSystem_sourceId: {
+            productId: product.id,
             sourceSystem: SEED_SOURCE,
             sourceId: `${p.sourceId}::${v.sku}`,
           },
@@ -818,7 +829,13 @@ async function seedCustomers(prisma: PrismaClient) {
     };
 
     const customer = await prisma.customer.upsert({
-      where: { sourceSystem_sourceId: { sourceSystem: SEED_SOURCE, sourceId: c.sourceId } },
+      where: {
+        storeId_sourceSystem_sourceId: {
+          storeId: store.id,
+          sourceSystem: SEED_SOURCE,
+          sourceId: c.sourceId,
+        },
+      },
       create: { ...data, sourceSystem: SEED_SOURCE, sourceId: c.sourceId },
       update: data,
     });
@@ -873,8 +890,8 @@ async function seedSegments(prisma: PrismaClient) {
     // Replace members
     await prisma.customerSegmentMember.deleteMany({ where: { segmentId: segment.id } });
     for (const sourceId of s.members) {
-      const customer = await prisma.customer.findUnique({
-        where: { sourceSystem_sourceId: { sourceSystem: SEED_SOURCE, sourceId } },
+      const customer = await prisma.customer.findFirst({
+        where: { sourceSystem: SEED_SOURCE, sourceId },
       });
       if (!customer) continue;
       await prisma.customerSegmentMember.create({

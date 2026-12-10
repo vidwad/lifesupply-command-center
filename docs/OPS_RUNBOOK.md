@@ -299,6 +299,41 @@ totals and dashboard figures for up to a minute and thirty minutes
 respectively, so a screen read straight after the run can still show the old
 figures; do not re-run on that evidence.
 
+**Store-scoped keys (DAT-01j, December 10, 2026):** BigCommerce ids are
+unique only within a store, and LifeSupply.ca and WellmartMedical.com reuse
+them. Until DAT-01j, customers, categories, products and orders were keyed by
+`(sourceSystem, sourceId)` alone, so each store's sync overwrote the other's
+rows (gap register §2.12). The migration
+`20261210140000_store_scoped_source_keys` scopes the keys by `storeId`, or by
+the parent row for variants, items and shipments. It builds unique indexes
+over about 700 MB of heap at container start, so do not deploy it while a
+sync is running.
+
+Repair once it is live, one store at a time or both together, in this order:
+
+1. Products full sync, which also walks the full catalogue and retires
+   listings the store no longer has.
+2. Customers full sync.
+3. Orders full sync. It rewrites items and shipments per order and
+   recomputes lifetime figures at the end.
+4. `pnpm orders:relink-customers` (dry run, then `--apply`).
+5. Reconcile a closed month per store and record it in docs/42 §8.
+
+Run each step as a one-off job:
+
+```
+pnpm sync:dispatch --actor-email <you> --sync products --mode full --apply --i-understand-this-writes-to-production
+```
+
+Wait until each step's `integration_sync_logs` rows succeed before starting
+the next.
+
+After the repair, a row whose content came from the other store and whose id
+the labelled store does not have keeps that content: no sync revisits it.
+Find such rows by a `metadata.bcSyncedAt` older than the repair run, and
+review them before any deletion. Deleting is a separate decision, never part
+of a sync.
+
 > Migration note: deployments created before the Phase 2 mapping change are
 > auto-backfilled from the old `BigCommerce — <Store name>` naming
 > convention, so existing connections keep syncing. Any connection whose name

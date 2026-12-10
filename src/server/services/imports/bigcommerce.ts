@@ -171,7 +171,11 @@ export async function importBigCommerceCustomers(args: {
       if (externalId) {
         const result = await prisma.customer.upsert({
           where: {
-            sourceSystem_sourceId: { sourceSystem: SOURCE_SYSTEM, sourceId: externalId },
+            storeId_sourceSystem_sourceId: {
+              storeId: store.id,
+              sourceSystem: SOURCE_SYSTEM,
+              sourceId: externalId,
+            },
           },
           create: createData,
           update: updateData,
@@ -290,7 +294,11 @@ export async function importBigCommerceProducts(args: {
       if (externalId) {
         const result = await prisma.product.upsert({
           where: {
-            sourceSystem_sourceId: { sourceSystem: SOURCE_SYSTEM, sourceId: externalId },
+            storeId_sourceSystem_sourceId: {
+              storeId: store.id,
+              sourceSystem: SOURCE_SYSTEM,
+              sourceId: externalId,
+            },
           },
           create: data,
           update: data,
@@ -416,7 +424,11 @@ export async function importBigCommerceOrders(args: {
       if (externalId) {
         const result = await prisma.order.upsert({
           where: {
-            sourceSystem_sourceId: { sourceSystem: SOURCE_SYSTEM, sourceId: externalId },
+            storeId_sourceSystem_sourceId: {
+              storeId: store.id,
+              sourceSystem: SOURCE_SYSTEM,
+              sourceId: externalId,
+            },
           },
           create: data,
           update: data,

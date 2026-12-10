@@ -244,10 +244,8 @@ export async function seedTransactions(prisma: PrismaClient) {
       },
     });
     const customer = o.customerSourceId
-      ? await prisma.customer.findUnique({
-          where: {
-            sourceSystem_sourceId: { sourceSystem: SEED_SOURCE, sourceId: o.customerSourceId },
-          },
+      ? await prisma.customer.findFirst({
+          where: { sourceSystem: SEED_SOURCE, sourceId: o.customerSourceId },
         })
       : null;
 
@@ -330,7 +328,13 @@ export async function seedTransactions(prisma: PrismaClient) {
     };
 
     const order = await prisma.order.upsert({
-      where: { sourceSystem_sourceId: { sourceSystem: SEED_SOURCE, sourceId: o.sourceId } },
+      where: {
+        storeId_sourceSystem_sourceId: {
+          storeId: store.id,
+          sourceSystem: SEED_SOURCE,
+          sourceId: o.sourceId,
+        },
+      },
       create: { ...orderData, sourceSystem: SEED_SOURCE, sourceId: o.sourceId },
       update: orderData,
     });

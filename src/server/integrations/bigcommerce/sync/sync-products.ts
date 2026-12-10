@@ -149,7 +149,13 @@ async function syncCategories(
       parentCategoryId: null,
     });
     const row = await prisma.category.upsert({
-      where: { sourceSystem_sourceId: { sourceSystem: SOURCE_SYSTEM, sourceId: String(bc.id) } },
+      where: {
+        storeId_sourceSystem_sourceId: {
+          storeId: input.storeId,
+          sourceSystem: SOURCE_SYSTEM,
+          sourceId: String(bc.id),
+        },
+      },
       create,
       update,
     });
@@ -211,7 +217,13 @@ async function syncVariantsForProduct(
       fallback,
     });
     await prisma.productVariant.upsert({
-      where: { sourceSystem_sourceId: { sourceSystem: SOURCE_SYSTEM, sourceId: String(v.id) } },
+      where: {
+        productId_sourceSystem_sourceId: {
+          productId,
+          sourceSystem: SOURCE_SYSTEM,
+          sourceId: String(v.id),
+        },
+      },
       create,
       update,
     });
@@ -304,7 +316,11 @@ export async function syncBigCommerceCatalog(input: SyncCatalogInput): Promise<S
         });
         const product = await prisma.product.upsert({
           where: {
-            sourceSystem_sourceId: { sourceSystem: SOURCE_SYSTEM, sourceId: String(bc.id) },
+            storeId_sourceSystem_sourceId: {
+              storeId: input.storeId,
+              sourceSystem: SOURCE_SYSTEM,
+              sourceId: String(bc.id),
+            },
           },
           create,
           update,

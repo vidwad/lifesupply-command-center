@@ -296,7 +296,9 @@ model Customer {
   marketingContacts MarketingContact[]
   segmentMembers    CustomerSegmentMember[]
 
-  @@unique([sourceSystem, sourceId])
+  /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
+  /// the key is scoped by storeId so two stores' records never share a row.
+  @@unique([storeId, sourceSystem, sourceId])
   @@index([email])
   @@index([customerType])
   @@index([divisionId])
@@ -391,7 +393,9 @@ model Category {
   products        Product[]
   pricingRules    PricingRule[]
 
-  @@unique([sourceSystem, sourceId])
+  /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
+  /// the key is scoped by storeId so two stores' records never share a row.
+  @@unique([storeId, sourceSystem, sourceId])
   @@index([storeId])
   @@map("categories")
 }
@@ -437,7 +441,9 @@ model Product {
   productStudioPublishLogs ProductStudioPublishLog[]
   competitorUrls   ProductCompetitorUrl[]
 
-  @@unique([sourceSystem, sourceId])
+  /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
+  /// the key is scoped by storeId so two stores' records never share a row.
+  @@unique([storeId, sourceSystem, sourceId])
   @@index([storeId])
   @@index([categoryId])
   @@index([sku])
@@ -919,7 +925,9 @@ model ProductVariant {
   priceWritebackLogs PriceWritebackLog[]
   competitorUrls   ProductCompetitorUrl[]
 
-  @@unique([sourceSystem, sourceId])
+  /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
+  /// the key is scoped by productId so two stores' records never share a row.
+  @@unique([productId, sourceSystem, sourceId])
   @@index([productId])
   @@index([sku])
   @@map("product_variants")
@@ -973,7 +981,9 @@ model Order {
   shipments      OrderShipment[]
   automationRuns AutomationRun[]
 
-  @@unique([sourceSystem, sourceId])
+  /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
+  /// the key is scoped by storeId so two stores' records never share a row.
+  @@unique([storeId, sourceSystem, sourceId])
   @@unique([storeId, orderNumber])
   @@index([orderDate])
   @@index([status])
@@ -1028,7 +1038,9 @@ model OrderShipment {
 
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
-  @@unique([sourceSystem, sourceId])
+  /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
+  /// the key is scoped by orderId so two stores' records never share a row.
+  @@unique([orderId, sourceSystem, sourceId])
   @@index([orderId])
   @@map("order_shipments")
 }
@@ -1120,7 +1132,9 @@ model OrderItem {
   supplier        Supplier?        @relation(fields: [supplierId], references: [id], onDelete: SetNull)
   supplierProduct SupplierProduct? @relation(fields: [supplierProductId], references: [id], onDelete: SetNull)
 
-  @@unique([sourceSystem, sourceId])
+  /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
+  /// the key is scoped by orderId so two stores' records never share a row.
+  @@unique([orderId, sourceSystem, sourceId])
   @@index([orderId])
   @@index([productId])
   @@index([supplierId])
