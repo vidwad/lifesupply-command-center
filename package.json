@@ -34,6 +34,7 @@
     "orders:backfill-channel": "tsx scripts/data-quality/backfill-order-channel.ts",
     "sync:dispatch": "tsx scripts/data-quality/dispatch-bigcommerce.ts",
     "ai:live-voice": "tsx scripts/ai/set-live-voice.ts",
+    "catalog:restore-studio-listing": "tsx scripts/catalog/restore-studio-listing.ts",
     "catalog:retire-removed": "tsx scripts/catalog/retire-removed-listings.ts",
     "db:reset": "prisma migrate reset",
     "db:studio": "prisma studio",

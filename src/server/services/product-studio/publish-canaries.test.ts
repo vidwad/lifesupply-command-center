@@ -38,6 +38,10 @@ const rel = (file: string) => file.slice(ROOT.length + 1).replace(/\\/g, "/");
 const allSource = () => collectSource(join(ROOT, "src"));
 
 const SERVICE = "src/server/services/product-studio/publish.ts";
+/** The publish path, without the restore that follows it (DAT-01n). */
+const publishSection = (code: string) => code.slice(0, code.indexOf("export type RestoreStep"));
+/** The restore (DAT-01n): undoes a publish from its before-snapshot. */
+const restoreSection = (code: string) => code.slice(code.indexOf("export type RestoreStep"));
 const RULES = "src/server/services/product-studio/publish-eligibility.ts";
 const READ_ONLY = "src/server/services/product-studio/publish-read.ts";
 const CLIENT = "src/server/integrations/bigcommerce/catalog-publish.ts";
@@ -129,7 +133,7 @@ describe("only one module can send Product Studio content to a store", () => {
   });
 
   it("the service removes only the image a published draft recorded, and only after its replacement is up", () => {
-    const code = stripComments(read(SERVICE));
+    const code = publishSection(stripComments(read(SERVICE)));
     // One call, keyed on the id found in the pre-write snapshot that matches
     // the replaced draft's recorded id; never a listing-wide sweep.
     expect(code.match(/deleteBigCommerceProductImage\(\{/g)?.length).toBe(1);
@@ -215,10 +219,11 @@ describe("the publish service is gated, logged and single-shot", () => {
   });
 
   it("sends each item once, stops at the first failure, and has no scheduler or bulk path", () => {
-    const code = stripComments(read(SERVICE));
+    const whole = stripComments(read(SERVICE));
+    const code = publishSection(whole);
     expect(code).toContain("publishedAt: writtenAt");
     expect(code).toContain("descriptionPublishedAt: writtenAt");
-    expect(code).not.toMatch(
+    expect(whole).not.toMatch(
       /inngest|createFunction|cron|setInterval|findMany\(\s*\{\s*where:\s*\{\s*status/,
     );
     // Three `break` statements: one per item kind (image upload, main-image
@@ -292,5 +297,44 @@ describe("the publish service is gated, logged and single-shot", () => {
     // Super Admin receives it through ALL_PERMISSION_KEYS, so no role block
     // may name it explicitly.
     expect(occurrences).toEqual([]);
+  });
+});
+
+describe("the restore undoes one project's publish and nothing else (DAT-01n)", () => {
+  it("is gated like publishing and plans from the recorded snapshot before any write", () => {
+    const code = restoreSection(stripComments(read(SERVICE)));
+    expect(code).toContain("requirePublishPermission(args.actorPermissions)");
+    expect(code).toContain("flagsBlockingPublish()");
+    expect(code).toContain("if (!args.apply) return result;");
+    const plan = code.indexOf("planListingRestore(source, live.snapshot)");
+    const firstWrite = code.indexOf("productStudioPublishLog.create(");
+    expect(plan).toBeGreaterThan(code.indexOf("readBigCommerceProductContent("));
+    expect(firstWrite).toBeGreaterThan(code.indexOf("if (!args.apply) return result;"));
+    expect(firstWrite).toBeGreaterThan(plan);
+  });
+
+  it("deletes only images this project uploaded, sets the old thumbnail first, and stops at the first failure", () => {
+    const code = restoreSection(stripComments(read(SERVICE)));
+    expect(code.match(/deleteBigCommerceProductImage\(\{/g)?.length).toBe(1);
+    expect(code).toContain("for (const imageId of plan.deleteImageIds)");
+    expect(code.indexOf("updateBigCommerceProductImage({")).toBeLessThan(
+      code.indexOf("deleteBigCommerceProductImage({"),
+    );
+    expect(code.match(/\bbreak;/g)?.length).toBe(1);
+    const rules = stripComments(read("src/server/services/product-studio/restore-plan.ts"));
+    expect(rules).toContain("[...uploaded].filter((id) => liveById.has(id))");
+    expect(rules).not.toMatch(/import .*integrations\/bigcommerce|fetch\(/);
+  });
+
+  it("is reachable from one script only, the dry-run-default restore", () => {
+    const scripts = collectSource(join(ROOT, "scripts"))
+      .filter((file) => !file.endsWith(".test.ts"))
+      .filter((file) => SERVICE_IMPORT_RE.test(stripComments(readFileSync(file, "utf8"))))
+      .map(rel);
+    expect(scripts).toEqual(["scripts/catalog/restore-studio-listing.ts"]);
+    const script = stripComments(read("scripts/catalog/restore-studio-listing.ts"));
+    expect(script).toContain("apply: false");
+    expect(script).toContain("restoreProductStudioListing({");
+    expect(script).not.toContain("publishProductStudioProject");
   });
 });

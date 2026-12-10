@@ -601,6 +601,34 @@ Hosting rows were completed on 2026-08-04 (Phase 11A) from the deployment config
 
 ## 9.5 Operations workflows (Phase 8)
 
+### Restoring a listing a Product Studio publish changed (DAT-01n, December 10, 2026)
+
+Six LifeSupply.ca listings received another product's images and description
+before store-scoped keys (gap register §2.12). Every publish recorded the
+listing as it was beforehand, and `pnpm catalog:restore-studio-listing` puts
+it back from that record. Run it as a one-off job, dry run first:
+
+```
+pnpm catalog:restore-studio-listing --actor-email <you> --store "LifeSupply.ca" \
+  --bigcommerce-id 39656 --bigcommerce-id 42414 --bigcommerce-id 42920 \
+  --bigcommerce-id 42933 --bigcommerce-id 42953 --bigcommerce-id 43020
+```
+
+The dry run reads each live listing and prints, per listing, the thumbnail
+it would restore, the Studio images it would remove and whether the
+description goes back. Add `--apply --i-understand-this-writes-to-production`
+to write. What the restore does and does not do:
+- It needs the publish permission and the three publish flags, like a publish.
+- It refuses a listing whose live name differs from the name recorded before
+  the publish.
+- It removes only images the project uploaded, by their recorded ids.
+- It leaves a description that was edited by hand after the publish.
+- It never changes the name, price, SKU, stock or visibility.
+- Every write gets a publish-log row (`restore: true`) and an audit row.
+
+A listing that more than one project published to is skipped; restore that
+one by hand from its publish log.
+
 ### Delayed-order sweep
 The worker runs `operations-delay-sweep` every 6 hours (also on demand via
 the **Run delay sweep now** button on `/operations`, permission

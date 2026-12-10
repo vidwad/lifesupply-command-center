@@ -35,9 +35,16 @@
  * SKU, inventory, visibility, the thumbnail and existing images are untouched,
  * and the client module offers no method that could change them.
  *
+ * The one exception is restoreProductStudioListing (DAT-01n, 2026-12-10),
+ * which undoes a project's own publish from its recorded before-snapshot:
+ * it removes only images this project uploaded, gives the thumbnail flag back
+ * to the image that held it, and puts back the prior description if nobody
+ * edited it since. Its only caller is scripts/catalog/restore-studio-listing.ts,
+ * dry run by default.
+ *
  * READ-ONLY helpers live in publish-read.ts so a page render never loads this
- * module. Only the publish server actions and autopilot-publish.ts may import
- * this file.
+ * module. Only the publish server actions, autopilot-publish.ts and that
+ * restore script may import this file.
  */
 import { listingMatchesProject } from "./listing-identity";
 import { writeAudit } from "@/server/audit";
@@ -73,6 +80,7 @@ import {
   type PublishTarget,
 } from "./publish-eligibility";
 import { flagsBlockingPublish, lastPublishedDescriptionHtml } from "./publish-read";
+import { planListingRestore, type RestorePlan, type RestoreSource } from "./restore-plan";
 import { isWorkflowBusy } from "./workflow-progress";
 
 const json = (value: unknown) => JSON.parse(JSON.stringify(value ?? null)) as never;
@@ -900,5 +908,295 @@ export async function publishProductStudioProject(args: {
           (remaining > 0 ? " and " + String(remaining) + " more were not attempted" : "") +
           ". Fix the cause and publish again; what succeeded is not resent."
         : String(sent) + " item" + (sent === 1 ? "" : "s") + " published to BigCommerce.",
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Restoring a listing a publish changed (DAT-01n, 2026-12-10)
+// ---------------------------------------------------------------------------
+
+export type RestoreStep = {
+  kind: "thumbnail" | "delete_image" | "description";
+  imageId: number | null;
+  status: "succeeded" | "failed";
+  message: string | null;
+};
+
+export type RestoreResult = {
+  projectId: string;
+  storeId: string;
+  sourceProductId: string;
+  liveName: string | null;
+  applied: boolean;
+  plan: Extract<RestorePlan, { ok: true }>;
+  steps: RestoreStep[];
+};
+
+/**
+ * Puts a listing back the way it was before this project's publish, using
+ * the before-snapshot the publish recorded. Same gates as publishing
+ * (permission, all three flags, store credentials, a live read first), the
+ * pure plan in restore-plan.ts decides what to undo, and every write gets its
+ * log row before it goes out. Order: the original thumbnail first, so
+ * removing the Studio images never leaves the store to choose one; then the
+ * Studio images; then the description. Stops at the first failure.
+ *
+ * `apply: false` reads and plans only. On success the project's upload and
+ * publish marks are cleared, so nothing sends that content again.
+ */
+export async function restoreProductStudioListing(args: {
+  actorUserId: string;
+  actorPermissions: readonly string[];
+  projectId: string;
+  apply: boolean;
+}): Promise<RestoreResult> {
+  const row = await loadProject(args.projectId);
+
+  if (!requirePublishPermission(args.actorPermissions)) {
+    await auditRefusal({
+      actorUserId: args.actorUserId,
+      row,
+      target: null,
+      reason: "missing_permission",
+      message: "Restore: caller lacks " + PUBLISH_PERMISSION + ".",
+    });
+    throw new ProductStudioInputError(
+      "Restoring a listing needs the same permission as publishing to it.",
+    );
+  }
+  if (args.apply) {
+    const off = await flagsBlockingPublish();
+    if (off.length > 0) {
+      await auditRefusal({
+        actorUserId: args.actorUserId,
+        row,
+        target: null,
+        reason: "feature_disabled",
+        message: "Restore: disabled flags: " + off.join(", "),
+      });
+      throw new ProductStudioInputError(
+        "Restoring writes to the store, so these flags must all be on: " + off.join(", ") + ".",
+      );
+    }
+  }
+
+  // Every succeeded write this project made, oldest first. Restores are
+  // logged too (marked `restore: true`) and are not themselves undone.
+  const logs = (
+    await prisma.productStudioPublishLog.findMany({
+      where: { projectId: row.id, status: "succeeded" },
+      orderBy: { createdAt: "asc" },
+      select: {
+        kind: true,
+        storeId: true,
+        sourceProductId: true,
+        bigCommerceImageId: true,
+        requestPayload: true,
+        beforeSnapshot: true,
+      },
+    })
+  ).filter((log) => !isRestorePayload(log.requestPayload));
+  const first = logs[0];
+  const original = first ? snapshotLive(first.beforeSnapshot) : null;
+  if (!first || !original) {
+    throw new ProductStudioInputError(
+      "This project has no succeeded publish with a before-snapshot, so there is nothing to restore from.",
+    );
+  }
+  const storeId = first.storeId;
+  const sourceProductId = first.sourceProductId;
+  if (logs.some((log) => log.storeId !== storeId || log.sourceProductId !== sourceProductId)) {
+    throw new ProductStudioInputError(
+      "This project published to more than one listing; restore it by hand from its publish log.",
+    );
+  }
+  const descriptionLogs = logs.filter((log) => log.kind === "description");
+  const lastDescription = descriptionLogs[descriptionLogs.length - 1];
+  const source: RestoreSource = {
+    original,
+    uploadedImageIds: logs
+      .filter((log) => log.kind === "image" && log.bigCommerceImageId != null)
+      .map((log) => log.bigCommerceImageId!),
+    publishedDescriptionHtml: lastDescription
+      ? payloadDescription(lastDescription.requestPayload)
+      : null,
+  };
+
+  const credentialOutcome = await resolveStoreCredentials(storeId);
+  if (!credentialOutcome.ok) throw new ProductStudioInputError(credentialOutcome.reason);
+  const credentials = credentialOutcome.credentials;
+  const live = await readBigCommerceProductContent({ credentials, productId: sourceProductId });
+  if (!live.ok) {
+    throw new ProductStudioInputError(
+      "Could not read the live listing, so nothing will be restored. " + live.message,
+    );
+  }
+
+  const plan = planListingRestore(source, live.snapshot);
+  const context = {
+    projectId: row.id,
+    projectTitle: row.confirmedTitle ?? row.title,
+    storeId,
+    bigCommerceProductId: sourceProductId,
+    liveName: live.snapshot.name,
+  };
+  if (!plan.ok) {
+    await writeAudit({
+      actorUserId: args.actorUserId,
+      action: "product_studio.restore_refused",
+      entityType: "ProductStudioProject",
+      entityId: row.id,
+      afterData: { ...context, refusedBecause: plan.reason, message: plan.message },
+    });
+    throw new ProductStudioInputError(plan.message);
+  }
+  const result: RestoreResult = {
+    projectId: row.id,
+    storeId,
+    sourceProductId,
+    liveName: live.snapshot.name,
+    applied: false,
+    plan,
+    steps: [],
+  };
+  if (!args.apply) return result;
+
+  await writeAudit({
+    actorUserId: args.actorUserId,
+    action: "product_studio.restore_requested",
+    entityType: "ProductStudioProject",
+    entityId: row.id,
+    afterData: { ...context, plan },
+  });
+
+  const beforeSnapshot = json({
+    capturedAt: new Date().toISOString(),
+    bigCommerceProductId: sourceProductId,
+    live: live.snapshot,
+  });
+  const common = {
+    projectId: row.id,
+    projectTitle: row.confirmedTitle ?? row.title,
+    storeId,
+    productId: row.productId,
+    sourceProductId,
+    writtenById: args.actorUserId,
+    beforeSnapshot,
+  };
+  // One write: its log row first, then the call, then the outcome on the row.
+  const step = async (
+    kind: RestoreStep["kind"],
+    imageId: number | null,
+    payload: unknown,
+    send: () => Promise<
+      { ok: true; response: unknown } | { ok: false; message: string; response?: unknown }
+    >,
+  ): Promise<boolean> => {
+    const log = await prisma.productStudioPublishLog.create({
+      data: {
+        ...common,
+        kind: kind === "description" ? "description" : "image",
+        status: "queued",
+        requestPayload: json({ restore: true, step: kind, ...(payload as object) }),
+      },
+      select: { id: true },
+    });
+    const outcome = await send();
+    await prisma.productStudioPublishLog.update({
+      where: { id: log.id },
+      data: outcome.ok
+        ? { status: "succeeded", responsePayload: json(outcome.response), writtenAt: new Date() }
+        : {
+            status: "failed",
+            errorMessage: outcome.message,
+            responsePayload: json(outcome.response ?? null),
+          },
+    });
+    result.steps.push({
+      kind,
+      imageId,
+      status: outcome.ok ? "succeeded" : "failed",
+      message: outcome.ok ? null : outcome.message,
+    });
+    return outcome.ok;
+  };
+
+  let ok = true;
+  if (plan.thumbnail) {
+    const request = {
+      productId: sourceProductId,
+      imageId: plan.thumbnail.imageId,
+      isThumbnail: true,
+      sortOrder: plan.thumbnail.sortOrder,
+    };
+    ok = await step("thumbnail", request.imageId, buildImageUpdateRequestPayload(request), () =>
+      updateBigCommerceProductImage({ credentials, ...request }),
+    );
+  }
+  for (const imageId of plan.deleteImageIds) {
+    if (!ok) break;
+    const request = { productId: sourceProductId, imageId };
+    ok = await step("delete_image", imageId, buildImageDeleteRequestPayload(request), () =>
+      deleteBigCommerceProductImage({ credentials, ...request }),
+    );
+  }
+  if (ok && plan.description) {
+    const request = { productId: sourceProductId, html: plan.description.html };
+    ok = await step("description", null, buildDescriptionRequestPayload(request), () =>
+      writeBigCommerceProductDescription({ credentials, ...request }),
+    );
+  }
+  result.applied = ok;
+
+  if (ok) {
+    // Nothing should send this content to the listing again.
+    await prisma.productStudioAsset.updateMany({
+      where: { projectId: row.id, bigCommerceImageId: { in: [...source.uploadedImageIds] } },
+      data: { uploadApprovedAt: null, publishedAt: null, bigCommerceImageId: null },
+    });
+    await prisma.productStudioProject.update({
+      where: { id: row.id },
+      data: {
+        descriptionUploadApprovedAt: null,
+        descriptionUploadApprovedById: null,
+        descriptionPublishedAt: null,
+      },
+    });
+  }
+  await writeAudit({
+    actorUserId: args.actorUserId,
+    action: ok ? "product_studio.listing_restored" : "product_studio.restore_failed",
+    entityType: "ProductStudioProject",
+    entityId: row.id,
+    afterData: { ...context, steps: result.steps, notes: plan.notes },
+  });
+  if (!ok) {
+    logger.error({ projectId: row.id, steps: result.steps }, "product studio restore failed");
+  }
+  return result;
+}
+
+function isRestorePayload(payload: unknown): boolean {
+  return Boolean(
+    payload && typeof payload === "object" && (payload as { restore?: unknown }).restore === true,
+  );
+}
+
+function payloadDescription(payload: unknown): string | null {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+  const body = (payload as { body?: { description?: unknown } }).body;
+  return typeof body?.description === "string" ? body.description : null;
+}
+
+function snapshotLive(snapshot: unknown): RestoreSource["original"] | null {
+  if (!snapshot || typeof snapshot !== "object") return null;
+  const live = (snapshot as { live?: unknown }).live;
+  if (!live || typeof live !== "object") return null;
+  const record = live as { name?: unknown; description?: unknown; images?: unknown };
+  if (!Array.isArray(record.images)) return null;
+  return {
+    name: typeof record.name === "string" ? record.name : null,
+    description: typeof record.description === "string" ? record.description : null,
+    images: record.images as RestoreSource["original"]["images"],
   };
 }
