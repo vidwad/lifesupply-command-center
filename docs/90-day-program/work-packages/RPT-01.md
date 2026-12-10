@@ -1,0 +1,134 @@
+# RPT-01 — Commercial reporting and the monthly management pack
+
+**RPT-01a is the data contract.** This brief fixes what the pack measures, from which record, under which rule, with what label, before any page or PDF is built (docs/45 §5.6: "define data contracts before UI"). Drafted December 10, 2026 by the lead from the gap register, the deployed DAT-01 increments and the existing report pipeline. Nothing in it is implemented.
+
+## Identification and business case
+
+- **Task ID / wave / priority:** RPT-01 / waves 2–4 / P0. Increments: RPT-01a contract (this brief), RPT-01b read-only pack preview, RPT-01c export with analyst notes, RPT-01d reconciliation sample.
+- **Business problem and customer/management value:** Management has no monthly commercial pack it can trust. The existing Monthly Management Report reads `FinancialSummary`, which holds 16 seed rows and no QuickBooks data, and counts orders by a third sale rule (`status != cancelled`); `reports` has 0 rows in production. The dashboard's revenue KPI reads the same seed rows. A pack built on the order data the program has now verified (DAT-01a/a2/b/e/f/g) gives one set of monthly commercial figures per store with their source, rule, coverage and currency printed beside them.
+- **Success metric and baseline (source/date/confidence):** (1) One closed month per store produced from the contract with every figure labelled Measured / Estimated / Missing; baseline none. (2) The pack's sale count and sale revenue for that month match the Admin → Reconciliation report for the same month within the evaluator's tolerance; baseline no reconciliation has run (DAT-01e deployed December 10, owner runs it). (3) No figure in the pack comes from a seed row; baseline the current Monthly Management Report does.
+- **Task status:** PLANNED. RPT-01a drafted; nothing built.
+- **Owner / implementation agent / reviewer:** Lead (contract) / lifesupply-data (RPT-01b–d) / lifesupply-release-review.
+- **Base SHA / branch / upstream PRs:** main `e3a453e` (DAT-01f); DAT-01g on PR #297 (channel column; owner's merge). Increments branch as `claude/90d-rpt-01-<slug>`.
+
+## Scope and dependencies
+
+- **Already-built modules/objects to reuse:** `src/server/services/orders/sale-rule.ts` (`SALE_ORDER_WHERE`, `countsAsSale`); `src/server/services/sales-intelligence/index.ts` (`getSalesOverview`, `getProductSalesStats`, `getSalesDataReadiness`, `positiveOrNull`); `src/server/services/data-quality/scorecard.ts` (store-month coverage, freshness, backlog); `src/server/services/customers/lifetime-metrics.ts`; `src/lib/month-range.ts` (UTC calendar months); the report pipeline in `src/server/services/reports/index.ts` (`createGeneratedReport`, `Report` row, `ReportStatus`, approval transitions, react-pdf route, `REPORTS_*` permissions); `exports/csv.ts` and `exports/xlsx.ts`; `ttl-cache.ts`; Admin → Reconciliation reports (`ReconciliationReport`).
+- **Exact allowed paths to edit (RPT-01b onward, data lane):** new `src/server/services/reports/commercial-pack/**` (contract types, queries, assembly, tests); new `src/app/(dashboard)/reports/commercial/**`; `src/server/services/reports/index.ts` only to add a `commercial_pack` report type and generator that calls the new module; `src/server/services/reports/pdf-document.tsx` for the pack layout; `docs/11_REPORTING_REQUIREMENTS.md` §8 addendum; this brief. Shared contracts (`sale-rule.ts`, `lifetime-metrics.ts`) are not edited here.
+- **Explicitly excluded files and systems:** `prisma/schema.prisma` and migrations (the `Report` row's `metadata` Json holds the pack; no new table in v1); QuickBooks, GA4 and Mailchimp connectors (not configured; their sections are Missing until ANL-01 and the owner's credentials); feature flags; investor and board report generators; any distribution or email; the dashboard leaderboards (DAT-01d).
+- **Interfaces, source-of-truth and DTO contract:** §1 below. BigCommerce is the source of truth for orders, lines and customers; QuickBooks for accounting figures (none connected: every accounting figure is Missing, never estimated from orders); the Command Center for exceptions, tasks and the pack itself.
+- **Dependencies and owner decisions:** DAT-POL-5 (timezone and currency statement) before RPT-01b renders a month; DAT-POL-2 (in-flight, disputed, incomplete treatment) for the rows in §1.3; DAT-POL-3 (seed rows) for the exclusion rule in §1.1, which v1 applies read-side regardless; DAT-POL-8 (channel allow-list) before the pack is used alongside any Catalyst test order; DAT-POL-6 (cost source) before any margin figure is Measured; the owner's reconciliation runs (DAT-01e) for RPT-01d.
+- **Store(s) / country(ies) / data classes affected:** LifeSupply.ca and Wellmart Medical (Canada); order, line, customer aggregates; no customer identifiers in the pack.
+- **Expected release type:** RPT-01b read-only, class A. RPT-01c export, class A (file produced on request, stored as a `Report` row, approval through the existing workflow; no distribution). RPT-01d evidence only.
+- **Feature flags, RBAC, audit and rollback posture:** No new flag. Pages and exports behind the existing `REPORTS_VIEW` / `REPORTS_GENERATE` permissions; generation writes the existing `report.generated` audit row. Rollback is a revert of the merge commit; a generated pack is a row the owner can mark `archived`.
+
+## 1. The contract (RPT-01a)
+
+### 1.1 Population rules, stated once and reused
+
+| Rule | Definition | Source |
+| --- | --- | --- |
+| Period | A calendar month. **UTC until DAT-POL-5 is decided**; the lead recommends America/Toronto store-local months. The pack prints the timezone and the bounds on every page. | `src/lib/month-range.ts` |
+| Store | One pack per store (`Store.id`), plus a consolidated page that sums the stores. The Balkowitsch connection has no store and is absent, stated. | `Store` |
+| Valid order (sale) | `countsAsSale`: status not in {cancelled, refunded} and payment not in {failed, refunded}. **No other rule may appear in the pack.** | `sale-rule.ts` |
+| Excluded from every figure | `sourceSystem = 'seed'` orders and customers (DAT-POL-3, read-side now); orders from a channel outside the store's live-channel list once DAT-POL-8 is decided (all orders are channel 1 today). | DAT-01g |
+| Currency | `Order.currency` as stored; the pack states "CAD" when every order in the month is CAD and otherwise lists the currencies and does not sum across them. | `Order.currency` |
+| Tax basis | Header figures are tax-inclusive (`subtotal`, `grandTotal`); line figures are shown ex tax and inc tax, named as such (DAT-01f). | docs/36 §7.2.1 |
+
+### 1.2 Figures, with their classification
+
+Classification vocabulary from the gap register: **Measured** (read from a source record under a stated rule), **Estimated** (derived with a stated method), **Missing** (no source). Every figure in the DTO carries its class; the renderer prints it.
+
+| Figure | Definition | Class | Source |
+| --- | --- | --- | --- |
+| Orders | count of sale orders in the period | Measured | `Order` |
+| Gross sales (inc tax) | sum of `grandTotal` over sale orders | Measured | `Order` |
+| Product sales (inc tax) | sum of `subtotal` over sale orders | Measured | `Order` |
+| Discounts | sum of `discountTotal` | Measured | `Order` |
+| Shipping charged | sum of `shippingTotal` | Measured | `Order` |
+| Tax | sum of `taxTotal` | Measured | `Order` |
+| Refunds | sum of `refundedTotal` over sale orders (partial refunds; fully refunded orders are not sales) | Measured | `Order` |
+| Net sales (inc tax) | gross sales − refunds | Estimated (method stated; the open PR #58 "Net Sales" definition is reconciled here, not re-decided) | derived |
+| Average order value | gross sales ÷ orders | Estimated | derived |
+| Units | sum of `OrderItem.quantity` over sale orders | Measured, with coverage | `OrderItem` |
+| Line sales ex tax / inc tax | sums of `lineSubtotal` / `lineTotal` | Measured, with coverage | `OrderItem` |
+| Header-line gap | `headerLineGapIncTax` over orders with lines | Measured | `getSalesOverview` |
+| Customers buying | distinct `customerId` on sale orders; unlinked orders counted separately as "no customer" | Measured, with link rate | `Order` |
+| New vs returning | first-order month equals the period (new) or earlier (returning), over linked customers only | Estimated (depends on the link rate; stated) | `Customer.firstOrderAt` |
+| Guest share | sale orders whose customer is `bigcommerce_guest` | Measured | `Customer.sourceSystem` |
+| Top products | top 20 by line sales ex tax, with units and link coverage | Measured, with coverage | `getProductSalesStats` |
+| Category mix | top-level store category of each product's primary category | Estimated (mapping from the November 12 analysis; not yet a service) | `Product`/`Category` |
+| Gross margin | **Missing** (1 of 1,895 lines costed; DAT-POL-6) | Missing | — |
+| Fulfilment exceptions | orders with `exceptionStatus` open at period end; delayed orders | Measured | `Order` |
+| In flight / disputed / incomplete | BigCommerce Awaiting Payment, Disputed, Incomplete counts and value, as their own rows, never inside sales (DAT-POL-2 pending; the rows exist either way) | Measured | `Order.metadata.bcRaw.status_id` |
+| Marketing | **Missing** until Mailchimp is connected | Missing | — |
+| Website traffic and conversion | **Missing** until GA4 (ANL-01, DAT-POL-7) | Missing | — |
+| QuickBooks revenue, COGS, expenses, cash | **Missing** until QuickBooks is connected; the pack never substitutes order figures for accounting figures | Missing | — |
+| Data coverage | line coverage, customer link rate, cost known rate, last successful sync per type, orders without a customer | Measured | `scorecard.ts` |
+
+### 1.3 DTO
+
+Server-only types in `src/server/services/reports/commercial-pack/contract.ts`; nothing customer-identifying leaves the server.
+
+```ts
+type Classification = "measured" | "estimated" | "missing";
+type Figure = { value: number | null; class: Classification; coverage?: number | null; note?: string };
+type PackPeriod = { month: string; timezone: "UTC" | "America/Toronto"; rangeStart: string; rangeEnd: string; currency: string | "mixed" };
+type StorePack = {
+  storeId: string; storeName: string; period: PackPeriod;
+  sales: { orders: Figure; grossSales: Figure; productSales: Figure; discounts: Figure; shipping: Figure; tax: Figure; refunds: Figure; netSales: Figure; averageOrderValue: Figure };
+  lines: { units: Figure; lineSalesExTax: Figure; lineSalesIncTax: Figure; headerLineGap: Figure };
+  customers: { buying: Figure; noCustomer: Figure; newCustomers: Figure; returningCustomers: Figure; guestShare: Figure };
+  products: { top: { productId: string; name: string; sku: string | null; lineSalesExTax: number; units: number }[]; categoryMix: { category: string; lineSalesExTax: number; share: number }[] | null };
+  margin: { grossMargin: Figure };
+  operations: { openExceptions: Figure; delayedOrders: Figure; awaitingPayment: Figure; disputed: Figure; incomplete: Figure };
+  external: { marketing: Figure; traffic: Figure; accounting: Figure };
+  coverage: { lineCoverage: number | null; customerLinkRate: number | null; costKnownRate: number | null; lastSuccessfulRunByType: Record<string, string>; ordersWithoutCustomer: number };
+  comparisons: { priorMonth: Partial<StorePack["sales"]> | null; sameMonthLastYear: Partial<StorePack["sales"]> | null };
+};
+type CommercialPack = { generatedAt: string; period: PackPeriod; stores: StorePack[]; consolidated: StorePack["sales"]; notes: { author: string; text: string }[]; decisions: { id: string; question: string; status: string }[] };
+```
+
+### 1.4 What the pack says about itself
+
+Every page prints: period and timezone; the sale rule in one sentence; the tax basis of each column; the currency statement; the data coverage block; "unaudited, not reconciled to QuickBooks"; the generation time and the last successful sync per type; and the open decisions (DAT-POL-2, -3, -5, -6, -8) that affect its figures. A figure classed Missing renders as "not connected", never as 0.
+
+## 2. Increments
+
+| Increment | Content | Status |
+| --- | --- | --- |
+| RPT-01a | This contract; reviewed by the data specialist and the release reviewer; owner reads §1.1 and §1.2 and records DAT-POL-5 | PLANNED (drafted December 10, 2026) |
+| RPT-01b | `commercial-pack` module: queries one after another, bounded by `orderDate`, store-month cached (ttl-cache, 30 minutes); `/reports/commercial` page per store and month with the §1.4 statements; 390 px check | PLANNED |
+| RPT-01c | `commercial_pack` report type: generate a `Report` row with the pack as metadata, PDF through the existing route, XLSX export of the figure table, analyst notes and decisions captured on the row; approval workflow unchanged; no distribution | PLANNED |
+| RPT-01d | Reconciliation sample: the pack's orders and gross sales for one closed month per store against the Admin → Reconciliation report for the same month; recorded in docs/42 §8 and here | PLANNED (needs the owner's DAT-01e runs) |
+
+## Test-first acceptance examples
+
+| ID | Given / action / expected result | Test or evidence | Status |
+| --- | --- | --- | --- |
+| WP-01 | Given a store-month with sale, cancelled, refunded and declined orders, when the pack is built, then orders and gross sales count only the sale orders, and the figure's class is `measured` | contract test with fixtures | NOT RUN |
+| WP-02 | Given no QuickBooks connection, then every accounting figure is `missing` with value null and renders as "not connected", never 0 | contract test; page test | NOT RUN |
+| WP-03 | Given a user without `REPORTS_VIEW`, when they open the pack, then the page refuses; without `REPORTS_GENERATE` the export is refused | page test | NOT RUN |
+| WP-04 | Given the pack at 390 px, then the figure table scrolls inside its card and the statements block is readable | manual Playwright, as DAT-01b | NOT RUN |
+| WP-05 | Given a closed month reconciled by the owner, then the pack's orders and gross sales match the reconciliation report's sale-rule rows within the evaluator's tolerance | docs/42 §8 rows | NOT RUN |
+| WP-06 | Given a generated pack, then it is a `Report` row in `draft`, the audit row names the actor, nothing is sent anywhere | service test; audit log | NOT RUN |
+| WP-07 | Given seed orders or customers in the database, then no pack figure includes them | contract test with a seed fixture | NOT RUN |
+| WP-08 | Given a month with mixed currencies, then the pack lists them and does not sum across them | contract test | NOT RUN |
+
+## Execution and review
+
+- Branch/file owner: data lane per OWNERSHIP_MATRIX.md; `reports/index.ts` edits lead-reviewed.
+- Unit/integration/Playwright tests: see table.
+- pnpm typecheck / lint / format:check / test / build: recorded per increment PR.
+- Screenshot/log evidence (sanitize): aggregates only; no dollar figures in this public repository.
+- Independent reviewer findings: none yet (RPT-01a is a document).
+- Production/release change classification: see "Expected release type".
+- PR link / head SHA / merge SHA: RPT-01a on the commissioning PR #292.
+- Deployed host/SHA and exact authorization if applicable: none.
+- KPI impact (observed / not yet measurable): not yet measurable.
+- Open defects and blockers: DAT-POL-2, -3, -5, -6, -8; no QuickBooks, GA4 or Mailchimp connection; PR #58 "Net Sales" definition to reconcile with §1.2.
+- Next task: RPT-01b after DAT-POL-5.
+
+## Stage closure
+
+Recorded in STATUS.md by the lead when evidence exists. A green build is IMPLEMENTED at most.
