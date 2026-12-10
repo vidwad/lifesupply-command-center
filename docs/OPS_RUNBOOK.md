@@ -629,6 +629,37 @@ to write. What the restore does and does not do:
 A listing that more than one project published to is skipped; restore that
 one by hand from its publish log.
 
+### Nightly BigCommerce incrementals (DAT-01c, December 10, 2026)
+
+Three Inngest crons in the worker dispatch an incremental sync for every
+mapped BigCommerce store:
+
+| Function | Entity | Time (UTC) |
+| --- | --- | --- |
+| `bc-nightly-products-incremental` | products | 07:10 |
+| `bc-nightly-customers-incremental` | customers | 07:40 |
+| `bc-nightly-orders-incremental` | orders | 08:10 |
+
+That is about 02:10 to 03:10 in Toronto. The schedule avoids the 03:15 UTC
+audit-retention job and the six-hourly delay sweep, and runs products first
+so order lines can link to them.
+
+How they run:
+- Each cron only dispatches, through the same `dispatchBigCommerceSync` the
+  Admin buttons use, so every store gets its `IntegrationSyncLog` row, and
+  that row is the per-entity watermark the next run reads.
+- A store whose run of the same entity is still marked running from the last
+  six hours is skipped, with its reason in the audit row.
+- Every dispatch writes one `sync.bigcommerce.scheduled_dispatch` audit row
+  with no actor.
+- The syncs read from BigCommerce and write only to the Command Center.
+
+To stop them, pause the three functions in the Inngest dashboard (Functions →
+Pause). That takes effect at once and survives deploys. The kill-switch does
+not cover them because they write nothing outside the Command Center. To
+remove them, revert `src/server/inngest/functions/bigcommerce/nightly-incrementals.ts`
+and its registration in `src/worker.ts`.
+
 ### Delayed-order sweep
 The worker runs `operations-delay-sweep` every 6 hours (also on demand via
 the **Run delay sweep now** button on `/operations`, permission
