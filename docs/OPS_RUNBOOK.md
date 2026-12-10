@@ -176,6 +176,20 @@ missed, because the last customers incremental counted as a success with an
 hours-wide window; recovery is a customers **full** sync, then the relink job
 below. A partial run does not move the watermark.
 
+**Commercial pack (RPT-01b, December 10, 2026):** **Reports → Commercial
+pack** (`REPORTS_VIEW`) shows one month's commercial figures per store from
+the synced order data, with a consolidated page when the stores share one
+currency: sale orders and gross, product and net sales (tax-inclusive, net
+being gross minus partial refunds on sale orders), the excluded fully refunded
+and cancelled/declined rows, lines ex and inc tax, customers (new versus
+returning over linked customers, with the bias stated), top products and
+category mix, operational states as at generation, and every figure's basis
+(Measured / Derived / Estimated / Missing) and coverage. Accounting, traffic
+and marketing figures read "not connected"; nothing is substituted. Months are
+UTC until DAT-POL-5; the contract is `docs/90-day-program/work-packages/RPT-01.md`.
+Read on request, nine bounded queries in sequence per store-month, held 30
+minutes; nothing is filed or sent (that is RPT-01c).
+
 **Data quality (DAT-01b, December 9, 2026):** **Admin → Data quality**
 (`ADMIN_MANAGE_INTEGRATIONS`) shows, per store and UTC month for the last six
 months, how many orders count as sales under the sale rule, what share of them

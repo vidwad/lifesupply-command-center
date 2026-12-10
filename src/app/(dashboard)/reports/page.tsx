@@ -45,13 +45,20 @@ export default async function ReportsPage() {
         description="Generated management, financial, marketing, and investor reports."
         breadcrumb={`${reports.length} ${reports.length === 1 ? "report" : "reports"}`}
         actions={
-          canGenerate && (
-            <Link href="/reports/new">
-              <Button size="sm">
-                <Plus className="h-4 w-4" /> Generate report
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href="/reports/commercial">
+              <Button size="sm" variant="outline">
+                Commercial pack
               </Button>
             </Link>
-          )
+            {canGenerate && (
+              <Link href="/reports/new">
+                <Button size="sm">
+                  <Plus className="h-4 w-4" /> Generate report
+                </Button>
+              </Link>
+            )}
+          </div>
         }
       />
 

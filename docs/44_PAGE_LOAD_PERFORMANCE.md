@@ -162,6 +162,22 @@ run one after another, shared through one 30-minute cache warmed last at process
 The planner flattens an unfenced subquery and sorts before projecting, so the narrowing only holds
 with the fence; the test asserts it. Nothing on the page queries per visitor.
 
+### `/reports/commercial` (RPT-01b, December 10, 2026)
+
+The monthly commercial pack reads one store-month as nine bounded queries in sequence (contract in
+`docs/90-day-program/work-packages/RPT-01.md` §1.4), held per store-month in a keyed cache for 30
+minutes with stale-while-revalidate, loaded on first request and not warmed at start. Measured on
+production with `EXPLAIN (ANALYZE, BUFFERS)` for LifeSupply.ca, October 2026 (679 orders):
+
+| Query | Plan | Time |
+| --- | --- | --- |
+| Orders pass (fenced, narrowed; sale, excluded, status-id and exception counters) | `orders_orderDate_idx` range scan, 679 rows, index-only `EXISTS` on lines | 81 ms |
+| Category mix (recursive walk of 984 categories, 813 lines) | CTE over `categories`, nested loops on `order_items_orderId_idx` and `products_pkey` | 615 ms |
+| Lines, top products, customers, open orders, payment methods | Same range scan with joins on primary keys; not measured separately, each is a subset of the two above | — |
+| Prior month and same month last year | The orders pass twice more | ~80 ms each |
+
+The Toronto variant of a month (DAT-POL-5) changes only the bounds, not the plan.
+
 ## 6. Open items
 
 | Item | Measured | Note |
