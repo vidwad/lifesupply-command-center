@@ -8,8 +8,10 @@
  * store, so the channel of every historical order is known before any
  * Catalyst prelaunch channel places a test order. Only rows whose column is
  * still null and whose payload carries a positive integer channel are
- * written; a payload without one stays null, visibly. Nothing else changes
- * and nothing is deleted.
+ * written; a payload without one stays null, visibly. The regex and the
+ * bigint guard keep a value that would overflow the integer column out of
+ * the cast, so a bad payload cannot abort a batch. Nothing else changes and
+ * nothing is deleted.
  */
 import { Prisma, type PrismaClient } from "@prisma/client";
 
@@ -30,7 +32,7 @@ export function channelBacklogSql(storeId?: string): Prisma.Sql {
     SELECT
       o."storeId" AS "storeId",
       count(*)::int AS pending,
-      count(*) FILTER (WHERE (o.metadata -> 'bcRaw' ->> 'channel_id') ~ '^[1-9][0-9]*$')::int AS fillable
+      count(*) FILTER (WHERE (o.metadata -> 'bcRaw' ->> 'channel_id') ~ '^[1-9][0-9]{0,9}$')::int AS fillable
     FROM orders o
     WHERE o."channelId" IS NULL
       AND o."sourceSystem" = 'bigcommerce'
@@ -58,7 +60,8 @@ export async function applyChannelBackfill(
         SELECT i.id FROM orders i
         WHERE i."channelId" IS NULL
           AND i."sourceSystem" = 'bigcommerce'
-          AND (i.metadata -> 'bcRaw' ->> 'channel_id') ~ '^[1-9][0-9]*$'
+          AND (i.metadata -> 'bcRaw' ->> 'channel_id') ~ '^[1-9][0-9]{0,9}$'
+          AND (i.metadata -> 'bcRaw' ->> 'channel_id')::bigint < 2147483648
           ${storeClause}
         LIMIT ${batch}
       )

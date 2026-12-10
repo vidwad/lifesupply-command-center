@@ -13,7 +13,7 @@ describe("channelBacklogSql", () => {
   it("counts only synced orders without a channel, and those fillable from the payload", () => {
     const sql = flat(channelBacklogSql().text);
     expect(sql).toContain(`WHERE o."channelId" IS NULL AND o."sourceSystem" = 'bigcommerce'`);
-    expect(sql).toContain(`'channel_id') ~ '^[1-9][0-9]*$')::int AS fillable`);
+    expect(sql).toContain(`'channel_id') ~ '^[1-9][0-9]{0,9}$')::int AS fillable`);
     expect(channelBacklogSql("s1").values).toEqual(["s1"]);
     expect(flat(channelBacklogSql("s1").text)).toContain(`AND o."storeId" = $1`);
   });
@@ -34,7 +34,8 @@ describe("applyChannelBackfill", () => {
       `UPDATE orders o SET "channelId" = (o.metadata -> 'bcRaw' ->> 'channel_id')::int`,
     );
     expect(sql).toContain(`WHERE i."channelId" IS NULL AND i."sourceSystem" = 'bigcommerce'`);
-    expect(sql).toContain(`~ '^[1-9][0-9]*$'`);
+    expect(sql).toContain(`~ '^[1-9][0-9]{0,9}$'`);
+    expect(sql).toContain(`::bigint < 2147483648`);
     expect(sql).toContain(`LIMIT $1`);
     expect(sql).not.toMatch(/DELETE|"customerId"|status/);
   });

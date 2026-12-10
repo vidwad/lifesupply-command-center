@@ -7,7 +7,9 @@
  *     orderNumber, status, paymentStatus, fulfillmentStatus, orderDate,
  *     subtotal, discountTotal, shippingTotal, taxTotal, grandTotal,
  *     currency, paymentMethod, refundedTotal (Phase 3D),
- *     channelId (DAT-01g: the storefront channel the order was placed on),
+ *     channelId (DAT-01g: the storefront channel the order was placed on;
+ *       BC-owned like the rest, so a payload without channel_id writes null
+ *       over a backfilled value, and the backfill reads the same payload),
  *     customerId (linked from synced Customer rows by BC id)
  *
  *   CC-OWNED (set on create only; NEVER touched by sync):
