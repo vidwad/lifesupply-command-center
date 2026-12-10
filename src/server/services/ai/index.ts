@@ -15,7 +15,8 @@ import { aiCall } from "./call";
 
 export { AiNotConfiguredError, AiProviderNotConfiguredError } from "./errors";
 
-function buildBriefingContext(
+/** Exported for tests. */
+export function buildBriefingContext(
   data: Awaited<ReturnType<typeof getDashboardData>>,
   reactivation: ReactivationSummary,
 ): string {
@@ -29,6 +30,10 @@ function buildBriefingContext(
   lines.push(`# Period: ${periodLabel} (vs. ${prevLabel})`);
   lines.push("");
   lines.push("## Consolidated financials");
+  // DAT-01i: the model must not present seed figures as fact.
+  if (data.financialSource.seedNotice) {
+    lines.push(`- Data source: ${data.financialSource.seedNotice}`);
+  }
   lines.push(`- Revenue: ${fmt(data.revenue.current)} (${pct(data.revenue.deltaPct)} vs prior)`);
   lines.push(
     `- Gross profit: ${fmt(data.grossProfit.current)} (${pct(data.grossProfit.deltaPct)} vs prior)`,

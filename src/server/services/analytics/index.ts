@@ -1,6 +1,17 @@
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/server/db/client";
+import { logger } from "@/server/logger";
+import {
+  countSeedRows,
+  isSeedWebsiteMetric,
+  websiteMetricSeedNotice,
+  type SeedCount,
+} from "@/server/services/data-quality/seed-markers";
+import {
+  getSourceProvenance,
+  unknownSourceProvenance,
+} from "@/server/services/data-quality/seed-provenance";
 
 const num = (d: Prisma.Decimal | null | undefined): number => (d == null ? 0 : Number(d));
 
@@ -42,6 +53,21 @@ export type AnalyticsDashboard = {
     revenue: number;
     purchases: number;
   }[];
+
+  /**
+   * Which of the WebsiteMetric rows behind this page (the range and the
+   * prior range its comparisons use) are seed (DAT-01i). Labels only:
+   * every figure above is computed from the same rows as before, seed or
+   * not (DAT-POL-3 is open). When the GA4 provenance cannot be read,
+   * every row counts as seed.
+   */
+  metricSource: {
+    metrics: SeedCount;
+    /** `connectionState` of the GA4 connections; null says nothing about them. */
+    ga4Connected: boolean | null;
+    /** Shown above the figures; null when no row is seed. */
+    seedNotice: string | null;
+  };
 };
 
 export async function getAnalyticsDashboard(args: {
@@ -86,6 +112,23 @@ export async function getAnalyticsDashboard(args: {
       _sum: { users: true, sessions: true, revenue: true, purchases: true },
     }),
   ]);
+
+  // Seed label (DAT-01i): counted among the rows already loaded; the GA4
+  // provenance comes from a cache shared for thirty minutes, so this adds
+  // no query to the request. If the lookup fails, no store counts as
+  // synced, so every row is labelled and nothing is said about GA4.
+  const provenance = await getSourceProvenance().catch((err: unknown) => {
+    logger.warn({ err }, "source provenance could not be read for the seed label");
+    return unknownSourceProvenance();
+  });
+  const metrics = countSeedRows([...rows, ...prevRows], (r) =>
+    isSeedWebsiteMetric(r, provenance.firstGa4SyncByStore),
+  );
+  const metricSource = {
+    metrics,
+    ga4Connected: provenance.ga4Connected,
+    seedNotice: websiteMetricSeedNotice(metrics, provenance.ga4Connected),
+  };
 
   const totals = rows.reduce(
     (acc, r) => ({
@@ -181,5 +224,6 @@ export async function getAnalyticsDashboard(args: {
     prevTotals,
     daily,
     perStore,
+    metricSource,
   };
 }

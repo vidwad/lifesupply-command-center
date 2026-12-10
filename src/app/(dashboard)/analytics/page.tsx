@@ -58,7 +58,11 @@ export default async function AnalyticsPage({
         value={{
           route: "/analytics",
           title: "Analytics",
-          filters: { range: data.range, store: data.store?.name ?? "All stores" },
+          filters: {
+            range: data.range,
+            store: data.store?.name ?? "All stores",
+            ...(data.metricSource.seedNotice ? { dataSource: data.metricSource.seedNotice } : {}),
+          },
           storeId: data.store?.id,
           figures: [
             { label: "Users", value: data.totals.users.toLocaleString() },
@@ -130,6 +134,17 @@ export default async function AnalyticsPage({
             );
           })}
         </div>
+
+        {/* Seed label (DAT-01i): shown only when rows behind these figures are seed. */}
+        {data.metricSource.seedNotice && (
+          <p
+            role="note"
+            data-testid="analytics-seed-notice"
+            className="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+          >
+            {data.metricSource.seedNotice}
+          </p>
+        )}
 
         {/* KPI row */}
         <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-6">
