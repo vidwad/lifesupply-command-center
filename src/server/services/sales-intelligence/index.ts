@@ -84,14 +84,33 @@ export type SalesOverview = {
    */
   revenue: number;
   /**
-   * Product revenue from order headers — `subtotal`, excluding tax and
-   * shipping. This is the figure comparable to `lineRevenue`; `revenue` is not.
+   * Product revenue from order headers — `subtotal`, which the order sync
+   * stores **tax-inclusive** (`subtotal_inc_tax`, falling back to
+   * `subtotal_ex_tax` only when the store sends no inclusive figure), before
+   * shipping. Renamed from `productRevenue` on December 10, 2026 (DAT-01f):
+   * the old name was documented as excluding tax and was compared with the
+   * ex-tax `lineRevenue`, which is not like for like.
    */
-  productRevenue: number;
+  productRevenueIncTax: number;
+  /**
+   * The same header figure summed over the orders that carry at least one
+   * line, so it can be compared with the line totals without the coverage
+   * gap getting in the way.
+   */
+  productRevenueIncTaxOrdersWithLines: number;
   averageOrderValue: number | null;
   /** Line-item-derived. Only as complete as `lineItemCoverage`. */
   unitsSold: number;
+  /** Line revenue **ex tax** (`lineSubtotal`, BigCommerce `total_ex_tax`). */
   lineRevenue: number;
+  /** Line revenue **inc tax** (`lineTotal`, BigCommerce `total_inc_tax`): the like-for-like comparison to the header subtotal. */
+  lineRevenueIncTax: number;
+  /**
+   * Header subtotal of the orders with lines minus their inc-tax line total.
+   * Zero when every order's lines add up to its header; positive when lines
+   * are missing or short; negative when lines exceed the header.
+   */
+  headerLineGapIncTax: number;
   /** Null when no line in range carried a usable cost. */
   grossProfit: number | null;
   grossMarginPct: number | null;
@@ -115,16 +134,20 @@ export async function getSalesOverview(
 ): Promise<SalesOverview> {
   const where = orderFilter(range, scope);
 
-  const [orderAgg, ordersWithItems, lineAgg, costedAgg] = await Promise.all([
+  const [orderAgg, withItemsAgg, lineAgg, costedAgg] = await Promise.all([
     prisma.order.aggregate({
       where,
       _count: { _all: true },
       _sum: { grandTotal: true, subtotal: true },
     }),
-    prisma.order.count({ where: { ...where, items: { some: {} } } }),
+    prisma.order.aggregate({
+      where: { ...where, items: { some: {} } },
+      _count: { _all: true },
+      _sum: { subtotal: true },
+    }),
     prisma.orderItem.aggregate({
       where: { order: where },
-      _sum: { quantity: true, lineSubtotal: true },
+      _sum: { quantity: true, lineSubtotal: true, lineTotal: true },
     }),
     // Gross profit is only meaningful over lines whose cost is known, so the
     // costed subset is aggregated separately rather than treating a missing
@@ -136,9 +159,12 @@ export async function getSalesOverview(
   ]);
 
   const orderCount = orderAgg._count._all;
+  const ordersWithItems = withItemsAgg._count._all;
   const revenue = numOrZero(orderAgg._sum.grandTotal);
-  const productRevenue = numOrZero(orderAgg._sum.subtotal);
+  const productRevenueIncTax = numOrZero(orderAgg._sum.subtotal);
+  const productRevenueIncTaxOrdersWithLines = numOrZero(withItemsAgg._sum.subtotal);
   const lineRevenue = numOrZero(lineAgg._sum.lineSubtotal);
+  const lineRevenueIncTax = numOrZero(lineAgg._sum.lineTotal);
   const costedRevenue = numOrZero(costedAgg._sum.lineSubtotal);
   const grossProfit = costedRevenue > 0 ? numOrZero(costedAgg._sum.estimatedGrossProfit) : null;
 
@@ -146,10 +172,14 @@ export async function getSalesOverview(
     range,
     orderCount,
     revenue,
-    productRevenue,
+    productRevenueIncTax,
+    productRevenueIncTaxOrdersWithLines,
     averageOrderValue: orderCount > 0 ? Math.round((revenue / orderCount) * 100) / 100 : null,
     unitsSold: lineAgg._sum.quantity ?? 0,
     lineRevenue,
+    lineRevenueIncTax,
+    headerLineGapIncTax:
+      Math.round((productRevenueIncTaxOrdersWithLines - lineRevenueIncTax) * 100) / 100,
     grossProfit,
     grossMarginPct:
       grossProfit == null ? null : grossMargin(costedRevenue, costedRevenue - grossProfit),

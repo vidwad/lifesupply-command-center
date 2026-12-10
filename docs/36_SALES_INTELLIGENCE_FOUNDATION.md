@@ -193,6 +193,10 @@ This layer does not silently "fix" the dashboard. Changing a headline revenue fi
 
 Consequence: gross profit and margin are `null`, not `0`, when cost is unknown. **A missing margin and a zero margin are different facts.**
 
+### 7.2.1 The header subtotal is tax-inclusive, and is compared only with the inc-tax line total
+
+**Addendum, December 10, 2026 (DAT-01f).** The order sync stores `Order.subtotal` from BigCommerce `subtotal_inc_tax` (falling back to `subtotal_ex_tax` only when no inclusive figure is sent), so the overview's header product figure is tax-inclusive. It was named `productRevenue`, documented as excluding tax, and set beside `lineRevenue`, which is the ex-tax `lineSubtotal`; the two were never like for like. The field is now `productRevenueIncTax`; `lineRevenueIncTax` (the sum of `lineTotal`, BigCommerce `total_inc_tax`) is added; and `headerLineGapIncTax` is the header subtotal of the orders that carry lines minus their inc-tax line total, which is zero when every order's lines add up to its header and positive when lines are missing or short. `lineRevenue` stays ex tax for the per-product figures. Gap register §2.5 of the 90-day program recorded the mismatch.
+
 ### 7.3 Margin opportunity is derived from the pricing rule
 
 Target margin = `(m − 1) / m` where `m` is the enabled rule's `minCostMultiplier` — the same multiplier `floorPrice()` uses. At the shipped 1.40 default that is 28.57%. Deriving rather than hardcoding is what keeps "low margin" here and "below floor" there describing the same thing. With no enabled rule, opportunity is `null` rather than assuming a default.
