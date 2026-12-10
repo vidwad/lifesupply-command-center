@@ -275,4 +275,25 @@ describe("the 90-day program's read-only commercial tools (AI-01a)", () => {
     expect(queue.restTotal).toBe(0);
     expect(queue.formula).toMatch(/10 per gap/);
   });
+
+  it("carry a source the answer can cite: the page path and the computed time", async () => {
+    const trimmed = (await byName("lifecycle_cohorts").run({ storeId: "s" }, ctx)) as {
+      source: { page: string; cache: string };
+    };
+    expect(trimmed.source).toMatchObject({
+      page: "/marketing/cohorts?store=s",
+      cache: "30 minutes",
+    });
+    const queue = (await byName("listing_candidate_queue").run({ storeId: "s" }, ctx)) as {
+      source: { page: string };
+    };
+    expect(queue.source.page).toBe("/products/studio/queue?store=s");
+    const scorecard = (await byName("data_quality_scorecard").run({}, ctx)) as {
+      source: { page: string };
+    };
+    expect(scorecard.source.page).toBe("/admin/data-quality");
+    const prompt = readFileSync(join(__dirname, "prompt.ts"), "utf8");
+    expect(prompt).toContain("cite its page path and computed time");
+    expect(prompt).toContain("never give 0 or an estimate for it");
+  });
 });

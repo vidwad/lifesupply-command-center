@@ -223,6 +223,11 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
             categoryMix: s.products.categoryMix.slice(0, pack.stores.length > 1 ? 5 : 8),
           },
         })),
+        source: {
+          page: `/reports/commercial?month=${month}${str(args.storeId) ? `&store=${str(args.storeId)}` : ""}`,
+          computedAt: pack.generatedAt,
+          cache: "30 minutes",
+        },
         note: "Figures are held for 30 minutes; months are UTC until DAT-POL-5 is decided; the open decisions listed affect these figures.",
       };
     },
@@ -234,7 +239,17 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       "How complete and how fresh the synced order data is, per store and month for the last six months: sale orders, customer link rate, line coverage, product/variant link rates, cost-known rate, Awaiting Payment / Disputed / Incomplete counts, the last successful sync run per type, and the orders stored without a customer (the relink backlog). Read-only. Use before trusting any figure, and to answer 'when did we last sync' questions.",
     permissions: [PERMISSIONS.AI_USE, PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS],
     parameters: { type: "object", properties: {}, additionalProperties: false },
-    run: async () => getDataQualityScorecard(),
+    run: async () => {
+      const scorecard = await getDataQualityScorecard();
+      return {
+        ...scorecard,
+        source: {
+          page: "/admin/data-quality",
+          computedAt: scorecard.computedAt,
+          cache: "30 minutes",
+        },
+      };
+    },
   },
 
   {
@@ -255,6 +270,11 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       return {
         ...cohorts,
         worklist: { ...cohorts.worklist, entries: cohorts.worklist.entries.slice(0, 20) },
+        source: {
+          page: `/marketing/cohorts?store=${storeId}`,
+          computedAt: cohorts.computedAt,
+          cache: "30 minutes",
+        },
         note: "Figures are held for 30 minutes and trail the syncs; a cohort on screen is not an audience; MKT-GO decides any send.",
       };
     },
@@ -286,6 +306,11 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         ...queue,
         rest: queue.rest.slice(0, limit),
         restTotal: queue.rest.length,
+        source: {
+          page: `/products/studio/queue?store=${storeId}`,
+          computedAt: queue.computedAt,
+          cache: "30 minutes",
+        },
         formula:
           "score = demand points (100 for the store's best seller in the window down to about 0 across the 1,000-product demand pool; 0 with no sales) + 10 per gap; ties by sales, units, then id",
       };

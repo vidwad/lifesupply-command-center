@@ -104,7 +104,7 @@ Four read-only tools answer from the services the program's pages already use, e
 | `lifecycle_cohorts` | `ai.use_customer_context`, `marketing.view` | `marketing/cohorts` for one store: cohort sizes, consent-known rate, eligible count (0 until a consent source exists), the worklist's first 20 entries; counts and product names only. |
 | `listing_candidate_queue` | `ai.use`, `products.update` | `product-studio/candidate-queue` for one store: the top 20 and up to 50 more rows, the score formula, published-to-store and approved-not-published counts. |
 
-None of them takes an action; `draft_task` remains the only mutation-shaped tool and it drafts. `tools.test.ts` pins the permissions, the argument refusals and the read-only canary over the directory.
+None of them takes an action; `draft_task` remains the only mutation-shaped tool and it drafts. Each result carries a `source` (the page path, the computed time, the cache length), and the system prompt tells the model to cite it beside the figures, to warn when the computed time is over an hour old or a reported sync run over a day old, and to call a `missing` basis "not connected" rather than 0 (AI-01b). `tools.test.ts` pins the permissions, the argument refusals and the read-only canary over the directory.
 
 ### 4.3a Tools (first set, as planned)
 
