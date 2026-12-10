@@ -18,6 +18,8 @@
  *   5. A pre-write read of the live price must succeed. Without it there is
  *      nothing to restore, and a writeback with no rollback story is a one-way
  *      change to a customer-facing price.
+ *   6. The live SKU from that read must match the SKU the pricing run
+ *      recorded, so a price never lands on a different product's listing.
  *
  * One recommendation per explicit user action. There is no loop, no batch, no
  * scheduler, and no Inngest function in this file — deliberately, so no code
@@ -46,6 +48,7 @@ import { flagsBlockingWriteback } from "./writeback-read";
 import {
   canWriteBack,
   describeMissingMapping,
+  liveSkuMatches,
   resolveBigCommerceTarget,
   type ResolvedTarget,
   type WritebackVerdict,
@@ -263,6 +266,22 @@ export async function writeRecommendationToBigCommerce(args: {
         "Refusing to write. " +
         before.message,
     );
+  }
+
+  // ---- Gate 6: the live listing is the one that was priced ---------------
+  const identity = liveSkuMatches(item!.sku, before.snapshot.sku);
+  if (!identity.ok) {
+    const message =
+      `The live listing's SKU (${before.snapshot.sku}) is not the SKU this recommendation was priced for ` +
+      `(${item!.sku}). Refusing to write a price to what may be a different product.`;
+    await auditRefusal({
+      actorUserId: args.actorUserId,
+      row,
+      target: resolvedTarget,
+      reason: "listing_identity_mismatch",
+      message,
+    });
+    throw new PricingValidationError(message);
   }
 
   const requestPayload = buildSalePriceRequestPayload({

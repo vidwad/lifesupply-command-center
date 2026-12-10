@@ -266,3 +266,24 @@ export function canUserWriteBack(user: { permissions: string[] } | null | undefi
   if (!user || !Array.isArray(user.permissions)) return false;
   return user.permissions.includes(WRITEBACK_PERMISSION);
 }
+
+/**
+ * Whether the live listing is the one this recommendation was priced for
+ * (DAT-01j follow-up, December 10, 2026). Before store-scoped keys, two
+ * stores sharing a BigCommerce id overwrote each other's rows, and six
+ * listings received another product's content; a price could have gone to
+ * the wrong listing the same way. The pre-write read returns the live SKU,
+ * so the write is refused when it differs from the SKU the pricing run
+ * recorded. Comparison ignores case and surrounding space. A side with no
+ * SKU proves nothing either way, so it is reported but not refused.
+ */
+export function liveSkuMatches(
+  recordedSku: string | null | undefined,
+  liveSku: string | null | undefined,
+): { ok: boolean; compared: boolean } {
+  const norm = (sku: string | null | undefined) => (sku ?? "").trim().toLowerCase();
+  const recorded = norm(recordedSku);
+  const live = norm(liveSku);
+  if (!recorded || !live) return { ok: true, compared: false };
+  return { ok: recorded === live, compared: true };
+}

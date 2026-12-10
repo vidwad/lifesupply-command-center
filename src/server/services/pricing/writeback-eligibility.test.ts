@@ -15,6 +15,7 @@ import {
   canWriteBack,
   describeMissingMapping,
   hasSuccessfulWriteback,
+  liveSkuMatches,
   REQUIRED_WRITEBACK_FLAGS,
   resolveBigCommerceTarget,
   WRITEBACK_PERMISSION,
@@ -284,5 +285,20 @@ describe("successful-writeback detection", () => {
     expect(hasSuccessfulWriteback([{ status: "succeeded" }])).toBe(true);
     // A rolled-back write is not a live one, so it does not block a re-write.
     expect(hasSuccessfulWriteback([{ status: "rolled_back" }])).toBe(false);
+  });
+});
+
+describe("liveSkuMatches", () => {
+  it("accepts the same SKU regardless of case and surrounding space", () => {
+    expect(liveSkuMatches("DRV-14700", " drv-14700 ")).toEqual({ ok: true, compared: true });
+  });
+
+  it("refuses a different SKU", () => {
+    expect(liveSkuMatches("DRV-14700", "MCK-55021")).toEqual({ ok: false, compared: true });
+  });
+
+  it("does not refuse when either side has no SKU, and says it did not compare", () => {
+    expect(liveSkuMatches(null, "DRV-14700")).toEqual({ ok: true, compared: false });
+    expect(liveSkuMatches("DRV-14700", "  ")).toEqual({ ok: true, compared: false });
   });
 });
