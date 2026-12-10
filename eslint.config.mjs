@@ -24,6 +24,8 @@ const eslintConfig = [
       "build/**",
       "dist/**",
       "next-env.d.ts",
+      // Claude Code agent worktrees are whole checkouts inside the repo.
+      ".claude/worktrees/**",
     ],
   },
 ];

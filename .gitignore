@@ -59,3 +59,6 @@ test-results
 
 # Developer-local MCP credentials and overrides
 .mcp.json
+
+# Claude Code agent worktrees
+.claude/worktrees/
