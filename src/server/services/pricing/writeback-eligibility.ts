@@ -275,7 +275,8 @@ export function canUserWriteBack(user: { permissions: string[] } | null | undefi
  * the wrong listing the same way. The pre-write read returns the live SKU,
  * so the write is refused when it differs from the SKU the pricing run
  * recorded. Comparison ignores case and surrounding space. A side with no
- * SKU proves nothing either way, so it is reported but not refused.
+ * SKU proves nothing, and this module fails closed, so the caller refuses
+ * an uncompared listing too (`listing_identity_unverifiable`).
  */
 export function liveSkuMatches(
   recordedSku: string | null | undefined,

@@ -331,9 +331,12 @@ Deploying it:
   Old worker code upserts against the dropped keys, and new code against keys
   that do not exist yet, so every record would fail.
 - **Price write-back stays off** (`pricing.writebacks`) until the repair has
-  been checked. Since DAT-01k it refuses a write when the live SKU differs
-  from the SKU the pricing run recorded (`pricing.writeback_refused`, reason
-  `listing_identity_mismatch`).
+  been checked. Since DAT-01k it refuses a write, audited as
+  `pricing.writeback_refused`, when the catalogue row belongs to another
+  store or the live SKU differs from the SKU the pricing run recorded
+  (`listing_identity_mismatch`), and when either side has no SKU, since
+  that listing cannot be confirmed (`listing_identity_unverifiable`).
+  Uploaded pricing lists match SKUs within the run's store only.
 
 Repair once it is live, one store at a time or both together:
 

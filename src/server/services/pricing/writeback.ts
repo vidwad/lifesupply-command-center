@@ -18,8 +18,9 @@
  *   5. A pre-write read of the live price must succeed. Without it there is
  *      nothing to restore, and a writeback with no rollback story is a one-way
  *      change to a customer-facing price.
- *   6. The live SKU from that read must match the SKU the pricing run
- *      recorded, so a price never lands on a different product's listing.
+ *   6. The catalogue row must belong to the item's store, and the live SKU
+ *      from that read must match the SKU the pricing run recorded, so a price
+ *      never lands on a different product's listing. No SKU means no write.
  *
  * One recommendation per explicit user action. There is no loop, no batch, no
  * scheduler, and no Inngest function in this file — deliberately, so no code
@@ -76,7 +77,7 @@ async function loadRecommendation(recommendationId: string) {
           storeId: true,
           productId: true,
           productVariantId: true,
-          product: { select: { id: true, sourceSystem: true, sourceId: true } },
+          product: { select: { id: true, sourceSystem: true, sourceId: true, storeId: true } },
           productVariant: { select: { id: true, sourceSystem: true, sourceId: true } },
         },
       },
@@ -269,19 +270,44 @@ export async function writeRecommendationToBigCommerce(args: {
   }
 
   // ---- Gate 6: the live listing is the one that was priced ---------------
+  // Two checks, both fail closed: the catalogue row belongs to the item's
+  // store, and the live SKU matches the SKU the run recorded. A listing with
+  // no SKU on either side cannot be verified, so it is refused too.
   const identity = liveSkuMatches(item!.sku, before.snapshot.sku);
-  if (!identity.ok) {
-    const message =
-      `The live listing's SKU (${before.snapshot.sku}) is not the SKU this recommendation was priced for ` +
-      `(${item!.sku}). Refusing to write a price to what may be a different product.`;
+  const productStoreId = item!.product?.storeId ?? null;
+  const identityRefusal =
+    productStoreId !== storeId
+      ? {
+          reason: "listing_identity_mismatch",
+          message:
+            "The catalogue row this recommendation points at belongs to a different store. " +
+            "Refusing to write a price to another store's listing.",
+        }
+      : !identity.compared
+        ? {
+            reason: "listing_identity_unverifiable",
+            message:
+              "The live listing or the priced item has no SKU, so it cannot be confirmed as the " +
+              "product that was priced. Refusing to write.",
+          }
+        : !identity.ok
+          ? {
+              reason: "listing_identity_mismatch",
+              message:
+                `The live listing's SKU (${before.snapshot.sku?.trim()}) is not the SKU this ` +
+                `recommendation was priced for (${item!.sku?.trim()}). Refusing to write a price ` +
+                "to what may be a different product.",
+            }
+          : null;
+  if (identityRefusal) {
     await auditRefusal({
       actorUserId: args.actorUserId,
       row,
       target: resolvedTarget,
-      reason: "listing_identity_mismatch",
-      message,
+      reason: identityRefusal.reason,
+      message: identityRefusal.message,
     });
-    throw new PricingValidationError(message);
+    throw new PricingValidationError(identityRefusal.message);
   }
 
   const requestPayload = buildSalePriceRequestPayload({

@@ -354,5 +354,9 @@ describe("the live-SKU identity gate (DAT-01k)", () => {
     expect(logRow).toBeGreaterThan(gate);
     expect(write).toBeGreaterThan(gate);
     expect(code).toContain('reason: "listing_identity_mismatch"');
+    expect(code).toContain('reason: "listing_identity_unverifiable"');
+    const refusalThrow = code.indexOf("throw new PricingValidationError(identityRefusal.message)");
+    expect(refusalThrow).toBeGreaterThan(gate);
+    expect(refusalThrow).toBeLessThan(logRow);
   });
 });

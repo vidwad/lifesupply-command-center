@@ -217,7 +217,7 @@ export async function buildUploadRunAction(
       resolveMinCostMultiplier(storeId),
       resolveDailyBatchSize(storeId),
     ]);
-    const candidates = await candidatesFromUpload({ rows: parsed.rows });
+    const candidates = await candidatesFromUpload({ storeId, rows: parsed.rows });
     const items = buildItems(candidates, multiplier);
 
     if (!confirm) {
