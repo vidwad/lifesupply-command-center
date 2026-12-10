@@ -981,6 +981,18 @@ export async function restoreProductStudioListing(args: {
         reason: "feature_disabled",
         message: "Restore: disabled flags: " + off.join(", "),
       });
+      await writeAudit({
+        actorUserId: args.actorUserId,
+        action: "product_studio.restore_refused",
+        entityType: "ProductStudioProject",
+        entityId: row.id,
+        afterData: {
+          projectId: row.id,
+          apply: true,
+          refusedBecause: "feature_disabled",
+          disabledFlags: off,
+        },
+      });
       throw new ProductStudioInputError(
         "Restoring writes to the store, so these flags must all be on: " + off.join(", ") + ".",
       );

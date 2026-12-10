@@ -16,6 +16,7 @@ import { getProductStudioProject, summarizeProjectAssets } from "./index";
 import { stripListingLinks } from "./listing-copy";
 import { parseListingBlocks, type ListingBlock } from "./listing-format";
 import { latestGeneratedBySlot } from "./publish-eligibility";
+import { publishLogLabel } from "./publish-log-label";
 import { listPublishLogs } from "./publish-read";
 import type { ReportImage } from "./report-images";
 import { reportImageForAsset } from "./report-thumbnails";
@@ -241,12 +242,7 @@ export function summarizeProject(
       descriptionPublishedAt: project.descriptionPublishedAt,
       history: logs.slice(0, 12).map((log) => ({
         at: log.writtenAt ?? log.createdAt,
-        label:
-          log.kind === "description"
-            ? "Full description"
-            : "Composition " +
-              String(log.asset?.compositionSlot ?? "?") +
-              (log.bigCommerceImageId != null ? " → image #" + String(log.bigCommerceImageId) : ""),
+        label: publishLogLabel(log),
         status: log.status,
         error: log.errorMessage,
       })),

@@ -39,6 +39,8 @@ export async function publishFlagState(): Promise<{ enabled: boolean; disabledFl
  */
 export async function lastPublishedDescriptionHtml(projectId: string): Promise<string | null> {
   // A restore (DAT-01n) writes description logs too; they are not publishes.
+  // Ten rows is ample: a restore writes at most one description log, and a
+  // second restore of the same listing has nothing left to write.
   const logs = await prisma.productStudioPublishLog.findMany({
     where: { projectId, kind: "description", status: "succeeded" },
     orderBy: { writtenAt: "desc" },
