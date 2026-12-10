@@ -5,6 +5,8 @@ import type { Prisma, Report } from "@prisma/client";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 
+import { getCommercialPack, type CommercialPack, type PackTimezone } from "./commercial-pack";
+
 const num = (d: Prisma.Decimal | null | undefined): number => (d == null ? 0 : Number(d));
 const numOrNull = (d: Prisma.Decimal | null | undefined): number | null =>
   d == null ? null : Number(d);
@@ -21,11 +23,25 @@ export async function listReports(filters: ListReportsFilters = {}) {
   const where: Prisma.ReportWhereInput = {};
   if (filters.reportType) where.reportType = filters.reportType;
 
+  // The list never needs a report's metadata or source references: a filed
+  // commercial pack carries tens of kilobytes of figures, and fifty such
+  // rows would be read on every visit to /reports (RPT-01c review).
   const reports = await prisma.report.findMany({
     where,
     orderBy: { createdAt: "desc" },
     take: 50,
-    include: {
+    select: {
+      id: true,
+      title: true,
+      reportType: true,
+      periodStart: true,
+      periodEnd: true,
+      version: true,
+      status: true,
+      summary: true,
+      createdAt: true,
+      updatedAt: true,
+      approvedAt: true,
       preparedBy: { select: { id: true, name: true, email: true } },
       approvedBy: { select: { id: true, name: true, email: true } },
     },
@@ -278,15 +294,32 @@ async function buildSnapshotForPeriod(args: { periodId: string; divisionCode?: s
  * (docs/19 §9 acceptance: "reports cite source periods and data freshness";
  * docs/11 §8 controls: closed?/unaudited/QuickBooks sync timestamp).
  */
-async function buildSourceReferences(period: { id: string; name: string; status: string }) {
+/**
+ * A report's period is a FinancialPeriod row for the financial reports, or
+ * a plain calendar month for the commercial pack (RPT-01c, RPT-DEC-2): then
+ * there is no id or status, `sourcePeriods` is empty and `periodClosed` is
+ * null, never inferred. The pack never creates a FinancialPeriod.
+ */
+type ReportPeriod = {
+  id?: string;
+  name: string;
+  startDate: Date;
+  endDate: Date;
+  status?: string;
+};
+
+async function buildSourceReferences(period: ReportPeriod) {
   const qbo = await prisma.integrationConnection.findFirst({
     where: { integrationType: "quickbooks" },
     orderBy: { updatedAt: "desc" },
     select: { lastSuccessfulSyncAt: true },
   });
-  const periodClosed = period.status === "approved" || period.status === "closed";
+  const periodClosed =
+    period.status == null ? null : period.status === "approved" || period.status === "closed";
   return {
-    sourcePeriods: [{ id: period.id, name: period.name, status: period.status }],
+    sourcePeriods: period.id
+      ? [{ id: period.id, name: period.name, status: period.status ?? null }]
+      : [],
     dataFreshness: {
       qboLastSuccessfulSyncAt: qbo?.lastSuccessfulSyncAt?.toISOString() ?? null,
       periodClosed,
@@ -299,7 +332,7 @@ async function buildSourceReferences(period: { id: string; name: string; status:
 type GeneratedReportInput = {
   title: string;
   reportType: string;
-  period: { id: string; name: string; startDate: Date; endDate: Date; status: string };
+  period: ReportPeriod;
   division: { code: string };
   preparedById: string;
   summary: string;
@@ -443,6 +476,97 @@ export async function generateBoardReport(args: {
  * never auto-distributed (investor.distribution flag governs release
  * elsewhere).
  */
+/** What a `commercial_pack` report row keeps in `metadata` (RPT-01c). */
+export type CommercialPackReportMetadata = {
+  kind: "commercial_pack";
+  pack: CommercialPack;
+  notes: { authorUserId: string; authorName: string; text: string; at: string }[];
+};
+
+export function isCommercialPackMetadata(value: unknown): value is CommercialPackReportMetadata {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    (value as { kind?: unknown }).kind === "commercial_pack" &&
+    typeof (value as { pack?: unknown }).pack === "object"
+  );
+}
+
+/**
+ * Files the monthly commercial pack as a Report row (RPT-01c): the pack as
+ * computed now, one optional analyst note, a plain month period, status
+ * `generated` as every generated report, the existing approval workflow
+ * thereafter. Nothing is sent or distributed; PDF and XLSX are produced on
+ * request by the export routes. Months are UTC until DAT-POL-5 is decided.
+ */
+export async function generateCommercialPackReport(args: {
+  month: string;
+  storeId?: string;
+  preparedById: string;
+  preparedByName: string;
+  note?: string;
+  timezone?: PackTimezone;
+}): Promise<Report> {
+  const timezone = args.timezone ?? "UTC";
+  const pack = await getCommercialPack({ month: args.month, timezone, storeId: args.storeId });
+  if (!pack) throw new Error(`No pack for ${args.month}: the month is malformed or in the future.`);
+  if (pack.stores.length === 0) throw new Error("No store to report on.");
+  const scope = args.storeId ? pack.stores[0]!.storeName : "All stores";
+  const note = args.note?.trim();
+  const metadata: CommercialPackReportMetadata = {
+    kind: "commercial_pack",
+    pack,
+    notes: note
+      ? [
+          {
+            authorUserId: args.preparedById,
+            authorName: args.preparedByName,
+            text: note.slice(0, 4000),
+            at: new Date().toISOString(),
+          },
+        ]
+      : [],
+  };
+  return createGeneratedReport({
+    title: `Commercial pack — ${pack.period.label} (${scope})`,
+    reportType: "commercial_pack",
+    // The row's dates are the calendar month itself, from the month key, so
+    // a store-local month (DAT-POL-5) never stores the next month's first day.
+    period: {
+      name: `${pack.period.label} (${timezone})`,
+      startDate: new Date(
+        Date.UTC(Number(args.month.slice(0, 4)), Number(args.month.slice(5, 7)) - 1, 1),
+      ),
+      endDate: new Date(
+        Date.UTC(Number(args.month.slice(0, 4)), Number(args.month.slice(5, 7)), 0),
+      ),
+    },
+    division: { code: "CONS" },
+    preparedById: args.preparedById,
+    summary: buildPackSummary(pack, scope),
+    metadata: metadata as unknown as Prisma.InputJsonValue,
+  });
+}
+
+function buildPackSummary(pack: CommercialPack, scope: string): string {
+  const lines: string[] = [];
+  const money = (v: number | null, currency: string) =>
+    v == null
+      ? "not connected"
+      : currency === "mixed"
+        ? v.toLocaleString("en-CA")
+        : v.toLocaleString("en-CA", { style: "currency", currency, maximumFractionDigits: 0 });
+  for (const s of pack.stores) {
+    lines.push(
+      `${s.storeName}: ${s.sales.orders.value ?? 0} sale orders, gross sales ${money(s.sales.grossSales.value, s.period.currency)} (inc tax), net sales ${money(s.sales.netSales.value, s.period.currency)} after partial refunds; ${s.excluded.fullyRefunded.count.value ?? 0} fully refunded and ${s.excluded.cancelledOrDeclined.count.value ?? 0} cancelled or declined orders excluded; customer link rate ${s.coverage.customerLinkRate == null ? "n/a" : Math.round(s.coverage.customerLinkRate * 100) + "%"}; margin not connected.`,
+    );
+  }
+  lines.push(
+    `${pack.period.label}, ${pack.period.timezone} month, ${scope}. Sale rule shared with every order figure; header figures tax-inclusive; seed rows excluded; unaudited and not reconciled to QuickBooks. Open decisions: ${pack.decisions.map((d) => d.id).join(", ")}.`,
+  );
+  return lines.join("\n");
+}
+
 export async function generateInvestorLenderPackage(args: {
   periodId: string;
   preparedById: string;

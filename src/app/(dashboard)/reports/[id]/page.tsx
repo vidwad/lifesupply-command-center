@@ -8,7 +8,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { formatCurrency, formatDate, formatDateTime, formatPercent } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
-import { getReportById, type ReportSnapshot } from "@/server/services/reports";
+import {
+  getReportById,
+  isCommercialPackMetadata,
+  type ReportSnapshot,
+} from "@/server/services/reports";
+import { packRows } from "@/server/services/reports/commercial-pack/rows";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 
 import { RequestApprovalButton } from "./approval-button";
@@ -37,7 +42,8 @@ export default async function ReportDetailPage({ params }: Props) {
   const report = await getReportById(id);
   if (!report) notFound();
 
-  const snapshot = report.metadata as unknown as ReportSnapshot | null;
+  const pack = isCommercialPackMetadata(report.metadata) ? report.metadata : null;
+  const snapshot = pack ? null : (report.metadata as unknown as ReportSnapshot | null);
   const canExport = userHasPermission(user, PERMISSIONS.REPORTS_EXPORT);
   const canRequestApproval = userHasPermission(user, PERMISSIONS.REPORTS_GENERATE);
   const isApprovableState = report.status === "generated" || report.status === "under_review";
@@ -69,6 +75,13 @@ export default async function ReportDetailPage({ params }: Props) {
                 </a>
               </Button>
             )}
+            {canExport && pack && (
+              <Button size="sm" variant="outline" asChild>
+                <a href={`/api/reports/${report.id}/xlsx`}>
+                  <Download className="h-4 w-4" /> Download XLSX
+                </a>
+              </Button>
+            )}
             {canRequestApproval && (
               <RequestApprovalButton reportId={report.id} disabled={!isApprovableState} />
             )}
@@ -89,7 +102,96 @@ export default async function ReportDetailPage({ params }: Props) {
         )}
 
         {snapshot && <ReportBody snapshot={snapshot} />}
+        {pack && <PackBody metadata={pack} />}
       </div>
+    </div>
+  );
+}
+
+function PackBody({
+  metadata,
+}: {
+  metadata: {
+    pack: Parameters<typeof packRows>[0];
+    notes: { authorName: string; text: string; at: string }[];
+  };
+}) {
+  const rows = packRows(metadata.pack);
+  const stores = [...new Set(rows.map((r) => r.store))];
+  const fmt = (r: (typeof rows)[number], v: number | null) => {
+    if (v == null) return r.basis === "missing" ? "not connected" : "—";
+    if (r.unit === "money")
+      return r.currency === "mixed" ? v.toLocaleString("en-CA") : formatCurrency(v, r.currency);
+    if (r.unit === "share") return formatPercent(v, 1);
+    return v.toLocaleString("en-CA");
+  };
+  return (
+    <div className="space-y-6">
+      {metadata.notes.length > 0 && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">Analyst notes</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {metadata.notes.map((n, i) => (
+              <p key={i}>
+                <span className="font-medium">{n.authorName}</span>{" "}
+                <span className="text-muted-foreground">{formatDate(n.at)}</span>: {n.text}
+              </p>
+            ))}
+          </CardContent>
+        </Card>
+      )}
+      {stores.map((store) => (
+        <Card key={store}>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-base">{store}</CardTitle>
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="py-2">Section</th>
+                  <th className="py-2">Figure</th>
+                  <th className="py-2 text-right">Value</th>
+                  <th className="py-2">Basis</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {rows
+                  .filter((r) => r.store === store)
+                  .map((r) => (
+                    <tr key={`${r.section}|${r.figure}`}>
+                      <td className="py-1.5 pr-3 text-muted-foreground">{r.section}</td>
+                      <td className="py-1.5 pr-3">{r.figure}</td>
+                      <td className="py-1.5 text-right tabular-nums">{fmt(r, r.value)}</td>
+                      <td className="py-1.5 pl-3 text-xs text-muted-foreground">
+                        {r.basis}
+                        {r.coverage != null ? ` · coverage ${formatPercent(r.coverage, 0)}` : ""}
+                        {r.note ? ` · ${r.note}` : ""}
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      ))}
+      <Card>
+        <CardHeader className="pb-3">
+          <CardTitle className="text-base">Open decisions that affect these figures</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ul className="space-y-1 text-sm">
+            {metadata.pack.decisions.map((d) => (
+              <li key={d.id}>
+                <span className="font-medium">{d.id}</span> — {d.question}:{" "}
+                <span className="text-muted-foreground">{d.status}</span>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
     </div>
   );
 }

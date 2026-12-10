@@ -17,7 +17,9 @@ import {
   type SalesSection,
   type StorePack,
 } from "@/server/services/reports/commercial-pack";
-import { requirePermission } from "@/server/permissions";
+import { requirePermission, userHasPermission } from "@/server/permissions";
+
+import { FilePackForm } from "./file-pack-form";
 
 export const metadata = { title: "Commercial pack" };
 export const dynamic = "force-dynamic";
@@ -417,7 +419,8 @@ export default async function CommercialPackPage({
 }: {
   searchParams: Promise<SearchParams>;
 }) {
-  await requirePermission(PERMISSIONS.REPORTS_VIEW);
+  const user = await requirePermission(PERMISSIONS.REPORTS_VIEW);
+  const canFile = userHasPermission(user, PERMISSIONS.REPORTS_GENERATE);
   const params = await searchParams;
   const now = new Date();
   const months = recentMonths(now, 18);
@@ -519,6 +522,21 @@ export default async function CommercialPackPage({
           pack.stores.map((s) => <StoreSection key={s.storeId} store={s} />)
         ) : (
           <p className="text-sm text-muted-foreground">That month is not available.</p>
+        )}
+
+        {pack && canFile && (
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base">File this pack</CardTitle>
+              <CardDescription>
+                Keeps the figures as shown as a report row for the approval workflow, with PDF and
+                XLSX downloads.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="pt-0">
+              <FilePackForm month={month} storeId={storeId} />
+            </CardContent>
+          </Card>
         )}
 
         {pack && (
