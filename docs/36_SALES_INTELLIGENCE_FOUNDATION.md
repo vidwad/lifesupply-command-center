@@ -133,7 +133,7 @@ Measured against production, 2026-08-24:
 ### 5.4 Reconciliation approach
 
 - **Order count and revenue** per store per month, Command Center vs BigCommerce.
-- **Line-item subtotal vs order subtotal** per order — a systematic gap indicates missing lines.
+- **Line-item total vs order subtotal** per order, both inc tax (`lineTotal` against `Order.subtotal`; see §7.2.1) — a systematic gap indicates missing lines.
 - **Order revenue vs QuickBooks** per period, at summary level only; QuickBooks stays the accounting source of truth per `CLAUDE.md` §12.
 
 ---
