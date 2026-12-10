@@ -15,7 +15,7 @@ import {
   type ReplenishmentDraftPreviewEntry,
   type ReplenishmentDraftVariant,
 } from "@/server/services/marketing/replenishment-drafts";
-import { requirePermission } from "@/server/permissions";
+import { requirePermission, userHasPermission } from "@/server/permissions";
 
 export const metadata = { title: "Replenishment drafts" };
 export const dynamic = "force-dynamic";
@@ -52,7 +52,13 @@ const REVIEW_FLAG_LABEL: Record<string, string> = {
   product_not_listed: "product no longer listed",
 };
 
-function DraftEntry({ entry }: { entry: ReplenishmentDraftPreviewEntry }) {
+function DraftEntry({
+  entry,
+  canViewCustomers,
+}: {
+  entry: ReplenishmentDraftPreviewEntry;
+  canViewCustomers: boolean;
+}) {
   const { draft, eligibility, controlGroup } = entry;
   return (
     <li
@@ -62,13 +68,19 @@ function DraftEntry({ entry }: { entry: ReplenishmentDraftPreviewEntry }) {
       data-control={controlGroup.control ? "true" : "false"}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs">
-        <Link
-          href={`/customers/${draft.customerId}`}
-          className="font-mono hover:underline"
-          title={draft.customerId}
-        >
-          …{draft.customerId.slice(-8)}
-        </Link>
+        {canViewCustomers ? (
+          <Link
+            href={`/customers/${draft.customerId}`}
+            className="font-mono hover:underline"
+            title={draft.customerId}
+          >
+            …{draft.customerId.slice(-8)}
+          </Link>
+        ) : (
+          <span className="font-mono" title={draft.customerId}>
+            …{draft.customerId.slice(-8)}
+          </span>
+        )}
         <span className="text-muted-foreground">{entry.customerType ?? "type unknown"}</span>
         <Badge variant={eligibility.eligible ? "success" : "secondary"}>
           {eligibility.eligible
@@ -131,7 +143,13 @@ function DraftEntry({ entry }: { entry: ReplenishmentDraftPreviewEntry }) {
   );
 }
 
-function VariantCard({ group }: { group: DraftVariantGroup }) {
+function VariantCard({
+  group,
+  canViewCustomers,
+}: {
+  group: DraftVariantGroup;
+  canViewCustomers: boolean;
+}) {
   return (
     <Card data-testid="variant-group" data-variant={group.variant}>
       <CardHeader className="pb-3">
@@ -167,6 +185,7 @@ function VariantCard({ group }: { group: DraftVariantGroup }) {
               <DraftEntry
                 key={`${entry.draft.customerId}|${entry.draft.productId}`}
                 entry={entry}
+                canViewCustomers={canViewCustomers}
               />
             ))}
           </ul>
@@ -186,7 +205,9 @@ export default async function ReplenishmentDraftsPage({
 }: {
   searchParams: Promise<SearchParams>;
 }) {
-  await requirePermission(PERMISSIONS.MARKETING_VIEW);
+  const user = await requirePermission(PERMISSIONS.MARKETING_VIEW);
+  // The customer page needs its own permission; without it the id stays plain text.
+  const canViewCustomers = userHasPermission(user, PERMISSIONS.CUSTOMERS_VIEW);
   const params = await searchParams;
   const stores = await listCohortStores();
   const store = stores.find((s) => s.id === params.store) ?? stores[0];
@@ -372,7 +393,7 @@ export default async function ReplenishmentDraftsPage({
 
         <section aria-label="Drafts by variant" className="space-y-4">
           {preview.variants.map((group) => (
-            <VariantCard key={group.variant} group={group} />
+            <VariantCard key={group.variant} group={group} canViewCustomers={canViewCustomers} />
           ))}
         </section>
 
