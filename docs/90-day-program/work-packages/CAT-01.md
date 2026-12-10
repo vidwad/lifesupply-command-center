@@ -5,7 +5,7 @@
 - **Task ID / wave / priority:** CAT-01 / waves 2–5 / P1. Increments: CAT-01a read-only candidate queue (this record), CAT-01b before/after drafts for the indicative cohort (needs CAT-GO), CAT-01c controlled approval flow and measurement.
 - **Business problem and customer/management value:** Product Studio has already published content for 137 of the top 200 products by demand (Studio runs October 23 to November 17, 2026); 24 of the top 200 are untreated and 13 stalled. Nobody can see which listed products most deserve the next uplift, so effort goes where it is noticed rather than where demand and listing gaps meet. CAT-01a ranks them, read-only. The pilot itself (a 20-SKU cohort, drafts, any publish mode) waits for CAT-GO.
 - **Success metric and baseline (source/date/confidence):** (1) A ranked queue per store with its scoring formula stated and the 20-SKU indicative cohort marked; baseline none. (2) The count of demand-pool products already published to the store, shown apart from internal approvals; baseline the growth finding above. (3) After CAT-GO only: before/after listing behaviour for the cohort where tracking exists (ANL-01).
-- **Task status:** IN DEVELOPMENT. CAT-01a on PR #303 (catalog specialist in its own worktree; release review GO; lead's production EXPLAIN and 390 px check done; review fixes applied before merge). Nothing generated or published.
+- **Task status:** IN DEVELOPMENT. CAT-01a IMPLEMENTED: PR #303 squash-merged `bec72a9` on December 10, 2026 (catalog specialist in its own worktree; release review GO; lead's production EXPLAIN and 390 px check; review fixes applied before merge); DEPLOYED once Render health is confirmed (STATUS.md). Nothing generated or published.
 - **Owner / implementation agent / reviewer:** Lead / lifesupply-catalog / lifesupply-release-review.
 - **Base SHA / branch / upstream PRs:** main `8edaf44`; branch `claude/90d-cat-01-candidate-queue`.
 
@@ -36,7 +36,7 @@
 - Branch/file owner: catalog lane.
 - Independent reviewer findings (December 10, 2026): GO; split "already published" into published-to-store and approved-not-published (applied); canary to forbid `$queryRawUnsafe` and `$transaction` (applied); two copy nits (applied); the products list's `performance.ts` applies half the sale rule, recorded as gap register §2.10 for the data lane; `(storeId, orderDate)` index recorded as §2.11.
 - pnpm typecheck / lint / format:check / test / build: pass on the PR's head in CI.
-- PR link / head SHA / merge SHA: PR #303; recorded in STATUS.md at merge.
+- PR link / head SHA / merge SHA: PR #303, head `fec5eed`, squash-merged `bec72a9`.
 - Deployed host/SHA and exact authorization if applicable: Render auto-deploy from main after merge.
 - KPI impact (observed / not yet measurable): not yet measurable; the queue is indicative until CAT-GO.
 - Open defects and blockers: CAT-GO; GOV-FLAGS.
