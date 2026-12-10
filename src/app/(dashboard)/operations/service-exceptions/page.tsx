@@ -16,6 +16,7 @@ import {
   draftCustomerUpdate,
   type CustomerUpdateDraft,
 } from "@/server/services/operations/draft-customer-update";
+import { getResolutionMetrics } from "@/server/services/operations/resolution-metrics";
 import {
   getServiceExceptionWorklist,
   NEXT_ACTIONS,
@@ -26,6 +27,8 @@ import {
 } from "@/server/services/operations/service-exceptions";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 
+import { ResolutionBaselineCard } from "./resolution-baseline-card";
+import { RecordResolutionForm } from "./resolution-form";
 import { AssignActionButton, CopyDraftButton } from "./row-tools";
 
 export const metadata = { title: "Service exceptions" };
@@ -84,9 +87,11 @@ function DraftDetails({ draft, orderNumber }: { draft: CustomerUpdateDraft; orde
 function WorklistRow({
   entry,
   canCreateTasks,
+  canUpdateTasks,
 }: {
   entry: ServiceExceptionEntry;
   canCreateTasks: boolean;
+  canUpdateTasks: boolean;
 }) {
   const draft = draftCustomerUpdate({
     orderNumber: entry.orderNumber,
@@ -154,12 +159,21 @@ function WorklistRow({
       <TD className="whitespace-nowrap font-medium">{entry.nextAction}</TD>
       <TD className="whitespace-nowrap">
         {entry.openTaskId ? (
-          <Link
-            href={`/tasks/${entry.openTaskId}`}
-            className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-          >
-            <ClipboardList className="h-3 w-3" aria-hidden /> Open task
-          </Link>
+          <>
+            <Link
+              href={`/tasks/${entry.openTaskId}`}
+              className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
+            >
+              <ClipboardList className="h-3 w-3" aria-hidden /> Open task
+            </Link>
+            {canUpdateTasks && (
+              <RecordResolutionForm
+                taskId={entry.openTaskId}
+                orderId={entry.orderId}
+                orderNumber={entry.orderNumber}
+              />
+            )}
+          </>
         ) : canCreateTasks ? (
           <AssignActionButton orderId={entry.orderId} nextAction={entry.nextAction} />
         ) : (
@@ -180,12 +194,15 @@ export default async function ServiceExceptionsPage({
 }) {
   const user = await requirePermission(PERMISSIONS.DASHBOARD_OPERATIONS_VIEW);
   const canCreateTasks = userHasPermission(user, PERMISSIONS.TASKS_CREATE);
+  const canUpdateTasks = userHasPermission(user, PERMISSIONS.TASKS_UPDATE);
   const params = await searchParams;
   const stores = await listActiveStores();
   const store = stores.find((s) => s.id === params.store) ?? null;
 
   // Shared per store for 30 minutes (docs/44): rows can trail a sync or a task by up to that long.
   const worklist = await getServiceExceptionWorklist(store?.id ?? null);
+  // Same sharing; loaded after the worklist, never alongside it (docs/44 §4.4).
+  const metrics = await getResolutionMetrics(store?.id ?? null);
   const actionCounts = NEXT_ACTIONS.filter((a) => worklist.counts.byAction[a] > 0);
 
   return (
@@ -288,6 +305,7 @@ export default async function ServiceExceptionsPage({
                       key={entry.orderId}
                       entry={entry}
                       canCreateTasks={canCreateTasks}
+                      canUpdateTasks={canUpdateTasks}
                     />
                   ))}
                 </TBody>
@@ -302,6 +320,12 @@ export default async function ServiceExceptionsPage({
           </CardContent>
         </Card>
 
+        <ResolutionBaselineCard
+          metrics={metrics}
+          stores={stores}
+          selectedStoreId={store?.id ?? null}
+        />
+
         <p className="text-xs text-muted-foreground" data-testid="service-exceptions-stamp">
           Computed {formatDateTime(worklist.computedAt)} from {formatNumber(worklist.rowCount)}{" "}
           candidate orders; refreshed every 30 minutes. Dates are UTC until DAT-POL-5. Delay rules:
@@ -311,6 +335,9 @@ export default async function ServiceExceptionsPage({
           {canCreateTasks
             ? " Assign action creates one task for the order, assigned to you, and records it in the audit log."
             : " Task creation needs the tasks.create permission; use the Tasks page."}
+          {canUpdateTasks
+            ? " Record resolution completes that task with a code from the fixed list and records it in the audit log; the order record itself is not changed."
+            : " Recording a resolution needs the tasks.update permission."}
         </p>
       </div>
     </div>
