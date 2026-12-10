@@ -16,6 +16,18 @@ vi.mock("@/server/services/orders", () => ({
   getOrderById: async () => null,
 }));
 vi.mock("@/server/services/pricing", () => ({ listPricingCompetitors: async () => [] }));
+vi.mock("@/server/services/data-quality/scorecard", () => ({
+  getDataQualityScorecard: async () => ({ stores: [] }),
+}));
+vi.mock("@/server/services/marketing/cohorts", () => ({
+  getStoreLifecycleCohorts: async () => ({ cohorts: [], worklist: { entries: [] } }),
+}));
+vi.mock("@/server/services/product-studio/candidate-queue", () => ({
+  getCandidateQueue: async () => ({ top20: [], rest: [] }),
+}));
+vi.mock("@/server/services/reports/commercial-pack", () => ({
+  getCommercialPack: async () => null,
+}));
 vi.mock("@/server/services/sales-intelligence", () => ({
   getSalesOverview: async () => ({}),
   getProductSalesStats: async () => [],
@@ -204,5 +216,63 @@ describe("the website window reads the published copy", () => {
     if (about.ok) expect(about.text).toContain("hero.title");
     const unknown = await readWebsiteSection("secret");
     expect(unknown.ok).toBe(false);
+  });
+});
+
+describe("the 90-day program's read-only commercial tools (AI-01a)", () => {
+  const byName = (name: string) => ASSISTANT_TOOLS.find((t) => t.name === name)!;
+  const ctx = { userId: "u", permissions: [], now: new Date("2026-12-10T05:00:00Z") };
+
+  it("carry the page's permission plus the AI context they belong to", () => {
+    expect(byName("commercial_pack").permissions).toEqual([
+      PERMISSIONS.AI_USE_FINANCIAL_CONTEXT,
+      PERMISSIONS.REPORTS_VIEW,
+    ]);
+    expect(byName("data_quality_scorecard").permissions).toEqual([
+      PERMISSIONS.AI_USE,
+      PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS,
+    ]);
+    expect(byName("lifecycle_cohorts").permissions).toEqual([
+      PERMISSIONS.AI_USE_CUSTOMER_CONTEXT,
+      PERMISSIONS.MARKETING_VIEW,
+    ]);
+    expect(byName("listing_candidate_queue").permissions).toEqual([
+      PERMISSIONS.AI_USE,
+      PERMISSIONS.PRODUCTS_UPDATE,
+    ]);
+    for (const name of [
+      "commercial_pack",
+      "data_quality_scorecard",
+      "lifecycle_cohorts",
+      "listing_candidate_queue",
+    ]) {
+      expect(byName(name).requiresDatabaseAccess).toBeUndefined();
+      expect(byName(name).description).toMatch(/read-only|never|nothing here|say so/i);
+    }
+  });
+
+  it("refuse a malformed month, a missing store id, and clamp the queue limit", async () => {
+    expect(await byName("commercial_pack").run({ month: "Oct 2026" }, ctx)).toEqual({
+      error: "month must be YYYY-MM.",
+    });
+    expect(await byName("commercial_pack").run({ month: "2026-10" }, ctx)).toMatchObject({
+      error: /No pack for 2026-10/,
+    });
+    expect(await byName("lifecycle_cohorts").run({}, ctx)).toEqual({
+      error: "storeId is required.",
+    });
+    const trimmed = (await byName("lifecycle_cohorts").run({ storeId: "s" }, ctx)) as {
+      worklist: { entries: unknown[] };
+      note: string;
+    };
+    expect(trimmed.worklist.entries).toEqual([]);
+    expect(trimmed.note).toMatch(/not an audience/);
+    const queue = (await byName("listing_candidate_queue").run(
+      { storeId: "s", limit: 999 },
+      ctx,
+    )) as { rest: unknown[]; restTotal: number; formula: string };
+    expect(queue.rest).toEqual([]);
+    expect(queue.restTotal).toBe(0);
+    expect(queue.formula).toMatch(/10 per gap/);
   });
 });
