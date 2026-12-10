@@ -3,6 +3,7 @@ import type { OrderStatus, Prisma } from "@prisma/client";
 import { createTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
 import {
+  CONSOLIDATED_ORDER,
   consolidatedSummaryWhere,
   pickConsolidated,
 } from "@/server/services/financials/consolidated";
@@ -266,6 +267,7 @@ async function loadDashboardData(): Promise<DashboardData> {
               financialPeriodId: previousPeriod.id,
               ...consolidatedSummaryWhere(consolidated?.id ?? null),
             },
+            orderBy: CONSOLIDATED_ORDER,
           }),
         )
       : null;
@@ -376,6 +378,7 @@ async function loadDashboardData(): Promise<DashboardData> {
               financialPeriodId: currentPeriod.id,
               ...consolidatedSummaryWhere(consolidated?.id ?? null),
             },
+            orderBy: CONSOLIDATED_ORDER,
           })
           .then(pickConsolidated)
       : null,
@@ -383,7 +386,10 @@ async function loadDashboardData(): Promise<DashboardData> {
       orderBy: { startDate: "desc" },
       take: 6,
       include: {
-        summaries: { where: consolidatedSummaryWhere(consolidated?.id ?? null) },
+        summaries: {
+          where: consolidatedSummaryWhere(consolidated?.id ?? null),
+          orderBy: CONSOLIDATED_ORDER,
+        },
       },
     }),
     loadOperations(),

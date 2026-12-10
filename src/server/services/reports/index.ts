@@ -4,6 +4,11 @@ import type { Prisma, Report } from "@prisma/client";
 
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
+import {
+  CONSOLIDATED_ORDER,
+  consolidatedSummaryWhere,
+  pickConsolidated,
+} from "@/server/services/financials/consolidated";
 
 import { getCommercialPack, type CommercialPack, type PackTimezone } from "./commercial-pack";
 
@@ -131,24 +136,22 @@ async function buildSnapshotForPeriod(args: { periodId: string; divisionCode?: s
   });
 
   // ---- financial summaries
-  const summary = await prisma.financialSummary.findUnique({
-    where: {
-      financialPeriodId_divisionId: { financialPeriodId: period.id, divisionId: division.id },
-    },
-  });
+  // CONS reads both consolidated conventions and prefers the QuickBooks row
+  // (divisionId null), the same rule as the dashboards (DAT-01m).
+  const summaryWhere =
+    division.code === "CONS" ? consolidatedSummaryWhere(division.id) : { divisionId: division.id };
+  const summaryFor = async (financialPeriodId: string) =>
+    pickConsolidated(
+      await prisma.financialSummary.findMany({
+        where: { financialPeriodId, ...summaryWhere },
+        orderBy: CONSOLIDATED_ORDER,
+      }),
+    );
+  const summary = await summaryFor(period.id);
   if (!summary) {
     throw new Error(`No financial summary for ${division.code} in ${period.name}.`);
   }
-  const prevSummary = previousPeriod
-    ? await prisma.financialSummary.findUnique({
-        where: {
-          financialPeriodId_divisionId: {
-            financialPeriodId: previousPeriod.id,
-            divisionId: division.id,
-          },
-        },
-      })
-    : null;
+  const prevSummary = previousPeriod ? await summaryFor(previousPeriod.id) : null;
 
   // ---- operations counts within the period (across all stores in the division for now)
   const orderWhere: Prisma.OrderWhereInput = {

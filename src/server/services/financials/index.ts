@@ -2,7 +2,7 @@ import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/server/db/client";
 
-import { consolidatedSummaryWhere, pickConsolidated } from "./consolidated";
+import { CONSOLIDATED_ORDER, consolidatedSummaryWhere, pickConsolidated } from "./consolidated";
 
 const num = (d: Prisma.Decimal | null | undefined): number => (d == null ? 0 : Number(d));
 const numOrNull = (d: Prisma.Decimal | null | undefined): number | null =>
@@ -139,7 +139,10 @@ export async function getFinancialDashboardData(args: {
     : { divisionId: division.id };
   const summaryFor = async (financialPeriodId: string) =>
     pickConsolidated(
-      await prisma.financialSummary.findMany({ where: { financialPeriodId, ...summaryWhere } }),
+      await prisma.financialSummary.findMany({
+        where: { financialPeriodId, ...summaryWhere },
+        orderBy: CONSOLIDATED_ORDER,
+      }),
     );
   const currentSummary = await summaryFor(period.id);
   const previousSummary = previousPeriod ? await summaryFor(previousPeriod.id) : null;
@@ -205,7 +208,7 @@ export async function getFinancialDashboardData(args: {
     orderBy: { startDate: "desc" },
     take: 6,
     include: {
-      summaries: { where: summaryWhere },
+      summaries: { where: summaryWhere, orderBy: CONSOLIDATED_ORDER },
     },
   });
   const trend = trendPeriods.reverse().map((p) => {
