@@ -41,7 +41,7 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 | ANL-01/02 item-level funnel | P1 | 3–5 | BLOCKED | Data + Commerce | GA4 credentials (DAT-POL-7); commerce event contract | Gap register §1 | Privacy/consent |
 | CLN-01/02 clinic reorder prototype | P1 | 4–6 | PLANNED | Clinic/ops | Real workflow/roles | TBD | No external order |
 | OPS-01/02 staff service exceptions | P1 | 4–6 | PLANNED | Clinic/ops | Order quality | TBD | Draft customer updates |
-| AI-01 source-aware commercial assistant | P1 | 4–6 | IN DEVELOPMENT: AI-01a four read-only tools (commercial pack, data-quality scorecard, lifecycle cohorts, candidate queue) on PR #306, each gated by the page's permission plus its AI context; review in progress | Lead + data | Existing permissions | PR #306; docs/43 §4.3b | No autonomous external actions; the live question and prompt-injection tests (docs/45 §5.13) are the owner's acceptance |
+| AI-01 source-aware commercial assistant | P1 | 4–6 | IN DEVELOPMENT: AI-01a four read-only tools (commercial pack, data-quality scorecard, lifecycle cohorts, candidate queue) IMPLEMENTED, PR #306 merged `2aa7237` on December 10, 2026 (reviewed GO; findings applied); deploy health recorded at the next update | Lead + data | Existing permissions | PR #306; docs/43 §4.3b | No autonomous external actions; the live question and prompt-injection tests (docs/45 §5.13) are the owner's acceptance |
 | GOV-01 release/security/monitoring | P0 | Every wave | IN DEVELOPMENT | Lead + release reviewer | Phase 11 gates | Release review of STA-00 returned 2026-12-09: package corrections applied; D1–D5 deployment-risk items recorded below | Sign-off never inferred |
 
 ## 4. Product-owner decisions (unresolved until evidenced)
