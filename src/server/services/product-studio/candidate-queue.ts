@@ -105,8 +105,17 @@ export type CandidateQueue = {
   top20: CandidateRow[];
   /** The rest of the queue, up to QUEUE_LIMIT rows in all. */
   rest: CandidateRow[];
-  /** Products in the demand pool whose Studio work already reached the store or was approved. */
-  alreadyPublished: number;
+  /**
+   * Products in the demand pool whose Studio work reached the store: a
+   * project with `descriptionPublishedAt` set or a succeeded publish log.
+   */
+  publishedToStore: number;
+  /**
+   * Products in the demand pool whose latest word is an internal approval
+   * only: a project in `approved` with no publish evidence. Never counted
+   * as published (docs/45 §5.8: an approval must not imply a live listing).
+   */
+  approvedNotPublished: number;
   /** Products in the demand pool with no gap at all (published or not). */
   complete: number;
   /** Products the demand pool holds; the pool is capped at DEMAND_POOL_LIMIT. */
@@ -263,13 +272,14 @@ export function pickProject(projects: readonly ProjectRow[]): ProjectRow | null 
   return latest(projects.filter((p) => p.status !== "archived")) ?? latest(projects);
 }
 
-/** Pure: a project's work reached the store, or the project was approved. */
-export function isPublished(project: ProjectRow): boolean {
-  return (
-    project.status === "approved" ||
-    project.descriptionPublishedAt != null ||
-    project.succeededPublishes > 0
-  );
+/** Pure: a project's work reached the store (description written, or any publish succeeded). */
+export function isPublishedToStore(project: ProjectRow): boolean {
+  return project.descriptionPublishedAt != null || project.succeededPublishes > 0;
+}
+
+/** Pure: approved inside the Command Center with no evidence of reaching the store. */
+export function isApprovedNotPublished(project: ProjectRow): boolean {
+  return project.status === "approved" && !isPublishedToStore(project);
 }
 
 /** Pure: `failed`, or `needs_review` with no change for STALLED_REVIEW_DAYS. */
@@ -322,12 +332,15 @@ export function buildCandidateQueue(args: {
     projectsByProduct.set(project.productId, list);
   }
 
-  let alreadyPublished = 0;
+  let publishedToStore = 0;
+  let approvedNotPublished = 0;
   let complete = 0;
   const candidates: CandidateRow[] = [];
   for (const row of pool) {
     const projects = projectsByProduct.get(row.productId) ?? [];
-    if (projects.some(isPublished)) alreadyPublished += 1;
+    // A product counts once, under its strongest evidence: store first.
+    if (projects.some(isPublishedToStore)) publishedToStore += 1;
+    else if (projects.some(isApprovedNotPublished)) approvedNotPublished += 1;
     const gaps = detectGaps(row, projects, args.computedAt);
     if (gaps.length === 0) {
       complete += 1;
@@ -369,7 +382,8 @@ export function buildCandidateQueue(args: {
     total: candidates.length,
     top20: kept.slice(0, COHORT_SIZE),
     rest: kept.slice(COHORT_SIZE),
-    alreadyPublished,
+    publishedToStore,
+    approvedNotPublished,
     complete,
     poolSize: pool.length,
   };
@@ -444,9 +458,10 @@ export function getCandidateQueue(storeId: string): Promise<CandidateQueue> {
   return queueCache.get(storeId, () => loadCandidateQueue(storeId));
 }
 
-/** The stores a reader can choose between, LifeSupply.ca first when present. */
+/** The active stores a reader can choose between, LifeSupply.ca first when present. */
 export async function listCandidateQueueStores(): Promise<{ id: string; name: string }[]> {
   const stores = await prisma.store.findMany({
+    where: { status: "active" },
     select: { id: true, name: true },
     orderBy: { name: "asc" },
   });

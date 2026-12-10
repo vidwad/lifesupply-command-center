@@ -181,8 +181,11 @@ export default async function CandidateQueuePage({
             {formatNumber(queue.total)} candidates
           </Badge>
           <Badge variant="outline" className="tabular-nums">
-            {formatNumber(queue.alreadyPublished)} of {formatNumber(queue.poolSize)} in the demand
-            pool already published or approved
+            {formatNumber(queue.publishedToStore)} of {formatNumber(queue.poolSize)} in the demand
+            pool published to store
+          </Badge>
+          <Badge variant="outline" className="tabular-nums">
+            {formatNumber(queue.approvedNotPublished)} approved, not yet published
           </Badge>
           <Badge variant="outline" className="tabular-nums">
             {formatNumber(queue.complete)} complete, no gap
@@ -214,8 +217,9 @@ export default async function CandidateQueuePage({
           <CardHeader className="pb-3">
             <CardTitle className="text-base">The rest of the queue</CardTitle>
             <CardDescription className="text-xs">
-              Ranks {COHORT_SIZE + 1} to {formatNumber(shown)} of {formatNumber(queue.total)}{" "}
-              candidates; the queue keeps {QUEUE_LIMIT} per store.
+              {queue.rest.length === 0
+                ? `No further candidates; the queue keeps ${QUEUE_LIMIT} per store.`
+                : `Ranks ${COHORT_SIZE + 1} to ${formatNumber(shown)} of ${formatNumber(queue.total)} candidates; the queue keeps ${QUEUE_LIMIT} per store.`}
             </CardDescription>
           </CardHeader>
           <CardContent className="p-0">
@@ -233,9 +237,10 @@ export default async function CandidateQueuePage({
           Gaps: fewer than {MIN_IMAGES} store images; description text under {DESCRIPTION_MIN_CHARS}{" "}
           characters; no Product Studio project; a project that failed or has sat in needs review
           for {STALLED_REVIEW_DAYS} days. Score = demand points + {GAP_POINTS} per gap, where demand
-          points run from 100 for the store&rsquo;s best seller in the window down to 0 for the last
-          of the {formatNumber(DEMAND_POOL_LIMIT)}-product demand pool. Products the store no longer
-          lists are excluded; products with no gap are complete and not queued.
+          points run from 100 for the store&rsquo;s best seller in the window down to about 0 for
+          the last of the {formatNumber(DEMAND_POOL_LIMIT)}-product demand pool (a product with no
+          sales scores 0). Products the store no longer lists are excluded; products with no gap are
+          complete and not queued.
         </p>
         <p className="text-xs text-muted-foreground" data-testid="queue-stamp">
           Computed {formatDateTime(queue.computedAt)}; refreshed every 30 minutes. Demand = line

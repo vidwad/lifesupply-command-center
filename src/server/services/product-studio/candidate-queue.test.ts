@@ -21,7 +21,8 @@ import {
   demandWindowStart,
   DESCRIPTION_MIN_CHARS,
   detectGaps,
-  isPublished,
+  isApprovedNotPublished,
+  isPublishedToStore,
   isStalled,
   MIN_IMAGES,
   pickProject,
@@ -174,15 +175,33 @@ describe("the gaps", () => {
     expect(pickProject([])).toBeNull();
   });
 
-  it("counts a project as published when approved, description published or any publish succeeded", () => {
-    expect(isPublished(project({ productId: "a", status: "approved" }))).toBe(true);
-    expect(
-      isPublished(project({ productId: "a", status: "needs_review", descriptionPublishedAt: NOW })),
-    ).toBe(true);
-    expect(
-      isPublished(project({ productId: "a", status: "needs_review", succeededPublishes: 1 })),
-    ).toBe(true);
-    expect(isPublished(project({ productId: "a", status: "needs_review" }))).toBe(false);
+  it("counts a project as published to store only on store evidence, never on an approval alone", () => {
+    const approvedOnly = project({ productId: "a", status: "approved" });
+    expect(isPublishedToStore(approvedOnly)).toBe(false);
+    expect(isApprovedNotPublished(approvedOnly)).toBe(true);
+    const descriptionWritten = project({
+      productId: "a",
+      status: "needs_review",
+      descriptionPublishedAt: NOW,
+    });
+    expect(isPublishedToStore(descriptionWritten)).toBe(true);
+    expect(isApprovedNotPublished(descriptionWritten)).toBe(false);
+    const imagePublished = project({
+      productId: "a",
+      status: "needs_review",
+      succeededPublishes: 1,
+    });
+    expect(isPublishedToStore(imagePublished)).toBe(true);
+    const approvedAndPublished = project({
+      productId: "a",
+      status: "approved",
+      succeededPublishes: 1,
+    });
+    expect(isPublishedToStore(approvedAndPublished)).toBe(true);
+    expect(isApprovedNotPublished(approvedAndPublished)).toBe(false);
+    const plain = project({ productId: "a", status: "needs_review" });
+    expect(isPublishedToStore(plain)).toBe(false);
+    expect(isApprovedNotPublished(plain)).toBe(false);
   });
 });
 
@@ -225,7 +244,9 @@ describe("the queue", () => {
     expect(queue.computedAt).toBe(NOW.toISOString());
     expect(queue.demandWindowStart).toBe(since.toISOString());
     expect(queue.poolSize).toBe(5);
-    expect(queue.alreadyPublished).toBe(2);
+    // pub-thin has succeeded publishes; done is approved with no store evidence.
+    expect(queue.publishedToStore).toBe(1);
+    expect(queue.approvedNotPublished).toBe(1);
     expect(queue.complete).toBe(1);
     expect(queue.total).toBe(4);
     expect(queue.rest).toEqual([]);
@@ -312,7 +333,8 @@ describe("the queue", () => {
       total: 0,
       top20: [],
       rest: [],
-      alreadyPublished: 0,
+      publishedToStore: 0,
+      approvedNotPublished: 0,
       complete: 0,
       poolSize: 0,
     });
@@ -361,7 +383,7 @@ describe("CAT-01a read-only canary", () => {
     expect(code).not.toMatch(
       /prisma\.\w+\.(create|update|upsert|delete|createMany|updateMany|deleteMany)\b/,
     );
-    expect(code).not.toMatch(/\$executeRaw/);
+    expect(code).not.toMatch(/\$executeRaw|\$queryRawUnsafe|\$transaction/);
     expect(code).not.toMatch(/writeAudit|requireFeature|FEATURE_FLAGS/);
   });
 
@@ -393,6 +415,12 @@ describe("CAT-01a read-only canary", () => {
       /Demand = line sales ex tax over the last \{DEMAND_WINDOW_MONTHS\} months under the sale rule/,
     );
     expect(prose).toContain("Indicative {COHORT_SIZE}-SKU cohort");
+    // An internal approval is never shown as a live listing (docs/45 §5.8).
+    expect(prose).toContain("published to store");
+    expect(prose).toContain("approved, not yet published");
+    expect(prose).not.toMatch(/already published/i);
+    expect(prose).not.toMatch(/down to 0 for the last/);
+    expect(prose).toContain("No further candidates");
     // Rows link to the product and project pages that exist; nothing else.
     expect(page).toContain("href={`/products/${row.productId}`}");
     expect(page).toContain("href={`/products/studio/${row.studioProjectId}`}");
