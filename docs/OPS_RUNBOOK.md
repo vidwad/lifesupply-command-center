@@ -180,8 +180,13 @@ UTC until DAT-POL-5 is decided.
 **Reconciliation (Phase 3E):** **Admin → Reconciliation** compares Command
 Center totals against BigCommerce source totals per store — lifetime counts
 (customers, orders, products — three cheap count calls) plus a 30-day range
-walk (order count, revenue, refunds, item units). Runs execute on the
-background worker (`syncType: reconciliation` in the sync log). A gap is
+walk (order count, revenue, refunds, item units). Since December 10, 2026
+(DAT-01e) the run button carries a period picker: **Last 30 days** (the
+worker's default) or one of the last twelve calendar months, UTC, inclusive
+of both ends; the chosen month's label and bounds are kept on the sync log
+(`rangeLabel`, `rangeStart`, `rangeEnd`) and the report shows its range. The
+owner records a closed month's result per store in docs/42 §8. Runs execute
+on the background worker (`syncType: reconciliation` in the sync log). A gap is
 **material** only when it exceeds both an absolute floor and a percentage
 threshold (counts: ≥3 and ≥0.5%; money: ≥$25 and ≥0.5% — constants in
 `reconciliation-evaluator.ts`); material gaps raise `integration_sync`

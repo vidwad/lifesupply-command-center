@@ -6,7 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataTable, TBody, TD, TH, THead, TR } from "@/components/data/DataTable";
 import { EmptyState } from "@/components/feedback/EmptyState";
 import { PageHeader } from "@/components/shell/PageHeader";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { formatDateTime } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { listRecentReconciliationReports } from "@/server/services/sync/reconciliation-reports";
 import { requirePermission } from "@/server/permissions";
@@ -15,6 +15,16 @@ import { RunReconciliationButton } from "./run-button";
 
 export const metadata = { title: "Reconciliation" };
 export const dynamic = "force-dynamic";
+
+/** A range bound as a UTC calendar day: the bounds are UTC months (DAT-01e), not local days. */
+function utcDay(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-CA", {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
 
 function fmtValue(kind: string, v: number | null): string {
   if (v == null) return "—";
@@ -37,7 +47,7 @@ export default async function ReconciliationPage() {
             <ArrowLeft className="h-3 w-3" /> Admin
           </Link>
         }
-        actions={<RunReconciliationButton />}
+        actions={<RunReconciliationButton now={new Date()} />}
       />
 
       <div className="space-y-6 p-4 md:p-6">
@@ -55,7 +65,7 @@ export default async function ReconciliationPage() {
                   <CardTitle className="text-base">
                     {r.storeName}
                     <span className="ml-2 text-xs font-normal text-muted-foreground">
-                      {formatDate(r.rangeStart)} → {formatDate(r.rangeEnd)} · ran{" "}
+                      {utcDay(r.rangeStart)} → {utcDay(r.rangeEnd)} · ran{" "}
                       {formatDateTime(r.createdAt)}
                       {r.triggeredByName ? ` by ${r.triggeredByName}` : ""}
                     </span>
