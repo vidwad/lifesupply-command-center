@@ -1,69 +1,91 @@
 # LifeSupply 90-Day Program — Working Status and Decision Register
 
-**Status:** PRE-COMMISSIONING; docs and agent instructions prepared, no development work initiated by this planning PR.  
+**Status:** STA-00 COMMISSIONING IN PROGRESS (December 9–10, 2026). Baseline verified, three read-only specialist reviews returned, independent release reviews returned for every increment, three DAT-01 increments built (one merged). Nothing is operational, measured or accepted under this program.  
 **Program:** December 2026–February 2027 (13-wave-week planning window; closeout can extend to early March).  
 **Authoritative execution plan:** docs/45_90_DAY_MULTI_AGENT_EXECUTION_PLAN.md  
 **Source roadmap:** LifeSupply 90-Day Technology Development and Deployment Roadmap, December 2026, provided to the program owner as a DOCX outside this repository.  
-**Baseline read on:** 2026-12-08. Last confirmed main f799812e986fa4121c4fa790a7159ef1b6b2d47a. **Re-check at Stage STA-00.**
+**Baseline re-checked at STA-00 on 2026-12-09:** main `f799812e986fa4121c4fa790a7159ef1b6b2d47a`, deployed on Render web and worker and on the Vercel corporate site (STA-00_CURRENT_STATE.md). Planning PR #290 had not merged at commissioning; its files were read from `claude/90-day-multi-agent-roadmap`. #290 merged as `a812892` on December 10, 2026; these records were rebased onto main and moved to PR #298.
 
 ## 1. Status definitions
 
 PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL / MEASURED / BLOCKED / DEFERRED / ACCEPTED. Definitions are in docs/45 §0.4. A merged PR is not proof of live activation.
 
-## 2. Current program state
+## 2. Commissioning documents (STA-00)
+
+| Document | Content |
+| --- | --- |
+| STA-00_CURRENT_STATE.md | Verified code, CI, deploy, flag, integration, data-coverage and surface facts with dates |
+| OWNERSHIP_MATRIX.md | Lane file ownership, shared contracts, what can run in parallel |
+| CATALYST_ARCHITECTURE_DECISION.md | ARCH-01 options A/B/C, recommendation A, eight owner decisions |
+| DATA_KPI_GAP_REGISTER.md | KPI classification, seven defects, DAT-POL-1 to DAT-POL-7 |
+| work-packages/COM-01.md, DAT-01.md, MKT-01.md | First three briefs on the template |
+
+## 3. Current program state
 
 | Work package | Priority | Target wave | Status | Owner/agent | Dependency | PR/evidence | Decision |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| STA-00 baseline and commissioning | P0 | 0–1 | PLANNED | Lead + independent agents | Plan PR accepted | TBD | No external effects |
-| ARCH-01 Catalyst topology/hosting/channel | P0 | 1 | BLOCKED | Commerce + Product Owner | Channel/access decision | TBD | Owner confirms architecture |
-| COM-01 protected Catalyst preview | P0 | 1–2 | PLANNED | Commerce | ARCH-01 | TBD | No primary domain change |
+| STA-00 baseline and commissioning | P0 | 0–1 | IN DEVELOPMENT | Lead + commerce, data, growth, release-review agents (read-only) | Plan PR #290 merged `a812892` | Commissioning PR #298 (replaces #292); release review returned Dec 9 | No external effects |
+| ARCH-01 Catalyst topology/hosting/channel | P0 | 1 | BLOCKED | Commerce + Product Owner | Owner decisions 1–8 in CATALYST_ARCHITECTURE_DECISION.md §7 | Decision paper | Owner confirms architecture |
+| COM-01 protected Catalyst preview | P0 | 1–2 | BLOCKED beyond fixture shell | Commerce | ARCH-01 decisions 1–3 | work-packages/COM-01.md | No primary domain change |
 | COM-02 catalog/search/PDP/cart | P0 | 2–3 | PLANNED | Commerce | COM-01 | TBD | Read/preview first |
 | COM-03 checkout/accounts | P0 | 3–4 | PLANNED | Commerce | COM-02 | TBD | Authorized test transaction only |
 | COM-04 release candidate/UAT | P0 | 4–5 | PLANNED | Commerce + QA | COM-03 | TBD | Named go/no-go |
 | COM-05 optional live commerce cutover | P0 | 6 | BLOCKED | Product Owner + Commerce | COM-04 + COM-GO | TBD | Explicit cutover authorization |
-| DAT-01 data/KPI reconciliation | P0 | 1–3 | PLANNED | Data | Read-only connection status | TBD | DAT-POL decisions |
-| RPT-01 management reporting v1 | P0 | 2–4 | PLANNED | Data | DAT-01 | TBD | KPI review |
-| MKT-01 eligible lifecycle cohorts | P1 | 2–3 | PLANNED | Growth | DAT-01 + consent | TBD | No send |
+| DAT-01 data/KPI reconciliation | P0 | 1–3 | IN DEVELOPMENT: DAT-01a DEPLOYED (PR #291 merged `efb9836`, live 02:13 UTC December 10); DAT-01a2 DEPLOYED (PR #293 merged `1739214`, live December 10 00:10 UTC; the production run is the owner's); DAT-01b DEPLOYED (PR #294 merged `f699200`, live 00:20 UTC, scorecard warm-up logged, health ok; not yet read against production data); DAT-01e DEPLOYED (PR #295 merged `d433def`, live 01:00 UTC) and DAT-01f DEPLOYED (PR #296 merged `e3a453e`, live 01:15 UTC), both reviewed GO before merge; no reconciliation month run yet; DAT-01g DEPLOYED (PR #297 merged `6855bd3`, live 02:19 UTC, column and index confirmed on production; backfill not yet run) | Lead, then Data | DAT-POL-1 to -7 for later increments | work-packages/DAT-01.md; each PR carries its own check table and review outcome | DAT-POL decisions |
+| RPT-01 management reporting v1 | P0 | 2–4 | PLANNED (RPT-01a contract drafted and revised after the data specialist's review, December 10, 2026) | Lead (contract), then Data | DAT-POL-5 before RPT-01b; DAT-POL-2/3/6/8 and RPT-DEC-1/2/3 for the rows they govern | work-packages/RPT-01.md | KPI review; DAT-POL-5; RPT-DEC-1 |
+| MKT-01 eligible lifecycle cohorts | P1 | 2–3 | PLANNED | Growth | DAT-01a + consent source | work-packages/MKT-01.md | No send |
 | MKT-02 campaign/replenishment drafts | P1 | 3–4 | PLANNED | Growth | MKT-01 | TBD | Human approval |
 | MKT-03 optional actual campaign | P2 | 5–6 | BLOCKED | Business Owner | MKT-GO | TBD | Explicit recipient/content/send authorization |
-| CAT-01 product-listing uplift pilot | P1 | 2–5 | PLANNED | Catalog | DAT-01 | TBD | 20-SKU indicative cohort |
-| PRC-01 cost/price/inventory worksheet | P1 | 3–5 | PLANNED | Catalog | Cost availability | TBD | 6–9 SKU pilot, no purchasing/writeback |
-| ANL-01/02 item-level funnel | P1 | 3–5 | PLANNED | Data + Commerce | Commerce event contract | TBD | Privacy/consent |
+| CAT-01 product-listing uplift pilot | P1 | 2–5 | PLANNED (re-scoped) | Catalog | DAT-01 | Growth finding: 137 of the top 200 products already published by Studio runs Oct 23–Nov 17; 24 untreated, 13 stalled; default publish mode none until CAT-GO | 20-SKU indicative cohort |
+| PRC-01 cost/price/inventory worksheet | P1 | 3–5 | BLOCKED | Catalog | DAT-POL-6 cost source (0 costed lines) | Gap register §1 | 6–9 SKU pilot, no purchasing/writeback |
+| ANL-01/02 item-level funnel | P1 | 3–5 | BLOCKED | Data + Commerce | GA4 credentials (DAT-POL-7); commerce event contract | Gap register §1 | Privacy/consent |
 | CLN-01/02 clinic reorder prototype | P1 | 4–6 | PLANNED | Clinic/ops | Real workflow/roles | TBD | No external order |
 | OPS-01/02 staff service exceptions | P1 | 4–6 | PLANNED | Clinic/ops | Order quality | TBD | Draft customer updates |
 | AI-01 source-aware commercial assistant | P1 | 4–6 | PLANNED | Lead + data | Existing permissions | TBD | No autonomous external actions |
-| GOV-01 release/security/monitoring | P0 | Every wave | PLANNED | Lead + release reviewer | Phase 11 gates | TBD | Sign-off never inferred |
+| GOV-01 release/security/monitoring | P0 | Every wave | IN DEVELOPMENT | Lead + release reviewer | Phase 11 gates | Release review of STA-00 returned 2026-12-09: package corrections applied; D1–D5 deployment-risk items recorded below | Sign-off never inferred |
 
-## 3. Product-owner decisions (unresolved until evidenced)
+## 4. Product-owner decisions (unresolved until evidenced)
 
 | ID | Question | Status | Owner | Evidence / date |
 | --- | --- | --- | --- | --- |
-| ARCH-01 | Catalyst independent repo/app, storefront channel, preview hosting, account and checkout strategy? | OPEN | Product Owner / Commerce lead | TBD |
+| ARCH-01 | Catalyst independent repo/app, storefront channel, preview hosting, account and checkout strategy? Eight sub-decisions in CATALYST_ARCHITECTURE_DECISION.md §7; lead recommends Option A | OPEN | Product Owner / Commerce lead | Decision paper 2026-12-09 |
 | COM-GO | Who authorizes live cutover, DNS, rollback and monitoring? | OPEN | Product Owner | TBD |
-| DAT-POL | Order/refund D-1–D-3 in docs/42 and net-sales recognition? | OPEN | Product Owner / Finance | TBD |
-| MKT-GO | Eligible audience, message/content and any actual send? | NOT AUTHORIZED | Marketing owner | TBD |
+| GOV-FLAGS | `external.writebacks` and `product_studio.publish` are **true** in production (live, lead-read), so Product Studio can publish to the store while CAT-GO is not authorised. Continue, or switch `product_studio.publish` off via Admin → Feature Flags until CAT-GO? Pull the audit trail of who enabled it and when. No agent changes a flag | OPEN | Product Owner | Release review 2026-12-09 |
+| DEC-12 | Release branch versus auto-deploy from main (docs/RELEASE_READINESS_STATUS.md). Until decided, every merge deploys Render web, worker and the Vercel site; the program merges serially and checks health after each | OPEN (pre-existing) | Product Owner | Release review 2026-12-09 |
+| DAT-POL-1 | Dashboard leaderboards to the sale rule; "cost unknown" instead of 0% margin | OPEN | Product Owner / Finance | Gap register §3 |
+| DAT-POL-2 | Incomplete/pending, Awaiting Payment and Disputed/paid orders: exclude or report as separate rows | OPEN | Product Owner / Finance | Gap register §3 |
+| DAT-POL-3 | Seed customers, seed financial summaries and seed website metrics live in production: filter now, delete later by one-off job | OPEN | Product Owner | Gap register §3 |
+| DAT-POL-4 | Authorise the watermark fix to ship, one customers re-sync from the Admin UI, then nightly incremental syncs | OPEN | Product Owner | Gap register §3 |
+| DAT-POL-5 | Reporting timezone and currency statement for the pack (recommend America/Toronto, CAD) | OPEN | Product Owner / Finance | Gap register §3 |
+| DAT-POL-6 | Cost source for margin | OPEN | Product Owner | Gap register §3 |
+| DAT-POL-7 | GA4 read-only credentials and property ids; Balkowitsch Store row | OPEN | Product Owner | Gap register §3 |
+| RPT-DEC-1 | Close PR #58 ("Net Sales: include refunds in gross", August 24, 2026) as superseded by the sale rule: it infers refund value from status. The pack defines net sales as gross sales minus partial refunds on sale orders, with fully refunded orders shown as their own excluded row | OPEN | Product Owner / Finance | work-packages/RPT-01.md §1.2 |
+| RPT-DEC-2 | The pack's period is a plain calendar month on the `Report` row, not a `FinancialPeriod`; `createGeneratedReport` is widened accordingly and never creates a period | OPEN | Product Owner | work-packages/RPT-01.md |
+| RPT-DEC-3 | Whether the seed-fed Monthly Management Report is labelled or disabled when the pack lands (DAT-POL-3 covers the dashboard, not that report) | OPEN | Product Owner | work-packages/RPT-01.md |
+| DAT-POL-8 | Treatment of orders from channels other than the storefront (Catalyst prelaunch test orders): recommend a per-store live-channel allow-list, other channels excluded from every figure and shown on the scorecard. Column built in PR #297 (DAT-01g); decide before the first COM-03 test order | OPEN | Product Owner | docs/42 §7 D-4; gap register §3 |
+| MKT-GO | Eligible audience, message/content and any actual send? Consent is unknown for all 74,597 customers; a consent source is needed first | NOT AUTHORIZED | Marketing owner | Gap register §1 |
 | CAT-GO | Product identity, claims and image rights for a live publish? | NOT AUTHORIZED | Product Owner / Product manager | TBD |
 | PRC-GO | Per-product controlled price writeback? | NOT AUTHORIZED | Product Owner | TBD |
 | INV-GO | Any inventory purchase order? | NOT AUTHORIZED | Product Owner | TBD |
 | CLN-GO | Actual clinic buyer and external transaction/data-processing pilot? | NOT AUTHORIZED | Clinic business owner | TBD |
 | GOV-GO | Named incident/backup/release operator and applicable gates? | OPEN | Product Owner | TBD |
 
-## 4. Wave exit log (no fabricated evidence)
+## 5. Wave exit log (no fabricated evidence)
 
 | Wave | Target | Outcome | Demo/PR | Data/QA | Business review |
 | --- | --- | --- | --- | --- | --- |
-| 0–1 | Baseline, Catalyst topology, read-only commercial audit | NOT STARTED | TBD | TBD | TBD |
+| 0–1 | Baseline, Catalyst topology, read-only commercial audit | IN PROGRESS: baseline verified; topology paper written (decision open); audit returned; DAT-01a, DAT-01a2, DAT-01b, DAT-01e, DAT-01f merged and live; DAT-01g merged | Commissioning PR #298; DAT-01a PR #291 (`efb9836`); DAT-01g PR #297 (`6855bd3`); DAT-01a2 PR #293 (`1739214`); DAT-01b PR #294 (`f699200`); DAT-01e PR #295 (`d433def`); DAT-01f PR #296 (`e3a453e`); health ok after each | Production read-only SQL 2026-12-09, aggregates only; five independent reviews returned (GO); served-build phone check for the scorecard | Pending owner |
 | 2 | Product discovery/cart, report preview, cohort/quality queue | NOT STARTED | TBD | TBD | TBD |
 | 3 | Checkout and financial report v1; pilot SKU analysis | NOT STARTED | TBD | TBD | TBD |
 | 4 | Commerce UAT, funnel events, clinic/service demos | NOT STARTED | TBD | TBD | TBD |
 | 5 | Approved controlled pilots and defect remediation | NOT STARTED | TBD | TBD | TBD |
 | 6 | Optional cutover/stabilization or preview/no-go | NOT STARTED | TBD | TBD | TBD |
 
-## 5. Operating instructions for Claude Code
+## 6. Operating instructions for Claude Code
 
 - Lead owns updates to this file; use WORK_PACKAGE_TEMPLATE.md for every new task.
 - Verify base SHA and latest deployed status rather than reusing this planning snapshot.
 - Keep changed customer/financial metrics out of this public repo if they reveal confidential detail; use aggregate/redacted evidence only.
 - Do not label a task ACCEPTED without the authorized human acceptance decision.
-- Read docs/45 and KICKOFF_PROMPT.md before Stage STA-00; inspect the existing CLAUDE.md/Phase 11 release register.
-- Leave this file PLANNED until code and operational evidence is actually returned.
+- Read docs/45 and KICKOFF_PROMPT.md before any stage; inspect the existing CLAUDE.md/Phase 11 release register.
+- Leave a package PLANNED until code and operational evidence is actually returned.
