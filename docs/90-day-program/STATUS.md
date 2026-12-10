@@ -4,7 +4,7 @@
 **Program:** December 2026–February 2027 (13-wave-week planning window; closeout can extend to early March).  
 **Authoritative execution plan:** docs/45_90_DAY_MULTI_AGENT_EXECUTION_PLAN.md  
 **Source roadmap:** LifeSupply 90-Day Technology Development and Deployment Roadmap, December 2026, provided to the program owner as a DOCX outside this repository.  
-**Baseline re-checked at STA-00 on 2026-12-09:** main `f799812e986fa4121c4fa790a7159ef1b6b2d47a`, deployed on Render web and worker and on the Vercel corporate site (STA-00_CURRENT_STATE.md). Planning PR #290 had not merged at commissioning; its files were read from `claude/90-day-multi-agent-roadmap`.
+**Baseline re-checked at STA-00 on 2026-12-09:** main `f799812e986fa4121c4fa790a7159ef1b6b2d47a`, deployed on Render web and worker and on the Vercel corporate site (STA-00_CURRENT_STATE.md). Planning PR #290 had not merged at commissioning; its files were read from `claude/90-day-multi-agent-roadmap`. #290 merged as `a812892` on December 10, 2026; these records were rebased onto main and moved to PR #298.
 
 ## 1. Status definitions
 
@@ -24,14 +24,14 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 
 | Work package | Priority | Target wave | Status | Owner/agent | Dependency | PR/evidence | Decision |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| STA-00 baseline and commissioning | P0 | 0–1 | IN DEVELOPMENT | Lead + commerce, data, growth, release-review agents (read-only) | Plan PR #290 (unmerged) | Commissioning PR (this branch, stacked on #290); release review returned Dec 9 | No external effects |
+| STA-00 baseline and commissioning | P0 | 0–1 | IN DEVELOPMENT | Lead + commerce, data, growth, release-review agents (read-only) | Plan PR #290 merged `a812892` | Commissioning PR #298 (replaces #292); release review returned Dec 9 | No external effects |
 | ARCH-01 Catalyst topology/hosting/channel | P0 | 1 | BLOCKED | Commerce + Product Owner | Owner decisions 1–8 in CATALYST_ARCHITECTURE_DECISION.md §7 | Decision paper | Owner confirms architecture |
 | COM-01 protected Catalyst preview | P0 | 1–2 | BLOCKED beyond fixture shell | Commerce | ARCH-01 decisions 1–3 | work-packages/COM-01.md | No primary domain change |
 | COM-02 catalog/search/PDP/cart | P0 | 2–3 | PLANNED | Commerce | COM-01 | TBD | Read/preview first |
 | COM-03 checkout/accounts | P0 | 3–4 | PLANNED | Commerce | COM-02 | TBD | Authorized test transaction only |
 | COM-04 release candidate/UAT | P0 | 4–5 | PLANNED | Commerce + QA | COM-03 | TBD | Named go/no-go |
 | COM-05 optional live commerce cutover | P0 | 6 | BLOCKED | Product Owner + Commerce | COM-04 + COM-GO | TBD | Explicit cutover authorization |
-| DAT-01 data/KPI reconciliation | P0 | 1–3 | IN DEVELOPMENT: DAT-01a on PR #291 (CI green, owner merge); DAT-01a2 DEPLOYED (PR #293 merged `1739214`, live December 10 00:10 UTC; the production run is the owner's); DAT-01b DEPLOYED (PR #294 merged `f699200`, live 00:20 UTC, scorecard warm-up logged, health ok; not yet read against production data); DAT-01e DEPLOYED (PR #295 merged `d433def`, live 01:00 UTC) and DAT-01f DEPLOYED (PR #296 merged `e3a453e`, live 01:15 UTC), both reviewed GO before merge; no reconciliation month run yet; DAT-01g on PR #297 (class B, adds a column; the owner merges) | Lead, then Data | DAT-POL-1 to -7 for later increments | work-packages/DAT-01.md; each PR carries its own check table and review outcome | DAT-POL decisions |
+| DAT-01 data/KPI reconciliation | P0 | 1–3 | IN DEVELOPMENT: DAT-01a DEPLOYED (PR #291 merged `efb9836`, live 02:13 UTC December 10); DAT-01a2 DEPLOYED (PR #293 merged `1739214`, live December 10 00:10 UTC; the production run is the owner's); DAT-01b DEPLOYED (PR #294 merged `f699200`, live 00:20 UTC, scorecard warm-up logged, health ok; not yet read against production data); DAT-01e DEPLOYED (PR #295 merged `d433def`, live 01:00 UTC) and DAT-01f DEPLOYED (PR #296 merged `e3a453e`, live 01:15 UTC), both reviewed GO before merge; no reconciliation month run yet; DAT-01g merged `6855bd3` (PR #297, class B, column and index; deploy evidence pending) | Lead, then Data | DAT-POL-1 to -7 for later increments | work-packages/DAT-01.md; each PR carries its own check table and review outcome | DAT-POL decisions |
 | RPT-01 management reporting v1 | P0 | 2–4 | PLANNED (RPT-01a contract drafted and revised after the data specialist's review, December 10, 2026) | Lead (contract), then Data | DAT-POL-5 before RPT-01b; DAT-POL-2/3/6/8 and RPT-DEC-1/2/3 for the rows they govern | work-packages/RPT-01.md | KPI review; DAT-POL-5; RPT-DEC-1 |
 | MKT-01 eligible lifecycle cohorts | P1 | 2–3 | PLANNED | Growth | DAT-01a + consent source | work-packages/MKT-01.md | No send |
 | MKT-02 campaign/replenishment drafts | P1 | 3–4 | PLANNED | Growth | MKT-01 | TBD | Human approval |
@@ -74,7 +74,7 @@ PLANNED / IN DEVELOPMENT / IMPLEMENTED / DEPLOYED / PILOT VERIFIED / OPERATIONAL
 
 | Wave | Target | Outcome | Demo/PR | Data/QA | Business review |
 | --- | --- | --- | --- | --- | --- |
-| 0–1 | Baseline, Catalyst topology, read-only commercial audit | IN PROGRESS: baseline verified; topology paper written (decision open); audit returned; DAT-01a on PR (rebased, CLEAN), DAT-01a2, DAT-01b, DAT-01e and DAT-01f merged and live | Commissioning PR #292; DAT-01a PR #291; DAT-01a2 PR #293 (`1739214`); DAT-01b PR #294 (`f699200`); DAT-01e PR #295 (`d433def`); DAT-01f PR #296 (`e3a453e`); health ok after each | Production read-only SQL 2026-12-09, aggregates only; five independent reviews returned (GO); served-build phone check for the scorecard | Pending owner |
+| 0–1 | Baseline, Catalyst topology, read-only commercial audit | IN PROGRESS: baseline verified; topology paper written (decision open); audit returned; DAT-01a, DAT-01a2, DAT-01b, DAT-01e, DAT-01f merged and live; DAT-01g merged | Commissioning PR #298; DAT-01a PR #291 (`efb9836`); DAT-01g PR #297 (`6855bd3`); DAT-01a2 PR #293 (`1739214`); DAT-01b PR #294 (`f699200`); DAT-01e PR #295 (`d433def`); DAT-01f PR #296 (`e3a453e`); health ok after each | Production read-only SQL 2026-12-09, aggregates only; five independent reviews returned (GO); served-build phone check for the scorecard | Pending owner |
 | 2 | Product discovery/cart, report preview, cohort/quality queue | NOT STARTED | TBD | TBD | TBD |
 | 3 | Checkout and financial report v1; pilot SKU analysis | NOT STARTED | TBD | TBD | TBD |
 | 4 | Commerce UAT, funnel events, clinic/service demos | NOT STARTED | TBD | TBD | TBD |
