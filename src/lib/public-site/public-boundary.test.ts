@@ -55,6 +55,8 @@ const PUBLIC_DIR = "src/components/public-site";
  * guard still catches an unexpected one.
  */
 const COMMAND_CENTER_MIGRATIONS_SINCE_WEBSITE_STAGES = new Set([
+  // Order channel id from BigCommerce (90-day program DAT-01g, 2026-12-10).
+  "20261210120000_order_channel_id",
   // Product Studio publishing to BigCommerce (product owner, 2026-10-22).
   "20261022120000_product_studio_publish",
   // Product Studio batches from the products list (product owner, 2026-10-26).

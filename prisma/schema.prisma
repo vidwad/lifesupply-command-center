@@ -951,6 +951,11 @@ model Order {
   paymentMethod        String?
   /// Total refunded to date from the source system (Phase 3D).
   refundedTotal        Decimal                @default(0) @db.Decimal(12, 2)
+  /// BigCommerce `channel_id` the order was placed on (DAT-01g, 2026-12-10):
+  /// 1 is the Stencil storefront; a Catalyst prelaunch channel will have its
+  /// own id. Null until the sync or the backfill has read it; the sale rule
+  /// does not read it until DAT-POL-8 is decided.
+  channelId            Int?
   estimatedGrossProfit Decimal?               @db.Decimal(12, 2)
   estimatedGrossMargin Decimal?               @db.Decimal(5, 4)
   supplierStatus       SupplierWorkflowStatus @default(not_required)
@@ -974,6 +979,7 @@ model Order {
   @@index([status])
   @@index([exceptionStatus])
   @@index([customerId])
+  @@index([storeId, channelId])
   @@map("orders")
 }
 

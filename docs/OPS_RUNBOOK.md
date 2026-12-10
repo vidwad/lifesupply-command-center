@@ -239,6 +239,20 @@ metadata (`guestsCreated`, `guestOrdersLinked`, `guestOrdersDeduped`,
 lifetime-value / order-count rollups are not yet computed (a later sub-phase);
 guest identity + order linking are.
 
+**Order channel (DAT-01g, December 10, 2026):** `Order.channelId` records the
+BigCommerce `channel_id` an order was placed on (1 is the Stencil storefront;
+a Catalyst prelaunch channel has its own id). The order sync writes it for
+every order it touches; `pnpm orders:backfill-channel --actor-email <you>`
+fills the rest from the payload already stored on each order, as a one-off
+job: dry run by default, counts per store, `--apply` writes, and in production
+also `--i-understand-this-writes-to-production`. It writes `channelId` on rows
+where it is null and nothing else; a payload without a channel stays null,
+visibly. On production it rewrites about 96,000 order rows in batches of
+5,000, each batch scanning the table, so run it at a quiet hour and expect a
+few minutes; the dead tuples it leaves are the usual `VACUUM` question
+(docs/44 §6). The sale rule does not read the channel until DAT-POL-8 is
+decided (docs/42 §7 D-4).
+
 **Relinking orders stored without a customer (DAT-01a2, December 9, 2026):**
 when the order sync finds no Customer row for a registered order's
 `customer_id` it stores the order with `customerId = null`, and an order
