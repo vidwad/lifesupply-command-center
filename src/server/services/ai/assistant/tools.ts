@@ -210,15 +210,17 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         storeId: str(args.storeId),
         now: ctx.now,
       });
-      if (!pack) return { error: `No pack for ${month}: the month is malformed or in the future.` };
+      if (!pack) return { error: `No pack for ${month}: the month is in the future.` };
       return {
         ...pack,
+        // One store keeps 10 products and 8 categories; all stores keep 5 and
+        // 5 so three stores stay well under the answer's result cap.
         stores: pack.stores.map((s) => ({
           ...s,
           products: {
             ...s.products,
-            top: s.products.top.slice(0, 10),
-            categoryMix: s.products.categoryMix.slice(0, 8),
+            top: s.products.top.slice(0, pack.stores.length > 1 ? 5 : 10),
+            categoryMix: s.products.categoryMix.slice(0, pack.stores.length > 1 ? 5 : 8),
           },
         })),
         note: "Figures are held for 30 minutes; months are UTC until DAT-POL-5 is decided; the open decisions listed affect these figures.",
