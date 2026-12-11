@@ -23,7 +23,7 @@
 | Sale rule (`src/server/services/orders/sale-rule.ts`) | Lead (policy: DAT-POL) | Data, Growth, Catalog, dashboard | In force; D-1/D-2/D-3 open |
 | Customer lifetime metrics (`src/server/services/customers/lifetime-metrics.ts`) | Data | Growth, customers pages | Recomputed at the end of every order sync |
 | Product department mapping (top-level store category; brand buckets excluded) | Data | Reports, Catalog | Only in the Nov 12 analysis; not yet a service |
-| Commerce event dictionary (ANL-01) | Data, with Commerce | Catalyst, GA4 | Not started; blocked on GA4 (DEC-07) and ARCH-01 |
+| Commerce event dictionary (ANL-01) | Data, with Commerce | Catalyst, GA4 | Not started; blocked on GA4 (DAT-POL-7) and ARCH-01 |
 | Replenishment interval model (MKT-01) | Growth | Reports, customers page | Not started; read-only |
 | Catalyst ↔ Command Center boundary | Lead | Commerce | No shared code; Catalyst reads BigCommerce directly; Command Center stays analytical |
 
