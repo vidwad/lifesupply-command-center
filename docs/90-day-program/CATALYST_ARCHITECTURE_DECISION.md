@@ -1,6 +1,6 @@
 # ARCH-01 — Catalyst commerce frontend: architecture decision paper
 
-**Prepared:** December 9, 2026 (STA-00), from the lifesupply-commerce specialist's read-only research and the lead's integration review. **Status:** RECOMMENDATION; nothing has been created. No repository, Vercel project, BigCommerce channel, storefront token or preview host exists. This paper exists so the owner can decide ARCH-01 once; COM-01 builds beyond fixtures only after that decision.
+**Prepared:** December 9, 2026 (STA-00), from the lifesupply-commerce specialist's read-only research and the lead's integration review. **Status:** DECIDED December 11, 2026: Option A with the recommended defaults (§8). Until then: RECOMMENDATION; nothing had been created. No repository, Vercel project, BigCommerce channel, storefront token or preview host exists. This paper exists so the owner can decide ARCH-01 once; COM-01 builds beyond fixtures only after that decision.
 
 ## 1. What is live today (verified December 9, 2026 from public pages, no sign-in)
 
@@ -68,3 +68,18 @@ Items 7 to 12 were added from the independent release review of December 9, 2026
 8. LifeSupply.ca first; Wellmart and Balkowitsch later.
 
 Until decisions 1 to 3 are recorded, COM-01 is BLOCKED beyond the fixture shell and the baseline inventory.
+
+## 8. Decision record (December 11, 2026)
+
+The owner accepted the recommendation ("please proceed") on December 11, 2026. The lead applied the recommended default to each of the eight decisions:
+
+1. **Repository:** a dedicated private repository, `vidwad/lifesupply-catalyst`; vidwad is its only admin. Nothing is added to this repository.
+2. **Hosting:** its own Vercel project in the same team as the corporate site, protected by Vercel Authentication on every deployment; no custom domain.
+3. **Channel:** the store owner creates the Catalyst channel in `prelaunch` through the CLI when the live-data preview starts. Whether the plan includes Multi-Storefront is for the store owner to confirm at that point. Until then COM-01 builds on fixtures only.
+4. **Tokens:** the private storefront token lives only in the Catalyst Vercel project's environment, server-only. No REST access token for now (deferred).
+5. **Checkout:** BigCommerce's redirected hosted checkout. The checkout subdomain and its DNS owner are recorded before COM-04.
+6. **Accounts:** the single-device login behaviour is accepted. Test customers and the test-order convention are set at COM-03, with DAT-POL-8 (channel orders in the sale rule), before any order is placed.
+7. **Variant:** core Catalyst, not the Makeswift variant.
+8. **Scope:** LifeSupply.ca first; WellmartMedical.com and Balkowitsch later.
+
+The §6 rules apply from the first commit. The Stencil storefront and channel 1 are untouched; COM-05 remains a separate authorisation.

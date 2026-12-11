@@ -5,7 +5,7 @@
 - **Task ID / wave / priority:** COM-01 / waves 1–2 / P0
 - **Business problem and customer/management value:** The two Canadian storefronts run on BigCommerce Stencil (channel 1). The program's commerce goal is a modern, faster storefront on Catalyst that can later host clinic and replenishment journeys, without disturbing the live store. COM-01 produces a protected preview so the owner can see and judge the direction before any channel, DNS or checkout decision.
 - **Success metric and baseline (source/date/confidence):** A preview reachable only through Vercel Authentication, serving home, one category and three representative product pages; baseline none (no Catalyst assets exist in any repository, project or channel; verified December 9, 2026). Lighthouse and Core Web Vitals comparisons against the Stencil pages are recorded as lab figures only.
-- **Task status:** BLOCKED beyond the fixture shell and the baseline inventory until ARCH-01 decisions 1–3 are recorded (CATALYST_ARCHITECTURE_DECISION.md §7).
+- **Task status:** IN DEVELOPMENT (December 11, 2026). ARCH-01 decided: Option A with the recommended defaults (CATALYST_ARCHITECTURE_DECISION.md §8). The fixture shell is being built in `vidwad/lifesupply-catalyst`; the live-data preview (WP-05) waits on the store owner creating the prelaunch channel (decision 3).
 - **Owner / implementation agent / reviewer:** Lead / lifesupply-commerce / lifesupply-release-review.
 - **Base SHA / branch / upstream PRs:** This repository: main `f799812`, docs only. Catalyst code lives in the dedicated repository the owner authorises (Option A), or under `catalyst/` if the owner chooses Option B.
 
@@ -42,7 +42,7 @@
 - PR link / head SHA / merge SHA: TBD (Catalyst repository).
 - Deployed host/SHA and exact authorization if applicable: protected Vercel preview; authorisation recorded in STATUS.md decision ARCH-01.
 - KPI impact (observed / not yet measurable): not yet measurable; lab performance figures only.
-- Open defects and blockers: ARCH-01 decisions 1–3.
+- Open defects and blockers: the prelaunch channel (store owner, ARCH-01 decision 3) for WP-05; COM-03 for any order.
 - Next task: COM-02 catalogue, search, PDP and cart on live channel data.
 
 ## Stage closure
