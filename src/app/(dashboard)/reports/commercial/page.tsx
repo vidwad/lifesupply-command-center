@@ -14,6 +14,7 @@ import {
   getCommercialPack,
   type ComparisonSales,
   type Figure,
+  type ReconciliationCheck,
   type SalesSection,
   type StorePack,
 } from "@/server/services/reports/commercial-pack";
@@ -247,6 +248,10 @@ function StoreSection({ store }: { store: StorePack }) {
           />
         </section>
 
+        {store.reconciliation && (
+          <ReconciliationSection check={store.reconciliation} currency={c} />
+        )}
+
         <section className="space-y-2">
           <h3 className="text-sm font-semibold">Lines</h3>
           <FigureTable
@@ -407,6 +412,78 @@ function StoreSection({ store }: { store: StorePack }) {
         </section>
       </CardContent>
     </Card>
+  );
+}
+
+/** RPT-01d: the pack against the latest reconciliation report for the same store and month. */
+function ReconciliationSection({
+  check,
+  currency,
+}: {
+  check: ReconciliationCheck;
+  currency: string;
+}) {
+  return (
+    <section className="space-y-2" data-testid="pack-reconciliation">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="text-sm font-semibold">Check against the store</h3>
+        {check.status === "matches" && <Badge variant="secondary">Matches</Badge>}
+        {check.status === "differs" && <Badge variant="destructive">Differs</Badge>}
+      </div>
+      {check.status === "none" ? (
+        <p className="text-xs text-muted-foreground">{check.reason}</p>
+      ) : (
+        <>
+          <div className="overflow-x-auto">
+            <DataTable>
+              <THead>
+                <TR>
+                  <TH>Figure</TH>
+                  <TH className="text-right">This pack</TH>
+                  <TH className="text-right">BigCommerce</TH>
+                  <TH className="text-right">Difference</TH>
+                  <TH>Within tolerance</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {check.rows.map((r) => {
+                  const fmt = (v: number | null) =>
+                    v == null
+                      ? "—"
+                      : r.kind === "money" && currency !== "mixed"
+                        ? formatCurrency(v, currency)
+                        : formatNumber(v);
+                  return (
+                    <TR key={r.key}>
+                      <TD>{r.label}</TD>
+                      <TD className="text-right tabular-nums">{fmt(r.pack)}</TD>
+                      <TD className="text-right tabular-nums">{fmt(r.store)}</TD>
+                      <TD
+                        className={`text-right tabular-nums ${r.differs ? "font-semibold text-destructive" : ""}`}
+                      >
+                        {fmt(r.delta)}
+                      </TD>
+                      <TD className={r.differs ? "font-semibold text-destructive" : ""}>
+                        {r.store == null ? "—" : r.differs ? "No" : "Yes"}
+                      </TD>
+                    </TR>
+                  );
+                })}
+              </TBody>
+            </DataTable>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            BigCommerce&apos;s figures as the reconciliation read them at{" "}
+            {formatDateTime(check.reconciledAt)}, under its tolerances; this pack&apos;s figures
+            were computed at {formatDateTime(check.packComputedAt)}.
+            {check.status === "differs" &&
+              (Date.parse(check.reconciledAt) > Date.parse(check.packComputedAt)
+                ? " This pack was computed before the reconciliation ran; its figures refresh within 30 minutes, so check again before filing."
+                : " Any change in the store after the reconciliation (new orders, refunds, cancellations, deleted orders) shows here as a difference: run the reconciliation again before filing.")}
+          </p>
+        </>
+      )}
+    </section>
   );
 }
 

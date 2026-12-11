@@ -207,11 +207,56 @@ export function storeRows(p: StorePack): PackFigureRow[] {
   return out;
 }
 
+/**
+ * RPT-01d: the reconciliation check as rows, section "Check against the
+ * store". The value is BigCommerce's figure as the report read it; the note
+ * carries the pack's figure, the difference and the report's time.
+ */
+export const RECONCILIATION_SECTION = "Check against the store";
+
+/** What an empty cell says: a check that did not compare is not a source that is not connected. */
+export function emptyValueText(r: Pick<PackFigureRow, "section" | "basis">): string {
+  if (r.section === RECONCILIATION_SECTION) return "no comparison";
+  return r.basis === "missing" ? "not connected" : "—";
+}
+
+export function reconciliationRows(p: StorePack): PackFigureRow[] {
+  const check = p.reconciliation;
+  if (!check) return [];
+  const base = { store: p.storeName, section: RECONCILIATION_SECTION, currency: p.period.currency };
+  const empty = { coverage: null, priorMonth: null, sameMonthLastYear: null };
+  if (check.status === "none") {
+    return [
+      {
+        ...base,
+        ...empty,
+        figure: "Reconciliation",
+        value: null,
+        unit: "count",
+        basis: "missing",
+        note: check.reason,
+      },
+    ];
+  }
+  const at = `${check.reconciledAt.slice(0, 16).replace("T", " ")} UTC`;
+  return check.rows.map((r) => ({
+    ...base,
+    ...empty,
+    figure: `${r.label} (BigCommerce)`,
+    value: r.store,
+    unit: r.kind,
+    basis: "measured",
+    note:
+      `This pack ${r.pack}; difference ${r.delta ?? "n/a"}` +
+      `${r.differs ? ", outside tolerance" : ", within tolerance"}; reconciliation of ${at}`,
+  }));
+}
+
 export function packRows(pack: CommercialPack): PackFigureRow[] {
   const out: PackFigureRow[] = [];
   if (pack.stores.length > 1 && !("currency" in pack.consolidated)) {
     out.push(...salesRows("Consolidated", pack.stores[0]!.period.currency, pack.consolidated));
   }
-  for (const s of pack.stores) out.push(...storeRows(s));
+  for (const s of pack.stores) out.push(...storeRows(s), ...reconciliationRows(s));
   return out;
 }

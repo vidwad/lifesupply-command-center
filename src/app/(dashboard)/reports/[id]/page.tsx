@@ -13,7 +13,7 @@ import {
   isCommercialPackMetadata,
   type ReportSnapshot,
 } from "@/server/services/reports";
-import { packRows } from "@/server/services/reports/commercial-pack/rows";
+import { emptyValueText, packRows } from "@/server/services/reports/commercial-pack/rows";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 
 import { RequestApprovalButton } from "./approval-button";
@@ -119,7 +119,7 @@ function PackBody({
   const rows = packRows(metadata.pack);
   const stores = [...new Set(rows.map((r) => r.store))];
   const fmt = (r: (typeof rows)[number], v: number | null) => {
-    if (v == null) return r.basis === "missing" ? "not connected" : "—";
+    if (v == null) return emptyValueText(r);
     if (r.unit === "money")
       return r.currency === "mixed" ? v.toLocaleString("en-CA") : formatCurrency(v, r.currency);
     if (r.unit === "share") return formatPercent(v, 1);
