@@ -5,9 +5,9 @@
 - **Task ID / wave / priority:** COM-01 / waves 1–2 / P0
 - **Business problem and customer/management value:** The two Canadian storefronts run on BigCommerce Stencil (channel 1). The program's commerce goal is a modern, faster storefront on Catalyst that can later host clinic and replenishment journeys, without disturbing the live store. COM-01 produces a protected preview so the owner can see and judge the direction before any channel, DNS or checkout decision.
 - **Success metric and baseline (source/date/confidence):** A preview reachable only through Vercel Authentication, serving home, one category and three representative product pages; baseline none (no Catalyst assets exist in any repository, project or channel; verified December 9, 2026). Lighthouse and Core Web Vitals comparisons against the Stencil pages are recorded as lab figures only.
-- **Task status:** IN DEVELOPMENT (December 11, 2026). ARCH-01 decided: Option A with the recommended defaults (CATALYST_ARCHITECTURE_DECISION.md §8). The fixture shell is being built in `vidwad/lifesupply-catalyst`; the live-data preview (WP-05) waits on the store owner creating the prelaunch channel (decision 3).
+- **Task status:** IN DEVELOPMENT (December 11, 2026). ARCH-01 decided: Option A with the recommended defaults (CATALYST_ARCHITECTURE_DECISION.md §8). The fixture shell is to be built in a new private repository, `vidwad/lifesupply-catalyst`, with its own Vercel project (neither created as of December 11, 23:25 UTC); the live-data preview (WP-05) waits on the store owner creating the prelaunch channel (decision 3).
 - **Owner / implementation agent / reviewer:** Lead / lifesupply-commerce / lifesupply-release-review.
-- **Base SHA / branch / upstream PRs:** This repository: main `f799812`, docs only. Catalyst code lives in the dedicated repository the owner authorises (Option A), or under `catalyst/` if the owner chooses Option B.
+- **Base SHA / branch / upstream PRs:** This repository: main `f799812`, docs only. Catalyst code lives in the dedicated repository `vidwad/lifesupply-catalyst` (Option A, decided December 11, 2026).
 
 ## Scope and dependencies
 
