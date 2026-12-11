@@ -22,7 +22,8 @@ const SALE = Prisma.sql`(o.status NOT IN (${literalList(NON_SALE_ORDER_STATUSES)
 
 /** The orders of one store in one month, excluding seed rows. */
 function orderScope(storeId: string, start: Date, end: Date): Prisma.Sql {
-  return Prisma.sql`o."storeId" = ${storeId} AND o."orderDate" >= ${start} AND o."orderDate" < ${end} AND COALESCE(o."sourceSystem", '') <> 'seed'`;
+  // Retired orders (DAT-01q: the store no longer has them) are in no figure.
+  return Prisma.sql`o."storeId" = ${storeId} AND o."orderDate" >= ${start} AND o."orderDate" < ${end} AND o."deletedAt" IS NULL AND COALESCE(o."sourceSystem", '') <> 'seed'`;
 }
 
 export type OrdersRow = {

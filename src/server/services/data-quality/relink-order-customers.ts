@@ -112,6 +112,7 @@ export function unlinkedOrdersSql(storeId?: string): Prisma.Sql {
      AND c."deletedAt" IS NULL
     WHERE o."customerId" IS NULL
       AND o."sourceSystem" = ${BIGCOMMERCE_SOURCE_SYSTEM}
+      AND o."deletedAt" IS NULL
       ${storeClause}
   `;
 }
@@ -136,6 +137,7 @@ export async function applyRelink(
       FROM (VALUES ${values}) AS v(order_id, customer_id)
       WHERE o.id = v.order_id
         AND o."customerId" IS NULL
+        AND o."deletedAt" IS NULL
     `);
   }
   return changed;

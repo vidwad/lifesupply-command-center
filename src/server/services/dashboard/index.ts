@@ -16,6 +16,7 @@ import {
 } from "@/server/services/data-quality/seed-markers";
 import { getSourceProvenance } from "@/server/services/data-quality/seed-provenance";
 import { countOpenExceptions } from "@/server/services/orders/open-exceptions";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 // -----------------------------------------------------------------------------
 // Type-safe shape returned to the page. Numbers are coerced to plain `number`
@@ -279,7 +280,11 @@ async function loadDashboardData(): Promise<DashboardData> {
       by: ["productId"],
       where: {
         productId: { not: null },
-        order: { orderDate: { gte: windowStart }, status: { not: "cancelled" } },
+        order: {
+          ...LIVE_ORDER_WHERE,
+          orderDate: { gte: windowStart },
+          status: { not: "cancelled" },
+        },
       },
       _sum: { lineSubtotal: true, quantity: true, estimatedGrossProfit: true },
     });
@@ -316,20 +321,24 @@ async function loadDashboardData(): Promise<DashboardData> {
   // the refresh takes about as long overall and the requests in flight keep
   // most of the database.
   const loadOperations = async () => {
-    const openOrders = await prisma.order.count({ where: { status: { in: OPEN_ORDER_STATUSES } } });
+    const openOrders = await prisma.order.count({
+      where: { ...LIVE_ORDER_WHERE, status: { in: OPEN_ORDER_STATUSES } },
+    });
     const exceptionOrders = await countOpenExceptions();
-    const awaitingSupplier = await prisma.order.count({ where: { status: "awaiting_supplier" } });
+    const awaitingSupplier = await prisma.order.count({
+      where: { ...LIVE_ORDER_WHERE, status: "awaiting_supplier" },
+    });
     const awaitingHumanReview = await prisma.order.count({
-      where: { status: "awaiting_human_review" },
+      where: { ...LIVE_ORDER_WHERE, status: "awaiting_human_review" },
     });
     const completedThisPeriod = await prisma.order.count({
-      where: { status: "completed", orderDate: { gte: periodStart } },
+      where: { ...LIVE_ORDER_WHERE, status: "completed", orderDate: { gte: periodStart } },
     });
     const cancelledThisPeriod = await prisma.order.count({
-      where: { status: "cancelled", orderDate: { gte: periodStart } },
+      where: { ...LIVE_ORDER_WHERE, status: "cancelled", orderDate: { gte: periodStart } },
     });
     const exceptionList = await prisma.order.findMany({
-      where: { exceptionStatus: { in: ["flagged", "in_review"] } },
+      where: { ...LIVE_ORDER_WHERE, exceptionStatus: { in: ["flagged", "in_review"] } },
       orderBy: { orderDate: "desc" },
       include: {
         store: { select: { name: true } },

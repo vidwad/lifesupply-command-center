@@ -24,7 +24,7 @@
  */
 import { prisma } from "@/server/db/client";
 import { createException } from "@/server/services/exceptions";
-import { SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
+import { LIVE_ORDER_WHERE, SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import { GUEST_SOURCE_SYSTEM } from "./guest-customer";
 import { bcOrderCountsAsSale, type BcOrderStatusFields } from "./order-mapper";
@@ -194,7 +194,14 @@ export async function runBigCommerceReconciliation(
   ]);
 
   // ---- CC-side totals ----
-  const rangeWhere = { storeId, orderDate: { gte: rangeStart, lte: rangeEnd } };
+  // Orders too count live rows only (DAT-01q, December 11, 2026): an order
+  // is retired only when the store answered 404 for it, so BigCommerce's
+  // totals do not include it either.
+  const rangeWhere = {
+    storeId,
+    orderDate: { gte: rangeStart, lte: rangeEnd },
+    ...LIVE_ORDER_WHERE,
+  };
   const [ccCustomers, ccGuests, ccProducts, ccOrdersLifetime, ccRangeAgg, ccSaleAgg, ccItemUnits] =
     await Promise.all([
       // Live rows only (DAT-01p, December 10, 2026). BigCommerce's totals count
@@ -207,7 +214,7 @@ export async function runBigCommerceReconciliation(
       prisma.customer.count({ where: { storeId, sourceSystem: SOURCE_SYSTEM, deletedAt: null } }),
       prisma.customer.count({ where: { storeId, sourceSystem: GUEST_SOURCE_SYSTEM } }),
       prisma.product.count({ where: { storeId, sourceSystem: SOURCE_SYSTEM, deletedAt: null } }),
-      prisma.order.count({ where: { storeId, sourceSystem: SOURCE_SYSTEM } }),
+      prisma.order.count({ where: { storeId, sourceSystem: SOURCE_SYSTEM, ...LIVE_ORDER_WHERE } }),
       prisma.order.aggregate({
         where: { ...rangeWhere, sourceSystem: SOURCE_SYSTEM },
         _count: { id: true },

@@ -76,7 +76,9 @@ describe("applyRelink", () => {
     const sql = (executeRaw.mock.calls[0]?.[0] as { text: string }).text.replace(/\s+/g, " ");
     expect(sql).toContain(`UPDATE orders o SET "customerId" = v.customer_id`);
     expect(sql).toContain(`AND o."customerId" IS NULL`);
-    expect(sql).not.toMatch(/DELETE|customers c SET/i);
+    // A retired order (DAT-01q) is never relinked.
+    expect(sql).toContain(`AND o."deletedAt" IS NULL`);
+    expect(sql).not.toMatch(/\bDELETE\b|customers c SET/i);
   });
 
   it("writes nothing when there is nothing to link", async () => {

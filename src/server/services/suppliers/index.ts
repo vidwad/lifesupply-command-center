@@ -1,6 +1,7 @@
 import type { OrderStatus, Prisma } from "@prisma/client";
 
 import { prisma } from "@/server/db/client";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 const num = (d: Prisma.Decimal | null | undefined): number => (d == null ? 0 : Number(d));
 
@@ -43,7 +44,7 @@ export async function listSuppliers(filters: ListSuppliersFilters = {}) {
     by: ["supplierId"],
     where: {
       supplierId: { not: null },
-      order: { status: { in: ACTIVE_ORDER_STATUSES } },
+      order: { ...LIVE_ORDER_WHERE, status: { in: ACTIVE_ORDER_STATUSES } },
     },
     _count: true,
   });
@@ -53,7 +54,11 @@ export async function listSuppliers(filters: ListSuppliersFilters = {}) {
     by: ["supplierId"],
     where: {
       supplierId: { not: null },
-      order: { status: { in: ACTIVE_ORDER_STATUSES }, orderDate: { lt: sevenDaysAgo } },
+      order: {
+        ...LIVE_ORDER_WHERE,
+        status: { in: ACTIVE_ORDER_STATUSES },
+        orderDate: { lt: sevenDaysAgo },
+      },
     },
     _count: true,
   });
@@ -63,7 +68,7 @@ export async function listSuppliers(filters: ListSuppliersFilters = {}) {
     by: ["supplierId"],
     where: {
       supplierId: { not: null },
-      order: { exceptionStatus: { in: ["flagged", "in_review"] } },
+      order: { ...LIVE_ORDER_WHERE, exceptionStatus: { in: ["flagged", "in_review"] } },
     },
     _count: true,
   });
@@ -112,7 +117,7 @@ export async function getSupplierById(id: string) {
   const orderItems = await prisma.orderItem.findMany({
     where: {
       supplierId: id,
-      order: { orderDate: { gte: ninetyDaysAgo } },
+      order: { ...LIVE_ORDER_WHERE, orderDate: { gte: ninetyDaysAgo } },
     },
     include: {
       order: {

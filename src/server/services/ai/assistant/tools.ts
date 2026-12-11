@@ -23,7 +23,7 @@ import { filterDashboardForAi } from "@/server/services/ai";
 import { getDashboardData } from "@/server/services/dashboard";
 import { listExceptions } from "@/server/services/exceptions";
 import { countOrders, getOrderById, listOrders } from "@/server/services/orders";
-import { SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
+import { LIVE_ORDER_WHERE, SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 import { listPricingCompetitors } from "@/server/services/pricing";
 import { getDataQualityScorecard } from "@/server/services/data-quality/scorecard";
 import { getStoreLifecycleCohorts } from "@/server/services/marketing/cohorts";
@@ -467,6 +467,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
           lastOrderAt: true,
           store: { select: { name: true } },
           orders: {
+            where: LIVE_ORDER_WHERE,
             orderBy: { orderDate: "desc" },
             take: 20,
             select: {

@@ -3,6 +3,7 @@ import type { Prisma, ProductStatus } from "@prisma/client";
 import { createKeyedTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
 import { logger } from "@/server/logger";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import {
   PERFORMANCE_SEGMENTS,
@@ -547,7 +548,11 @@ export async function getProductById(id: string) {
   const salesAgg = await prisma.orderItem.aggregate({
     where: {
       productId: id,
-      order: { orderDate: { gte: ninetyDaysAgo }, status: { not: "cancelled" } },
+      order: {
+        ...LIVE_ORDER_WHERE,
+        orderDate: { gte: ninetyDaysAgo },
+        status: { not: "cancelled" },
+      },
     },
     _sum: { lineSubtotal: true, quantity: true, estimatedGrossProfit: true },
     _count: { _all: true },

@@ -193,6 +193,8 @@ export async function prepareSupplierOrder(args: {
       },
     },
   });
+  // A retired order (DAT-01q) is no longer in the store: nothing to fulfil.
+  if (order.deletedAt) throw new Error("This order was removed from the store.");
 
   // Group items by supplier so prepared payloads are per-supplier.
   const bySupplier = new Map<

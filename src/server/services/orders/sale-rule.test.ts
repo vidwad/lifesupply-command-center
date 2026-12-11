@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   countsAsSale,
+  LIVE_ORDER_WHERE,
   NON_SALE_ORDER_STATUSES,
   NON_SALE_PAYMENT_STATUSES,
   SALE_ORDER_STATUSES,
@@ -10,6 +11,22 @@ import {
 } from "./sale-rule";
 
 describe("countsAsSale", () => {
+  it("never counts a retired order, whatever its statuses (DAT-01q)", () => {
+    const retired = new Date("2026-12-11T18:00:00Z");
+    expect(countsAsSale({ status: "completed", paymentStatus: "paid", deletedAt: retired })).toBe(
+      false,
+    );
+    expect(countsAsSale({ status: "completed", paymentStatus: "paid", deletedAt: null })).toBe(
+      true,
+    );
+    expect(countsAsSale({ status: "completed", paymentStatus: "paid" })).toBe(true);
+  });
+
+  it("keeps retired orders out of the Prisma filter too", () => {
+    expect(LIVE_ORDER_WHERE).toEqual({ deletedAt: null });
+    expect(SALE_ORDER_WHERE).toMatchObject(LIVE_ORDER_WHERE);
+  });
+
   it("excludes cancelled and refunded orders whatever the payment says", () => {
     for (const paymentStatus of Object.values(PaymentStatus)) {
       expect(countsAsSale({ status: "cancelled", paymentStatus })).toBe(false);
@@ -53,6 +70,7 @@ describe("countsAsSale", () => {
 
   it("expresses the same rule as a Prisma filter", () => {
     expect(SALE_ORDER_WHERE).toEqual({
+      deletedAt: null,
       status: { notIn: ["cancelled", "refunded"] },
       paymentStatus: { notIn: ["failed", "refunded"] },
     });

@@ -180,6 +180,7 @@ describe("which payments count as revenue", () => {
 
   it("combines both exclusions into the filter the query builders spread", () => {
     expect(REVENUE_ORDER_WHERE).toEqual({
+      deletedAt: null,
       status: { notIn: ["cancelled", "refunded"] },
       paymentStatus: { notIn: ["failed", "refunded"] },
     });

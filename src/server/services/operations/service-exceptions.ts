@@ -200,7 +200,8 @@ const ACTIVE_TASK_STATUSES = ["open", "in_progress", "blocked", "awaiting_approv
 /**
  * The one statement. Either the window (and optionally a store), or one
  * order by id for the "assign action" path, which re-reads the live row
- * rather than trusting the form.
+ * rather than trusting the form. Retired orders (DAT-01q) are in neither:
+ * the store no longer has them, so there is no service action to take.
  */
 export function serviceExceptionOrdersSql(
   args: { since: Date; storeId?: string | null; limit: number } | { orderId: string },
@@ -262,7 +263,8 @@ export function serviceExceptionOrdersSql(
       ORDER BY (y."sourceType" = 'service_exception') DESC NULLS LAST, y."createdAt" DESC
       LIMIT 1
     ) ot ON true
-    WHERE ${where}
+    WHERE o."deletedAt" IS NULL
+      AND ${where}
     ORDER BY o."orderDate" ASC, o.id ASC
     LIMIT ${limit}
   `;

@@ -451,6 +451,8 @@ describe("serviceExceptionOrdersSql", () => {
       `AND NOT ( (o.metadata -> 'bcRaw' ->> 'status_id') = '0' AND o."exceptionStatus" NOT IN ('flagged', 'in_review') )`,
     );
     expect(sql.text).toMatch(/ORDER BY o\."orderDate" ASC, o\.id ASC/);
+    // Retired orders (DAT-01q) need no service action.
+    expect(sql.text).toMatch(/WHERE o\."deletedAt" IS NULL\s+AND o\."orderDate" >= \$1/);
     expect(sql.text).not.toMatch(/customers|"customerId"|email|firstName|lastName|billing/);
   });
 
@@ -474,7 +476,7 @@ describe("serviceExceptionOrdersSql", () => {
 
   it("reads one order by id for the assign path", () => {
     const sql = serviceExceptionOrdersSql({ orderId: "ord_1" });
-    expect(sql.text).toMatch(/WHERE o\.id = \$1/);
+    expect(sql.text).toMatch(/WHERE o\."deletedAt" IS NULL\s+AND o\.id = \$1/);
     expect(sql.text).toMatch(/LIMIT \$2/);
     expect(sql.values).toEqual(["ord_1", 1]);
     expect(sql.text).not.toMatch(/"orderDate" >=/);

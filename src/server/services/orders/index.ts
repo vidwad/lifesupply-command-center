@@ -7,6 +7,7 @@ import { prisma } from "@/server/db/client";
 import { expireDashboardCache } from "@/server/services/dashboard";
 
 import { expireOpenExceptionCount } from "./open-exceptions";
+import { LIVE_ORDER_WHERE } from "./sale-rule";
 
 export type ListOrdersFilters = {
   status?: OrderStatus;
@@ -28,7 +29,9 @@ export const ORDERS_PAGE_SIZE = 50;
 const num = (d: Prisma.Decimal | null | undefined): number => (d == null ? 0 : Number(d));
 
 export async function listOrders(filters: ListOrdersFilters = {}) {
-  const where: Prisma.OrderWhereInput = {};
+  // Retired orders (DAT-01q: the store no longer has them) leave the list;
+  // their own page still opens, with a "Removed from store" notice.
+  const where: Prisma.OrderWhereInput = { ...LIVE_ORDER_WHERE };
 
   if (filters.status) where.status = filters.status;
   if (filters.storeId) where.storeId = filters.storeId;
@@ -83,7 +86,7 @@ export type OrderListRow = Awaited<ReturnType<typeof listOrders>>[number];
 
 /** Total Order rows matching filters (NOT capped — used for the page header). */
 export async function countOrders(filters: ListOrdersFilters = {}): Promise<number> {
-  const where: Prisma.OrderWhereInput = {};
+  const where: Prisma.OrderWhereInput = { ...LIVE_ORDER_WHERE };
   if (filters.status) where.status = filters.status;
   if (filters.storeId) where.storeId = filters.storeId;
   if (filters.divisionId) where.divisionId = filters.divisionId;
@@ -185,9 +188,11 @@ export async function updateOrderStatus(args: {
 }) {
   const before = await prisma.order.findUnique({
     where: { id: args.orderId },
-    select: { id: true, orderNumber: true, status: true, fulfillmentStatus: true },
+    select: { id: true, orderNumber: true, status: true, fulfillmentStatus: true, deletedAt: true },
   });
   if (!before) throw new Error("Order not found.");
+  // A retired order has no status to manage: the store no longer has it.
+  if (before.deletedAt) throw new Error("This order was removed from the store.");
   if (before.status === args.newStatus) return before;
 
   // Convenience: completed/delivered orders should also be marked fulfilled.

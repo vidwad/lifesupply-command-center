@@ -12,6 +12,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/server/db/client";
 import { isFeatureOn } from "@/server/services/feature-flags";
 import { listAutomationRuns } from "@/server/services/automation/runs";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 
 import { PrepareOrderForm, PriceCheckForm, SkuCheckForm, StockCheckForm } from "./trigger-forms";
@@ -68,7 +69,7 @@ export default async function AutomationRunsPage({ searchParams }: { searchParam
       take: 200,
     }),
     prisma.order.findMany({
-      where: { items: { some: { supplierId: { not: null } } } },
+      where: { ...LIVE_ORDER_WHERE, items: { some: { supplierId: { not: null } } } },
       orderBy: { orderDate: "desc" },
       take: 50,
       select: { id: true, orderNumber: true, store: { select: { name: true } } },

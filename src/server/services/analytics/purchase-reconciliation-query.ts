@@ -10,6 +10,9 @@
  *  2. The store's orders of the period (id, channel, `order_source`) for the
  *     coverage decomposition, served by `(storeId, orderDate)`.
  *
+ * Both read live orders only: an order retired because the store no longer
+ * has it (DAT-01q) is not an order a GA4 purchase can be matched to.
+ *
  * The period is half-open, `[start, end)`, in UTC until DAT-POL-5 sets the
  * store-local day; the caller labels it.
  */
@@ -62,6 +65,7 @@ export async function readOrderFacts(input: {
     WHERE o."storeId" = ${input.storeId}
       AND o."sourceSystem" = ${SOURCE_SYSTEM_BIGCOMMERCE}
       AND o."sourceId" = ANY(${ids})
+      AND o."deletedAt" IS NULL
   `);
   return rows.map((r) => ({
     sourceId: r.sourceId,
@@ -112,6 +116,7 @@ export async function readPeriodOrders(input: {
       AND o."orderDate" >= ${input.start} AND o."orderDate" < ${input.end}
       AND o."sourceSystem" = ${SOURCE_SYSTEM_BIGCOMMERCE}
       AND o."sourceId" IS NOT NULL
+      AND o."deletedAt" IS NULL
   `);
   return rows.map((r) => ({ ...r, statusId: toStatusId(r.statusId) }));
 }

@@ -198,7 +198,10 @@ describe("query shape", () => {
 
   it("bounds every order and line query by orderDate and applies the sale rule", () => {
     const orders = flat(orderMonthSql(since).text);
-    expect(orders).toContain(`WHERE o."orderDate" >= $1 OFFSET 0 ) x GROUP BY 1, 2`);
+    // Retired orders (DAT-01q) are in no month.
+    expect(orders).toContain(
+      `WHERE o."orderDate" >= $1 AND o."deletedAt" IS NULL OFFSET 0 ) x GROUP BY 1, 2`,
+    );
     expect(orders).toContain(`o.status NOT IN ('cancelled', 'refunded')`);
     expect(orders).toContain(`o."paymentStatus" NOT IN ('failed', 'refunded')`);
     expect(orders).toContain(`x.bc_status = '7'`);
@@ -211,7 +214,9 @@ describe("query shape", () => {
     expect(flat(lineMonthSql(since).text)).not.toContain("AT TIME ZONE");
 
     const lines = flat(lineMonthSql(since).text);
-    expect(lines).toContain(`WHERE o."orderDate" >= $1 AND (o.status NOT IN`);
+    expect(lines).toContain(
+      `WHERE o."orderDate" >= $1 AND o."deletedAt" IS NULL AND (o.status NOT IN`,
+    );
     expect(lines).toContain(`FILTER (WHERE i."unitCost" > 0)`);
     expect(lines).not.toContain(`IS NOT NULL)::int AS "linesWithCost"`);
   });

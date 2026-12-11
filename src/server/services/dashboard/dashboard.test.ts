@@ -101,9 +101,9 @@ describe("the load", () => {
     expect(start).toBeGreaterThan(-1);
     const body = service.slice(start, end);
     for (const query of [
-      "prisma.order.count({ where: { status: { in: OPEN_ORDER_STATUSES } } })",
+      "prisma.order.count({\n      where: { ...LIVE_ORDER_WHERE, status: { in: OPEN_ORDER_STATUSES } },",
       "countOpenExceptions()",
-      'prisma.order.count({ where: { status: "awaiting_supplier" } })',
+      'prisma.order.count({\n      where: { ...LIVE_ORDER_WHERE, status: "awaiting_supplier" },',
       "prisma.order.findMany({",
       "loadProducts()",
     ]) {

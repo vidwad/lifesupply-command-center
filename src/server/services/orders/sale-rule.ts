@@ -16,6 +16,11 @@
  *     "Cancelled", "Disputed", an "Incomplete" checkout whose card was
  *     declined, or a full refund on an otherwise normal status).
  *
+ * A retired order (`deletedAt` set, DAT-01q, December 11, 2026: the store
+ * no longer has it) is never a sale, whatever its statuses say; it is not an
+ * order at all as far as any figure is concerned. `LIVE_ORDER_WHERE` and the
+ * raw-SQL `o."deletedAt" IS NULL` carry that to every other order read.
+ *
  * Pending payment still counts: an order awaiting payment is a sale in
  * flight, and the sales-intelligence layer already treats it that way.
  * Partial refunds still count at the gross total; `refundedTotal` carries
@@ -48,21 +53,36 @@ export const SALE_ORDER_STATUSES: readonly OrderStatus[] = Object.values(OrderSt
 export type SaleRuleInput = {
   status: OrderStatus;
   paymentStatus: PaymentStatus;
+  /** Set when the order was retired (the store no longer has it). Optional so
+   * callers whose rows are already filtered to live orders need not select it. */
+  deletedAt?: Date | null;
 };
 
 /** True when the order counts toward sales, revenue and customer lifetime figures. */
 export function countsAsSale(order: SaleRuleInput): boolean {
   return (
+    order.deletedAt == null &&
     !NON_SALE_ORDER_STATUSES.includes(order.status) &&
     !NON_SALE_PAYMENT_STATUSES.includes(order.paymentStatus)
   );
 }
 
 /**
+ * The orders that exist as far as any list, count or figure is concerned:
+ * every row the store has not been found to have deleted (DAT-01q). Spread it
+ * into a `where` (or use `order: LIVE_ORDER_WHERE` on an order item). Raw SQL
+ * writes the same as `o."deletedAt" IS NULL`. Only an order's own detail page
+ * and the sync's upsert by key read retired rows.
+ */
+export const LIVE_ORDER_WHERE = { deletedAt: null } as const satisfies Prisma.OrderWhereInput;
+
+/**
  * The same rule as a Prisma filter, for aggregate queries. Spread it into a
- * wider `where`; it only constrains the two status columns.
+ * wider `where`; it constrains the two status columns and, since DAT-01q,
+ * keeps retired orders out.
  */
 export const SALE_ORDER_WHERE: Prisma.OrderWhereInput = {
+  ...LIVE_ORDER_WHERE,
   status: { notIn: [...NON_SALE_ORDER_STATUSES] },
   paymentStatus: { notIn: [...NON_SALE_PAYMENT_STATUSES] },
 };

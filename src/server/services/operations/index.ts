@@ -1,6 +1,7 @@
 import type { OrderStatus, Prisma } from "@prisma/client";
 
 import { prisma } from "@/server/db/client";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import { evaluateOrderDelay } from "./delay-rules";
 
@@ -131,26 +132,37 @@ export async function getOperationsDashboard(args: {
     cancelledCount,
     flaggedExceptionsCount,
   ] = await Promise.all([
-    prisma.order.count({ where: { status: { in: STATUS_BY_VIEW.needs_attention } } }),
-    prisma.order.count({ where: { status: "received" } }),
-    prisma.order.count({ where: { status: "awaiting_supplier" } }),
-    prisma.order.count({ where: { status: "awaiting_human_review" } }),
-    prisma.order.count({ where: { status: "in_supplier_queue" } }),
     prisma.order.count({
-      where: { status: { in: ACTIVE_STATUSES }, orderDate: { lt: sevenDaysAgo } },
+      where: { ...LIVE_ORDER_WHERE, status: { in: STATUS_BY_VIEW.needs_attention } },
+    }),
+    prisma.order.count({ where: { ...LIVE_ORDER_WHERE, status: "received" } }),
+    prisma.order.count({ where: { ...LIVE_ORDER_WHERE, status: "awaiting_supplier" } }),
+    prisma.order.count({ where: { ...LIVE_ORDER_WHERE, status: "awaiting_human_review" } }),
+    prisma.order.count({ where: { ...LIVE_ORDER_WHERE, status: "in_supplier_queue" } }),
+    prisma.order.count({
+      where: {
+        ...LIVE_ORDER_WHERE,
+        status: { in: ACTIVE_STATUSES },
+        orderDate: { lt: sevenDaysAgo },
+      },
     }),
     prisma.order.count({
       where: {
+        ...LIVE_ORDER_WHERE,
         status: { in: ["completed", "delivered"] },
         updatedAt: { gte: today },
       },
     }),
-    prisma.order.count({ where: { status: { in: ["cancelled", "refunded"] } } }),
-    prisma.order.count({ where: { exceptionStatus: { in: ["flagged", "in_review"] } } }),
+    prisma.order.count({
+      where: { ...LIVE_ORDER_WHERE, status: { in: ["cancelled", "refunded"] } },
+    }),
+    prisma.order.count({
+      where: { ...LIVE_ORDER_WHERE, exceptionStatus: { in: ["flagged", "in_review"] } },
+    }),
   ]);
 
   // ---- queue rows (filtered by view + optional store) ----
-  const queueWhere: Prisma.OrderWhereInput = {};
+  const queueWhere: Prisma.OrderWhereInput = { ...LIVE_ORDER_WHERE };
   if (view === "delayed") {
     queueWhere.status = { in: STATUS_BY_VIEW.delayed };
     queueWhere.orderDate = { lt: sevenDaysAgo };
@@ -221,7 +233,7 @@ export async function getOperationsDashboard(args: {
 
   // ---- exceptions panel (always shown, independent of selected view) ----
   const exceptionRows = await prisma.order.findMany({
-    where: { exceptionStatus: { in: ["flagged", "in_review"] } },
+    where: { ...LIVE_ORDER_WHERE, exceptionStatus: { in: ["flagged", "in_review"] } },
     orderBy: { orderDate: "desc" },
     take: 8,
     include: {
@@ -247,7 +259,7 @@ export async function getOperationsDashboard(args: {
   const supplierItemRows = await prisma.orderItem.findMany({
     where: {
       supplierId: { not: null },
-      order: { status: { in: ACTIVE_STATUSES } },
+      order: { ...LIVE_ORDER_WHERE, status: { in: ACTIVE_STATUSES } },
     },
     select: {
       supplier: { select: { code: true, name: true } },
@@ -329,6 +341,7 @@ export async function getOperationsSummary(): Promise<OperationsSummary> {
 
   const activeOrders = await prisma.order.findMany({
     where: {
+      ...LIVE_ORDER_WHERE,
       status: {
         in: [
           "received",
