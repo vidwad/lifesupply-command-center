@@ -5,7 +5,7 @@
 - **Task ID / wave / priority:** ANL-01 / waves 3–5 / P1. Increments: ANL-01a this contract (document only); ANL-01b the reconciliation query and labels (read-only code); ANL-02 GA4 item-level data and the funnel analysis (needs DAT-POL-7 and a Catalyst build).
 - **Business problem and customer/management value:** Nobody can say where product discovery loses customers between viewing a product, adding it to the cart, starting checkout and paying, by product, category or store. CAT-01 picks products to improve without a before/after signal, and MKT-02 drafts cannot be tied to storefront behaviour. The contract must exist before any tag: without one, item ids do not match the catalogue, purchases are counted twice, tax bases are mixed, and personal data reaches a third-party property.
 - **Success metric and baseline:** One id scheme, one value basis, one deduplication rule, and a reconciliation range beside every funnel figure. Baseline: the Command Center's GA4 connections are `not_configured` and the 60 `WebsiteMetric` rows are seed (gap register §1, December 9, 2026). No funnel figure exists.
-- **Task status:** PLANNED. Nothing is instrumented, measured or connected.
+- **Task status:** PLANNED. Nothing is instrumented, measured or connected. ANL-01b (the reconciliation query and labels, read-only) built December 11, 2026 on branch `claude/anl-01b-purchase-reconciliation`: `src/server/services/analytics/purchase-reconciliation.ts` (pure) and `purchase-reconciliation-query.ts` (two SELECTs); no caller until ANL-02 supplies GA4 purchases.
 - **Owner / implementation agent / reviewer:** Lead / lifesupply-data with lifesupply-commerce (tags) / lifesupply-release-review.
 - **Base SHA / branch / upstream PRs:** main `8d020c7`; branch `claude/90d-anl-01-event-dictionary`; this file only.
 
@@ -101,7 +101,7 @@ Each appears beside every figure with a count or "not available", never omitted.
 | Consent declined | Storefront aggregate denial count (Estimated); not available until counted |
 | Untracked (blocked or failed) | Reconciliation residual; never attributed to a cause |
 | Non-storefront channel | `Order.channelId` outside the DAT-POL-8 allow-list |
-| Offline, phone or manual order | BigCommerce `order_source` ≠ `www`. The mapper does not read it and it sits only in `Order.metadata.bcRaw`; one bounded read-only query confirms it is present before ANL-01b relies on it |
+| Offline, phone or manual order | BigCommerce `order_source` is `manual` or `external`. Corrected December 11, 2026: the first wording ("≠ `www`") would have labelled about 30% of storefront orders offline, because storefront orders also arrive as `iphone`, `android` and `ipad` (production read-only SQL, September to October 2026, both stores). The storefront set is `www`, `iphone`, `ipad`, `android`, `mobile`; any other value is "other" and a missing one "unknown", neither attributed. The mapper does not read the field; it is present in `Order.metadata.bcRaw` on every September to October 2026 order of both stores |
 | Cancelled or refunded after the event | Matched order fails `countsAsSale` |
 | Hosted checkout not instrumented | `add_shipping_info` / `add_payment_info` absent |
 | Partial period | Last sync before period end |
@@ -144,7 +144,7 @@ This dictionary; the ANL-01b reconciliation query over `Order` and `OrderItem` b
 | WP-02 | §4.1 with an email address typed into search: `search_term` is `[unmatched]`; no §2.1 field anywhere | Network log scan | NOT RUN |
 | WP-03 | §4.4 consent declined, then accepted | Network log + cookie jar | NOT RUN |
 | WP-04 | §4.2 duplicate purchase | DebugView + next-day report | NOT RUN |
-| WP-05 | §4.3 and §4.6 currency, value and reconciliation | ANL-01b output + EXPLAIN | NOT RUN |
+| WP-05 | §4.3 and §4.6 currency, value and reconciliation | ANL-01b output + EXPLAIN | PARTIAL (December 11, 2026): value, tax, currency and coverage logic fixture-tested; production `EXPLAIN (ANALYZE, BUFFERS)` for one LifeSupply.ca month (679 orders): the id lookup plans on `orders_storeId_sourceSystem_sourceId_key` with Σ `lineSubtotal` through `order_items_orderId_idx`, 463 ms cold; the period read on `orders_storeId_orderDate_idx`, 17 ms. GA4 side not run until ANL-02 |
 | WP-06 | Every funnel figure shows class, coverage and §3.3 labels; with GA4 not configured every GA4 figure reads "not connected", never 0 | Page screenshot | NOT RUN |
 | WP-07 | A CAT-01 before/after is "observed change", never "lift", without a recorded comparison group and exposure window | Report text review | NOT RUN |
 | WP-08 | §4.7 test property only | Bundle scan + environment listing | NOT RUN |

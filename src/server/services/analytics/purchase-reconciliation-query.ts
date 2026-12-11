@@ -1,0 +1,88 @@
+/**
+ * The database read behind ANL-01b's purchase reconciliation. Read-only:
+ * two bounded SELECTs, nothing written.
+ *
+ *  1. The facts of the orders a list of GA4 transaction ids names, in one
+ *     store: one statement, served by the store-scoped unique key
+ *     `(storeId, sourceSystem, sourceId)`, with Σ `lineSubtotal` joined from
+ *     `order_items` by `orderId`. Bounded by the id list (at most
+ *     `MAX_TRANSACTION_IDS`).
+ *  2. The store's orders of the period (id, channel, `order_source`) for the
+ *     coverage decomposition, served by `(storeId, orderDate)`.
+ *
+ * The period is half-open, `[start, end)`, in UTC until DAT-POL-5 sets the
+ * store-local day; the caller labels it.
+ */
+import { Prisma, type OrderStatus, type PaymentStatus } from "@prisma/client";
+
+import { prisma } from "@/server/db/client";
+import type { OrderFacts, PeriodOrder } from "@/server/services/analytics/purchase-reconciliation";
+
+const SOURCE_SYSTEM_BIGCOMMERCE = "bigcommerce";
+
+/** A larger list is a sign the caller is not reconciling one store-period. */
+export const MAX_TRANSACTION_IDS = 5000;
+
+type FactsRow = {
+  sourceId: string;
+  status: OrderStatus;
+  paymentStatus: PaymentStatus;
+  channelId: number | null;
+  orderSource: string | null;
+  currency: string;
+  taxTotal: Prisma.Decimal;
+  itemsSubtotal: Prisma.Decimal | null;
+  inPeriod: boolean;
+};
+
+export async function readOrderFacts(input: {
+  storeId: string;
+  transactionIds: readonly string[];
+  start: Date;
+  end: Date;
+}): Promise<OrderFacts[]> {
+  const ids = [...new Set(input.transactionIds)];
+  if (ids.length === 0) return [];
+  if (ids.length > MAX_TRANSACTION_IDS) {
+    throw new Error(
+      `${ids.length} transaction ids exceed ${MAX_TRANSACTION_IDS}; reconcile one store and period at a time.`,
+    );
+  }
+  const rows = await prisma.$queryRaw<FactsRow[]>(Prisma.sql`
+    SELECT o."sourceId", o.status, o."paymentStatus", o."channelId", o.currency, o."taxTotal",
+           o.metadata->'bcRaw'->>'order_source' AS "orderSource",
+           (o."orderDate" >= ${input.start} AND o."orderDate" < ${input.end}) AS "inPeriod",
+           (SELECT SUM(i."lineSubtotal") FROM order_items i WHERE i."orderId" = o.id) AS "itemsSubtotal"
+    FROM orders o
+    WHERE o."storeId" = ${input.storeId}
+      AND o."sourceSystem" = ${SOURCE_SYSTEM_BIGCOMMERCE}
+      AND o."sourceId" = ANY(${ids})
+  `);
+  return rows.map((r) => ({
+    sourceId: r.sourceId,
+    status: r.status,
+    paymentStatus: r.paymentStatus,
+    channelId: r.channelId,
+    orderSource: r.orderSource,
+    currency: r.currency,
+    taxTotal: r.taxTotal.toString(),
+    itemsSubtotal: (r.itemsSubtotal ?? 0).toString(),
+    inPeriod: r.inPeriod,
+  }));
+}
+
+export async function readPeriodOrders(input: {
+  storeId: string;
+  start: Date;
+  end: Date;
+}): Promise<PeriodOrder[]> {
+  const rows = await prisma.$queryRaw<PeriodOrder[]>(Prisma.sql`
+    SELECT o."sourceId", o."channelId", o.metadata->'bcRaw'->>'order_source' AS "orderSource"
+    FROM orders o
+    WHERE o."storeId" = ${input.storeId}
+      AND o."orderDate" >= ${input.start} AND o."orderDate" < ${input.end}
+      AND o."sourceSystem" = ${SOURCE_SYSTEM_BIGCOMMERCE}
+      AND o."sourceId" IS NOT NULL
+  `);
+  return rows;
+}
