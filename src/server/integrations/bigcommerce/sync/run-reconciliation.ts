@@ -197,9 +197,13 @@ export async function runBigCommerceReconciliation(
   const rangeWhere = { storeId, orderDate: { gte: rangeStart, lte: rangeEnd } };
   const [ccCustomers, ccGuests, ccProducts, ccOrdersLifetime, ccRangeAgg, ccSaleAgg, ccItemUnits] =
     await Promise.all([
-      prisma.customer.count({ where: { storeId, sourceSystem: SOURCE_SYSTEM } }),
+      // Live rows only (DAT-01p, December 11, 2026): BigCommerce's totals count
+      // what the store lists now, and a row retired here (store-removal.ts) or
+      // soft-deleted is no longer in the store. Counting retired products put
+      // LifeSupply.ca 1,929 over the store after the DAT-01j repair walk.
+      prisma.customer.count({ where: { storeId, sourceSystem: SOURCE_SYSTEM, deletedAt: null } }),
       prisma.customer.count({ where: { storeId, sourceSystem: GUEST_SOURCE_SYSTEM } }),
-      prisma.product.count({ where: { storeId, sourceSystem: SOURCE_SYSTEM } }),
+      prisma.product.count({ where: { storeId, sourceSystem: SOURCE_SYSTEM, deletedAt: null } }),
       prisma.order.count({ where: { storeId, sourceSystem: SOURCE_SYSTEM } }),
       prisma.order.aggregate({
         where: { ...rangeWhere, sourceSystem: SOURCE_SYSTEM },
