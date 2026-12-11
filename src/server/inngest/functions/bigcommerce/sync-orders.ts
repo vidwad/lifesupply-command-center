@@ -16,6 +16,8 @@ import { syncBigCommerceOrders } from "@/server/integrations/bigcommerce/sync/sy
 import { loadIncrementalSince } from "@/server/integrations/bigcommerce/sync/sync-watermark";
 import { resolveCredentialsBundleForConnection } from "@/server/services/integrations";
 
+import { syncLock } from "./sync-lock";
+
 const BC_BASE = "https://api.bigcommerce.com";
 
 type SyncEventData = {
@@ -190,7 +192,7 @@ export const syncBcOrdersFull = inngest.createFunction(
     id: "bc-sync-orders-full",
     name: "BigCommerce — Sync Orders (Full)",
     triggers: [{ event: "bc/sync.orders.full" }],
-    concurrency: { limit: 1, key: "event.data.storeId" },
+    concurrency: syncLock("orders"),
   },
   async ({ event }) => {
     return runOrderSync({
@@ -205,7 +207,7 @@ export const syncBcOrdersIncremental = inngest.createFunction(
     id: "bc-sync-orders-incremental",
     name: "BigCommerce — Sync Orders (Incremental)",
     triggers: [{ event: "bc/sync.orders.incremental" }],
-    concurrency: { limit: 1, key: "event.data.storeId" },
+    concurrency: syncLock("orders"),
   },
   async ({ event }) => {
     return runOrderSync({

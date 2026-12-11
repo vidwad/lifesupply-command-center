@@ -27,12 +27,27 @@ describe("job safety stays wired", () => {
     // limit 1 + storeId key means retries and duplicate events can never
     // run the same store concurrently — the idempotency model (upserts by
     // source id) assumes this.
+    // Since DAT-01r the three sync files hold one environment-scoped lock
+    // per entity and store, shared by their full and incremental functions
+    // (sync-lock.ts); the reconciliation keeps its own per-function lock.
     for (const file of BC_SYNC_FUNCTIONS) {
       const src = read(file);
-      expect(src, `${file} must serialize per store`).toContain(
-        'concurrency: { limit: 1, key: "event.data.storeId" }',
-      );
+      const entity = /sync-(customers|orders|products)\.ts$/.exec(file)?.[1];
+      if (entity) {
+        expect(
+          src.split(`concurrency: syncLock("${entity}")`).length - 1,
+          `${file}: full and incremental must both hold the ${entity} lock`,
+        ).toBe(2);
+      } else {
+        expect(src, `${file} must serialize per store`).toContain(
+          'concurrency: { limit: 1, key: "event.data.storeId" }',
+        );
+      }
     }
+    const lock = read("src/server/inngest/functions/bigcommerce/sync-lock.ts");
+    expect(lock).toContain("limit: 1");
+    expect(lock).toContain('scope: "env" as const');
+    expect(lock).toContain("event.data.storeId");
   });
 
   it("supplier portal checks stay retry-free", () => {

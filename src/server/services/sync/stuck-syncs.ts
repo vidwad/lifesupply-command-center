@@ -12,10 +12,11 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 
 /**
- * Age after which a `running` sync log is considered stuck. Full syncs are
- * bounded (HARD_CAP_ORDERS / HARD_CAP_MEMBERS = 500k records) and complete
- * well within this window; Inngest retries also finish or fail long before
- * six hours.
+ * Age after which a `running` sync log is considered stuck. Not every full
+ * sync finishes inside it: the LifeSupply.ca orders full walk of December
+ * 10, 2026 took eight and a half hours, and since DAT-01r a run can wait
+ * behind another run of the same entity and store. The audit judges age
+ * alone, so check Inngest for a queued or running run before reaping.
  */
 export const STUCK_SYNC_THRESHOLD_MS = 6 * 60 * 60 * 1000;
 
