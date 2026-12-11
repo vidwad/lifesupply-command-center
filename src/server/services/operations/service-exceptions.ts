@@ -33,7 +33,7 @@
  *
  * Performance (docs/44): the statement is bounded by `orderDate` (index
  * `orders_storeId_orderDate_idx` or `orders_orderDate_idx`), the per-order
- * subqueries walk `order_shipments_orderId_idx`,
+ * subqueries walk `order_shipments_orderId_sourceSystem_sourceId_key`,
  * `tasks_relatedEntityType_relatedEntityId_idx` and
  * `exceptions_entityType_entityId_idx`, and the result is shared per store
  * for thirty minutes, served stale while the next load runs. It is not
