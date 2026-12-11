@@ -28,7 +28,8 @@ function pack(all: number, sales: number, gross: number, p: PackPeriod = period)
     period: p,
     sales: { orders: f(sales), grossSales: f(gross) },
     excluded: { allOrders: f(all) },
-  } as unknown as Pick<StorePack, "period" | "sales" | "excluded">;
+    operations: { asAt: "2026-12-11T01:00:00.000Z" },
+  } as unknown as Pick<StorePack, "period" | "sales" | "excluded" | "operations">;
 }
 
 function report(
@@ -67,6 +68,10 @@ describe("reportCoversPeriod", () => {
     expect(
       reportCoversPeriod(report([], { rangeEnd: new Date("2026-11-01T00:00:00.001Z") }), period),
     ).toBe(false);
+    // The next month's first instant belongs to the next month.
+    expect(
+      reportCoversPeriod(report([], { rangeEnd: new Date("2026-11-01T00:00:00.000Z") }), period),
+    ).toBe(false);
   });
 });
 
@@ -88,6 +93,7 @@ describe("reconciliationCheck", () => {
     if (c.status === "none") throw new Error("expected a comparison");
     expect(c.reportId).toBe("rep-1");
     expect(c.reconciledAt).toBe("2026-12-11T00:41:39.000Z");
+    expect(c.packComputedAt).toBe("2026-12-11T01:00:00.000Z");
     expect(c.rows.map((r) => [r.key, r.pack, r.store, r.delta, r.differs])).toEqual([
       ["allOrders", 679, 679, 0, false],
       ["saleOrders", 513, 513, 0, false],

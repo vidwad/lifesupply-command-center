@@ -10,7 +10,13 @@ import { assemblePack, assembleStorePack, type StoreRows } from "./assemble";
 import { packPeriod } from "./period";
 import type { OrdersRow } from "./queries";
 import type { StorePack } from "./contract";
-import { packRows, RECONCILIATION_SECTION, reconciliationRows, storeRows } from "./rows";
+import {
+  emptyValueText,
+  packRows,
+  RECONCILIATION_SECTION,
+  reconciliationRows,
+  storeRows,
+} from "./rows";
 
 const now = new Date("2026-12-10T03:00:00Z");
 
@@ -160,6 +166,7 @@ describe("reconciliationRows (RPT-01d)", () => {
         status: "differs",
         reportId: "rep-1",
         reconciledAt: "2026-12-11T00:41:39.000Z",
+        packComputedAt: "2026-12-11T01:00:00.000Z",
         rows: [
           {
             key: "saleOrders",
@@ -181,5 +188,15 @@ describe("reconciliationRows (RPT-01d)", () => {
     });
     expect(rows[0]!.note).toContain("This pack 516; difference 3, outside tolerance");
     expect(rows[0]!.note).toContain("2026-12-11 00:41 UTC");
+  });
+});
+
+describe("emptyValueText", () => {
+  it("never says 'not connected' for a check that did not compare", () => {
+    expect(emptyValueText({ section: RECONCILIATION_SECTION, basis: "missing" })).toBe(
+      "no comparison",
+    );
+    expect(emptyValueText({ section: "Lines", basis: "missing" })).toBe("not connected");
+    expect(emptyValueText({ section: "Lines", basis: "measured" })).toBe("—");
   });
 });

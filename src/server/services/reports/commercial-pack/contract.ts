@@ -151,6 +151,8 @@ export type ReconciliationCheck =
       reportId: string;
       /** When the report read the store; a later change in the store shows as a difference. */
       reconciledAt: string;
+      /** When the pack's figures were computed (the pack is cached up to 30 minutes). */
+      packComputedAt: string;
       rows: ReconciliationCheckRow[];
     };
 

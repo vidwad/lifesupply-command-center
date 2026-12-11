@@ -442,6 +442,7 @@ function ReconciliationSection({
                   <TH className="text-right">This pack</TH>
                   <TH className="text-right">BigCommerce</TH>
                   <TH className="text-right">Difference</TH>
+                  <TH>Within tolerance</TH>
                 </TR>
               </THead>
               <TBody>
@@ -462,6 +463,9 @@ function ReconciliationSection({
                       >
                         {fmt(r.delta)}
                       </TD>
+                      <TD className={r.differs ? "font-semibold text-destructive" : ""}>
+                        {r.store == null ? "—" : r.differs ? "No" : "Yes"}
+                      </TD>
                     </TR>
                   );
                 })}
@@ -470,9 +474,12 @@ function ReconciliationSection({
           </div>
           <p className="text-xs text-muted-foreground">
             BigCommerce&apos;s figures as the reconciliation read them at{" "}
-            {formatDateTime(check.reconciledAt)}, under its tolerances.
+            {formatDateTime(check.reconciledAt)}, under its tolerances; this pack&apos;s figures
+            were computed at {formatDateTime(check.packComputedAt)}.
             {check.status === "differs" &&
-              " A refund or cancellation in the store after that time shows here as a difference: run the reconciliation again before filing."}
+              (Date.parse(check.reconciledAt) > Date.parse(check.packComputedAt)
+                ? " This pack was computed before the reconciliation ran; its figures refresh within 30 minutes, so check again before filing."
+                : " Any change in the store after the reconciliation (new orders, refunds, cancellations, deleted orders) shows here as a difference: run the reconciliation again before filing.")}
           </p>
         </>
       )}

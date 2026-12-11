@@ -171,7 +171,7 @@ export async function getCommercialPack(args: {
  * for the store: the reconciliation stores the month's last millisecond as
  * its end, the pack the next month's first instant.
  */
-async function latestReconciliationReport(
+export async function latestReconciliationReport(
   storeId: string,
   period: { rangeStart: string; rangeEnd: string },
 ): Promise<StoredReconciliationReport | null> {

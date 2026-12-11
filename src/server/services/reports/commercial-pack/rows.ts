@@ -214,6 +214,12 @@ export function storeRows(p: StorePack): PackFigureRow[] {
  */
 export const RECONCILIATION_SECTION = "Check against the store";
 
+/** What an empty cell says: a check that did not compare is not a source that is not connected. */
+export function emptyValueText(r: Pick<PackFigureRow, "section" | "basis">): string {
+  if (r.section === RECONCILIATION_SECTION) return "no comparison";
+  return r.basis === "missing" ? "not connected" : "—";
+}
+
 export function reconciliationRows(p: StorePack): PackFigureRow[] {
   const check = p.reconciliation;
   if (!check) return [];

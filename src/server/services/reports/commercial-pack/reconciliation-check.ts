@@ -77,7 +77,7 @@ export function reportCoversPeriod(
   const start = Date.parse(period.rangeStart);
   const end = Date.parse(period.rangeEnd);
   const gap = end - report.rangeEnd.getTime();
-  return report.rangeStart.getTime() === start && gap >= 0 && gap <= 1000;
+  return report.rangeStart.getTime() === start && gap > 0 && gap <= 1000;
 }
 
 /** The report's BigCommerce value for one metric, or null when absent or unreadable. */
@@ -93,7 +93,7 @@ export function storeValue(metrics: unknown, metric: string): number | null {
 }
 
 export function reconciliationCheck(
-  pack: Pick<StorePack, "period" | "sales" | "excluded">,
+  pack: Pick<StorePack, "period" | "sales" | "excluded" | "operations">,
   report: StoredReconciliationReport | null,
 ): ReconciliationCheck {
   if (pack.period.timezone !== "UTC") {
@@ -106,7 +106,7 @@ export function reconciliationCheck(
     return {
       status: "none",
       reason:
-        "No reconciliation has been run for this store and month. Run one from Admin → Reconciliation.",
+        "No reconciliation has been run for this store and month. An integrations administrator runs one from Admin → Reconciliation.",
     };
   }
   const rows: ReconciliationCheckRow[] = COMPARED.map((c) => {
@@ -146,6 +146,7 @@ export function reconciliationCheck(
     status: rows.some((r) => r.differs) ? "differs" : "matches",
     reportId: report.id,
     reconciledAt: report.createdAt.toISOString(),
+    packComputedAt: pack.operations.asAt,
     rows,
   };
 }

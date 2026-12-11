@@ -7,7 +7,7 @@
 import { Document, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 
 import type { CommercialPack, StorePack } from "./contract";
-import { packRows, RECONCILIATION_SECTION, type PackFigureRow } from "./rows";
+import { emptyValueText, packRows, RECONCILIATION_SECTION, type PackFigureRow } from "./rows";
 
 const styles = StyleSheet.create({
   page: { padding: 44, fontSize: 9, fontFamily: "Helvetica", color: "#1f2937" },
@@ -65,10 +65,7 @@ const styles = StyleSheet.create({
 });
 
 function fmt(r: PackFigureRow, v: number | null): string {
-  if (v == null) {
-    if (r.section === RECONCILIATION_SECTION) return "not run";
-    return r.basis === "missing" ? "not connected" : "—";
-  }
+  if (v == null) return emptyValueText(r);
   if (r.unit === "money") {
     if (r.currency === "mixed") return v.toLocaleString("en-CA", { maximumFractionDigits: 2 });
     return new Intl.NumberFormat("en-CA", {
