@@ -99,15 +99,14 @@ async function runOrderSync(args: {
       where: { id: connectionId },
       data: { lastSyncAt: new Date() },
     });
-    if (triggeredById) {
-      await writeAudit({
-        actorUserId: triggeredById,
-        action: `sync.bigcommerce.orders.${args.mode}`,
-        entityType: "integration_sync_log",
-        entityId: syncLogId,
-        afterData: { status: "failed", error: message },
-      });
-    }
+    // Every run is audited, scheduled ones (no actor) included.
+    await writeAudit({
+      actorUserId: triggeredById,
+      action: `sync.bigcommerce.orders.${args.mode}`,
+      entityType: "integration_sync_log",
+      entityId: syncLogId,
+      afterData: { status: "failed", error: message },
+    });
     throw err;
   }
 
@@ -153,34 +152,33 @@ async function runOrderSync(args: {
     },
   });
 
-  if (triggeredById) {
-    await writeAudit({
-      actorUserId: triggeredById,
-      action: `sync.bigcommerce.orders.${args.mode}`,
-      entityType: "integration_sync_log",
-      entityId: syncLogId,
-      afterData: {
-        status,
-        ordersScanned: counts.ordersScanned,
-        ordersUpserted: counts.ordersUpserted,
-        ordersCreated: counts.ordersCreated,
-        ordersUpdated: counts.ordersUpdated,
-        ordersFailed: counts.ordersFailed,
-        ordersUnlinked: counts.ordersUnlinked,
-        guestsCreated: counts.guestsCreated,
-        guestOrdersLinked: counts.guestOrdersLinked,
-        guestOrdersDeduped: counts.guestOrdersDeduped,
-        guestOrdersNoEmail: counts.guestOrdersNoEmail,
-        itemsCreated: counts.itemsCreated,
-        itemsUpdated: counts.itemsUpdated,
-        itemsDeleted: counts.itemsDeleted,
-        itemsFailed: counts.itemsFailed,
-        shipmentsUpserted: counts.shipmentsUpserted,
-        shipmentsDeleted: counts.shipmentsDeleted,
-        shipmentsFailed: counts.shipmentsFailed,
-      },
-    });
-  }
+  // Every run is audited, scheduled ones (no actor) included.
+  await writeAudit({
+    actorUserId: triggeredById,
+    action: `sync.bigcommerce.orders.${args.mode}`,
+    entityType: "integration_sync_log",
+    entityId: syncLogId,
+    afterData: {
+      status,
+      ordersScanned: counts.ordersScanned,
+      ordersUpserted: counts.ordersUpserted,
+      ordersCreated: counts.ordersCreated,
+      ordersUpdated: counts.ordersUpdated,
+      ordersFailed: counts.ordersFailed,
+      ordersUnlinked: counts.ordersUnlinked,
+      guestsCreated: counts.guestsCreated,
+      guestOrdersLinked: counts.guestOrdersLinked,
+      guestOrdersDeduped: counts.guestOrdersDeduped,
+      guestOrdersNoEmail: counts.guestOrdersNoEmail,
+      itemsCreated: counts.itemsCreated,
+      itemsUpdated: counts.itemsUpdated,
+      itemsDeleted: counts.itemsDeleted,
+      itemsFailed: counts.itemsFailed,
+      shipmentsUpserted: counts.shipmentsUpserted,
+      shipmentsDeleted: counts.shipmentsDeleted,
+      shipmentsFailed: counts.shipmentsFailed,
+    },
+  });
 
   return { status, counts };
 }

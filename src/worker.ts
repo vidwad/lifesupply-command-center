@@ -41,6 +41,11 @@ import {
   syncBcProductsIncremental,
 } from "@/server/inngest/functions/bigcommerce/sync-products";
 import { reconcileBcStore } from "@/server/inngest/functions/bigcommerce/reconcile";
+import {
+  nightlyCustomersIncremental,
+  nightlyOrdersIncremental,
+  nightlyProductsIncremental,
+} from "@/server/inngest/functions/bigcommerce/nightly-incrementals";
 import { syncMailchimpSubscribers } from "@/server/inngest/functions/mailchimp/sync-members";
 import { syncQboReports } from "@/server/inngest/functions/quickbooks/sync-reports";
 import { syncGa4DailyMetrics } from "@/server/inngest/functions/ga4/sync-daily";
@@ -85,6 +90,9 @@ async function main(): Promise<void> {
           syncBcProductsFull,
           syncBcProductsIncremental,
           reconcileBcStore,
+          nightlyProductsIncremental,
+          nightlyCustomersIncremental,
+          nightlyOrdersIncremental,
           syncMailchimpSubscribers,
           syncQboReports,
           syncGa4DailyMetrics,

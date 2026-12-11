@@ -99,9 +99,12 @@ export function planBigCommerceDispatch(
 export async function dispatchBigCommerceSync(args: {
   entity: "customers" | "orders" | "products";
   mode: "full" | "incremental";
-  actorUserId: string;
+  /** Null for the nightly schedule (DAT-01c): no person started it. */
+  actorUserId: string | null;
   /** Scope to one division, mirroring the shell's Division selector. Null/undefined = all. */
   divisionId?: string | null;
+  /** Skip these connections with the given reason (the schedule's running-run guard). */
+  skipConnections?: Map<string, string>;
 }): Promise<DispatchedJob[]> {
   const connections = await prisma.integrationConnection.findMany({
     where: { integrationType: "bigcommerce", status: "configured" },
@@ -133,6 +136,19 @@ export async function dispatchBigCommerceSync(args: {
       });
       continue;
     }
+    const skipReason = args.skipConnections?.get(item.connectionId);
+    if (skipReason) {
+      results.push({
+        status: "skipped",
+        syncLogId: null,
+        connectionId: item.connectionId,
+        connectionName: item.connectionName,
+        storeId: item.store.id,
+        storeName: item.store.name,
+        reason: skipReason,
+      });
+      continue;
+    }
 
     const syncLog = await prisma.integrationSyncLog.create({
       data: {
@@ -153,15 +169,31 @@ export async function dispatchBigCommerceSync(args: {
       },
     });
 
-    await inngest.send({
-      name: eventName,
-      data: {
-        syncLogId: syncLog.id,
-        connectionId: item.connectionId,
-        storeId: item.store.id,
-        triggeredById: args.actorUserId,
-      },
-    });
+    try {
+      await inngest.send({
+        name: eventName,
+        data: {
+          syncLogId: syncLog.id,
+          connectionId: item.connectionId,
+          storeId: item.store.id,
+          triggeredById: args.actorUserId,
+        },
+      });
+    } catch (err) {
+      // No event, no run: close the row so it never sits in `running` and
+      // blocks the nightly guard for six hours.
+      await prisma.integrationSyncLog
+        .update({
+          where: { id: syncLog.id },
+          data: {
+            status: SyncStatus.failed,
+            completedAt: new Date(),
+            errorSummary: `Event not sent: ${err instanceof Error ? err.message : String(err)}`,
+          },
+        })
+        .catch(() => undefined); // the send error is the one to report
+      throw err;
+    }
 
     results.push({
       status: "queued",
