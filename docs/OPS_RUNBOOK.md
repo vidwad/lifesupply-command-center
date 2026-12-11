@@ -667,6 +667,12 @@ How they run:
   dispatched while another holds the lock waits in Inngest and starts when
   it finishes; its sync-log row shows `running` from dispatch, so a queued
   row is not a stuck one. Different entities and stores still run together.
+  The stuck-sync audit judges rows by age alone and cannot tell a queued
+  run from a dead one: before reaping, open the Inngest run list and check
+  for a queued or running run of that function and store. Merging a change
+  to these locks needs no sync running in `integration_sync_logs` and none
+  queued in Inngest, because work queued under the old key keeps it; after
+  the deploy, confirm the six functions show the environment-wide key.
 
 Each morning, check `integration_sync_logs` for the night's rows: every
 store should show a `success` per entity. A `partial` or `failed` run does not
