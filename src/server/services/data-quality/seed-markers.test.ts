@@ -7,6 +7,7 @@ import {
   connectionState,
   countSeedRows,
   financialSeedNotice,
+  SEED_FINANCIALS_PAGE_FIGURES,
   isSeedFinancialSummary,
   isSeedWebsiteMetric,
   SEED_SOURCE_SYSTEM,
@@ -20,6 +21,7 @@ const FILES = {
   markers: "src/server/services/data-quality/seed-markers.ts",
   provenance: "src/server/services/data-quality/seed-provenance.ts",
   dashboard: "src/server/services/dashboard/index.ts",
+  financials: "src/server/services/financials/index.ts",
   analytics: "src/server/services/analytics/index.ts",
   dashboardPage: "src/app/(dashboard)/dashboard/page.tsx",
   analyticsPage: "src/app/(dashboard)/analytics/page.tsx",
@@ -225,8 +227,8 @@ describe("canary: this work package labels only", () => {
     expect(provenance).toMatch(/createTtlCache<SourceProvenance>\(SEED_PROVENANCE_TTL_MS/);
   });
 
-  it("the dashboard and analytics services neither write nor filter rows by the marker", () => {
-    for (const file of [FILES.dashboard, FILES.analytics]) {
+  it("the dashboard, analytics and financials services neither write nor filter rows by the marker", () => {
+    for (const file of [FILES.dashboard, FILES.analytics, FILES.financials]) {
       const src = read(file);
       expect(src).not.toMatch(WRITES);
       expect(src).not.toMatch(/\.filter\([^)]*isSeed/);
@@ -249,5 +251,31 @@ describe("canary: this work package labels only", () => {
     expect(src).toMatch(/const revenueCurrent = num\(currentSummary\?\.revenue\);/);
     expect(src).toMatch(/const revenuePrev = numOrNull\(previousSummary\?\.revenue\);/);
     expect(src).toMatch(/revenue: num\(summary\?\.revenue\),/);
+  });
+});
+
+describe("financialSeedNotice on the Financials page (DAT-01o)", () => {
+  it("names that page's figures", () => {
+    expect(financialSeedNotice({ rows: 8, seedRows: 8 }, false, SEED_FINANCIALS_PAGE_FIGURES)).toBe(
+      "Sample data: KPIs, six-period trend, division comparison and monthly table come from seed rows, not QuickBooks; QuickBooks is not configured. 8 of 8 rows are seed.",
+    );
+  });
+
+  it("reads correctly when only some rows are seed", () => {
+    expect(
+      financialSeedNotice({ rows: 16, seedRows: 15 }, true, SEED_FINANCIALS_PAGE_FIGURES),
+    ).toBe(
+      "Sample data: some of the KPIs, six-period trend, division comparison and monthly table figures come from seed rows, not QuickBooks. 15 of 16 rows are seed.",
+    );
+  });
+
+  it("is wired into the Financials page and its service", () => {
+    const service = read("src/server/services/financials/index.ts");
+    expect(service).toContain("countSeedRows([...shownRows.values()], isSeedFinancialSummary)");
+    expect(service).toContain("SEED_FINANCIALS_PAGE_FIGURES");
+    const page = read("src/app/(dashboard)/financials/page.tsx");
+    expect(page).toContain("{data.seedNotice && (");
+    expect(page).toContain('data-testid="financials-seed-notice"');
+    expect(page).toContain("dataSource: data.seedNotice");
   });
 });
