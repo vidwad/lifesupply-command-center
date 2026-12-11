@@ -84,7 +84,7 @@ Item-scoped GA4 counts (`itemsViewed`, `itemsAddedToCart`, `itemsCheckedOut`, `i
 | Checkout-to-purchase rate | `itemsPurchased ÷ itemsCheckedOut` | Derived | Depends on ANL-DEC-2 |
 | High-view / low-cart list | Above the store's median item views and below its lower-quartile view-to-cart rate | Derived | Minimum 50 views |
 | Cart / checkout loss | Items added minus items purchased, by product and category | Derived | Not revenue |
-| Tracked purchase coverage | GA4 purchases matched to `Order` rows ÷ completed-checkout `Order` rows for the store, live channels and period (Incomplete and Declined checkouts, BigCommerce status 0 and 6, are outside the denominator: they never reach a confirmation page) | Measured (reconciliation) | Beside every GA4 figure |
+| Tracked purchase coverage | GA4 purchases matched to `Order` rows ÷ completed-checkout `Order` rows for the store, live channels and period (Incomplete checkouts, BigCommerce status 0, card declines at checkout included, are outside the denominator: they never reach a confirmation page. Status 6 "Declined" orders were placed, payment pending, and stay in) | Measured (reconciliation) | Beside every GA4 figure |
 | Session source / medium | Existing attribution report | Measured (GA4) | Session-scoped; not causal |
 
 ### 3.2 Reconciliation
@@ -104,7 +104,7 @@ Each appears beside every figure with a count or "not available", never omitted.
 | Offline, phone or manual order | BigCommerce `order_source` is `manual` or `external`. Corrected December 11, 2026: the first wording ("≠ `www`") would have labelled about 30% of storefront orders offline, because storefront orders also arrive as `iphone`, `android` and `ipad` (production read-only SQL, September to October 2026, both stores). The storefront set is `www`, `iphone`, `ipad`, `android`, `mobile`; any other value is "other" and a missing one "unknown", neither attributed. The mapper does not read the field; it is present in `Order.metadata.bcRaw` on every September to October 2026 order of both stores |
 | Cancelled or refunded after the event | Matched order fails `countsAsSale` |
 | Hosted checkout not instrumented | `add_shipping_info` / `add_payment_info` absent |
-| Checkout not completed (Incomplete or Declined) | Stored BigCommerce `status_id` 0 or 6; outside the coverage denominator; their sales treatment is docs/42 D-2 |
+| Checkout not completed (Incomplete) | Stored BigCommerce `status_id` 0; outside the coverage denominator; their sales treatment is docs/42 D-2. A purchase matched to one is a tagging defect, counted on its own |
 | Partial period | Last sync before period end |
 
 ### 3.4 Attribution and lift
@@ -120,7 +120,7 @@ Evidence is captured on the COM-01 preview against the test property with `debug
 3. **Currency and value.** `currency` = `Order.currency`; `value` = Σ `price × quantity` = Σ `OrderItem.lineSubtotal` within 0.01; `tax` = `Order.taxTotal`; a string or one-decimal value fails.
 4. **Consent declined.** Banner unanswered, then declined: zero `collect` requests and no `_ga` cookie through a purchase; `consent_update` is the only event. Accepted later: events flow from then on.
 5. **SKU and variant mapping.** Ten products, three with variants: `item_id`, `item_variant`, `item_sku` and `item_category` equal `Product.sourceId`, `ProductVariant.sourceId`, the stored SKU and the RPT-01 walk result, read from the Command Center read-only; after the test order, `OrderItem.metadata.bcProductId` / `bcVariantId` equal the purchase items.
-6. **Reconciliation.** The ANL-01b query, given the test property's `transaction_id` list, returns match, channel, `order_source`, sale or non-sale and the value comparison. Built as two bounded statements: the id lookup on the store-scoped key `(storeId, sourceSystem, sourceId)` with Σ `lineSubtotal` per order, and the period read on `(storeId, orderDate)`; `EXPLAIN (ANALYZE, BUFFERS)` on production before merge (docs/44). Matches outside the period or on a channel outside the allow-list are counted separately and kept out of the in-scope figures; an order with no synced items is "not compared", never a mismatch; a value within a cent of Σ `lineSubtotal` − `discountTotal` is reported as "after discount" (ANL-DEC-1).
+6. **Reconciliation.** The ANL-01b query, given the test property's `transaction_id` list, returns match, channel, `order_source`, sale or non-sale and the value comparison. Built as two bounded statements: the id lookup on the store-scoped key `(storeId, sourceSystem, sourceId)` with Σ `lineSubtotal` per order, and the period read on `(storeId, orderDate)`; `EXPLAIN (ANALYZE, BUFFERS)` on production before merge (docs/44). Matches outside the period or on a channel outside the allow-list are counted separately and kept out of the in-scope figures; an order with no synced items is "not compared", never a mismatch; a value within a cent of Σ `lineSubtotal` less the order discount (`discount_amount` plus `coupon_discount`; coupons are carried only in the latter) is reported as "after discount" (ANL-DEC-1).
 7. **Test property only.** The production property id is absent from the preview bundle and environment.
 
 ## 5. What can be built before the dependencies
@@ -153,10 +153,10 @@ This dictionary; the ANL-01b reconciliation query over `Order` and `OrderItem` b
 ## Execution and review
 
 - Branch/file owner: ANL-01a lifesupply-data, this file only. ANL-01b lead, `src/server/services/analytics/` and this file; typecheck, lint, format, test and build pass (PR #332).
-- Independent reviewer findings: ANL-01b reviewed December 11, 2026, conditional GO; F1 (Incomplete and Declined checkouts out of the denominator), F2 (no synced items is not compared), F3 (out-of-period and off-channel matches kept out of the in-scope figures), F4 (discount basis), F6 (one pass, bound 1,500 ids) and F7 (malformed numbers not compared) applied; F5 and the rest below as ANL-02 entry conditions. Classification: ANL-01a documentation; ANL-01b read-only code, class A, no caller.
+- Independent reviewer findings: ANL-01b reviewed December 11, 2026, conditional GO; F1 (Incomplete checkouts out of the denominator; re-review N1: status 6 kept in, its orders were placed), F2 (no synced items is not compared), F3 (out-of-period and off-channel matches kept out of the in-scope figures), F4 (discount basis), F6 (one pass, bound 1,500 ids) and F7 (malformed numbers not compared) applied; re-review N2 (a purchase matched to an unfinished checkout counted as a tagging defect) and N3 (coupon discount added) applied; F5 and the rest below as ANL-02 entry conditions. Classification: ANL-01a documentation; ANL-01b read-only code, class A, no caller.
 - KPI impact: not yet measurable; no GA4 data exists.
 - Open blockers: DAT-POL-7, ARCH-01, DAT-POL-8, DAT-POL-5, ANL-DEC-1 to -4.
-- Next task: ANL-02 once DAT-POL-7 and a Catalyst preview exist. Entry conditions from the ANL-01b review: confirm the `order_source` of one Catalyst preview test order and record it in §3.3 (a headless value such as `checkout_api` would fall into "source unknown"); the caller enforces a server-side permission; WP-05 is accepted only with the GA4 side and a witnessed production EXPLAIN.
+- Next task: ANL-02 once DAT-POL-7 and a Catalyst preview exist. Entry conditions from the ANL-01b review: confirm the `order_source` of one Catalyst preview test order and record it in §3.3 (a headless value such as `checkout_api` would fall into "source unknown"); the caller enforces a server-side permission; chunk the id list where a store's monthly purchases exceed 1,500; WP-05 is accepted only with the GA4 side and a witnessed production EXPLAIN.
 
 ## Stage closure
 

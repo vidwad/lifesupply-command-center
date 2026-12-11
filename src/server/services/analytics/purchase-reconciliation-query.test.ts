@@ -7,6 +7,7 @@ vi.mock("@/server/db/client", () => ({ prisma: { $queryRaw: queryRaw } }));
 
 import {
   MAX_TRANSACTION_IDS,
+  orderDiscount,
   toStatusId,
   readOrderFacts,
   readPeriodOrders,
@@ -39,19 +40,33 @@ describe("readOrderFacts", () => {
         orderSource: "www",
         currency: "CAD",
         taxTotal: { toString: () => "13" },
-        discountTotal: { toString: () => "0" },
+        discountTotal: { toString: () => "2.5" },
+        couponDiscount: "10",
         statusId: "10",
         itemsSubtotal: null,
         inPeriod: true,
       },
     ]);
     const facts = await readOrderFacts({ storeId: "s1", transactionIds: ["1", "1"], ...period });
-    expect(facts[0]).toMatchObject({ taxTotal: "13", itemsSubtotal: null, statusId: 10 });
+    expect(facts[0]).toMatchObject({
+      taxTotal: "13",
+      itemsSubtotal: null,
+      statusId: 10,
+      discountTotal: "12.50",
+    });
     const sql = queryRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
     expect(sql.sql).toMatch(/"storeId" = \?/);
     expect(sql.sql).toMatch(/"sourceSystem" = \?/);
     expect(sql.values).toContain("s1");
     expect(sql.values).toContainEqual(["1"]);
+  });
+});
+
+describe("orderDiscount", () => {
+  it("adds the coupon to the stored discount", () => {
+    expect(orderDiscount("0.00", "8.5")).toBe("8.50");
+    expect(orderDiscount("2", null)).toBe("2.00");
+    expect(orderDiscount("2", "x")).toBe("2.00");
   });
 });
 

@@ -45,9 +45,9 @@ describe("orderSourceKind", () => {
 });
 
 describe("checkoutNotCompleted", () => {
-  it("is Incomplete and Declined only", () => {
+  it("is Incomplete only; a seller-declined order was placed", () => {
     expect(checkoutNotCompleted(0)).toBe(true);
-    expect(checkoutNotCompleted(6)).toBe(true);
+    expect(checkoutNotCompleted(6)).toBe(false);
     expect(checkoutNotCompleted(11)).toBe(false);
     expect(checkoutNotCompleted(null)).toBe(false);
   });
@@ -62,6 +62,7 @@ describe("reconcilePurchases", () => {
     order({ sourceId: "5", itemsSubtotal: null }),
     order({ sourceId: "6", inPeriod: false }),
     order({ sourceId: "7", channelId: 2 }),
+    order({ sourceId: "8", statusId: 0, status: "received", paymentStatus: "failed" }),
   ];
   const periodOrders = [
     po("1"),
@@ -77,6 +78,7 @@ describe("reconcilePurchases", () => {
     po("14", { channelId: null }),
     po("15", { statusId: 0 }),
     po("16", { statusId: 6, orderSource: "iphone" }),
+    po("8", { statusId: 0 }),
   ];
   const result = reconcilePurchases({
     purchases: [
@@ -88,6 +90,7 @@ describe("reconcilePurchases", () => {
       { transactionId: "5", value: 40, tax: 13, currency: "CAD" },
       { transactionId: "6", value: 100, tax: 13, currency: "CAD" },
       { transactionId: "7", value: 100, tax: 13, currency: "CAD" },
+      { transactionId: "8", value: 100, tax: 13, currency: "CAD" },
       { transactionId: "99", value: 10, tax: 1, currency: "CAD" },
     ],
     orders,
@@ -96,16 +99,27 @@ describe("reconcilePurchases", () => {
   });
 
   it("reports duplicates and reconciles each transaction id once", () => {
-    expect(result.purchases).toBe(9);
+    expect(result.purchases).toBe(10);
     expect(result.duplicateTransactionIds).toEqual(["1"]);
-    expect(result.matched.map((m) => m.transactionId)).toEqual(["1", "2", "3", "4", "5", "6", "7"]);
+    expect(result.matched.map((m) => m.transactionId)).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+      "7",
+      "8",
+    ]);
     expect(result.unmatchedTransactionIds).toEqual(["99"]);
   });
 
   it("keeps out-of-period and off-channel matches out of the in-scope figures", () => {
     expect(result.matchedOutsidePeriod).toBe(1);
     expect(result.matchedOffLiveChannel).toBe(1);
+    expect(result.matchedCheckoutNotCompleted).toBe(1);
     expect(result.inScope.matched).toBe(5);
+    expect(result.inScope.matched).toBe(result.coverage.tracked);
   });
 
   it("classes a refunded order as an event, not a sale", () => {
@@ -151,10 +165,10 @@ describe("reconcilePurchases", () => {
     expect(c).toEqual({
       checkoutNotCompleted: 2,
       nonStorefrontChannel: 3,
-      ordersOnLiveChannels: 8,
+      ordersOnLiveChannels: 9,
       tracked: 5,
       offlineOrders: 1,
-      untracked: 1,
+      untracked: 2,
       sourceUnknown: 1,
     });
     expect(c.checkoutNotCompleted + c.nonStorefrontChannel + c.ordersOnLiveChannels).toBe(
@@ -163,7 +177,7 @@ describe("reconcilePurchases", () => {
     expect(c.tracked + c.offlineOrders + c.untracked + c.sourceUnknown).toBe(
       c.ordersOnLiveChannels,
     );
-    expect(trackedCoverage(result)).toBe(5 / 8);
+    expect(trackedCoverage(result)).toBe(5 / 9);
   });
 
   it("does not compare a malformed number", () => {

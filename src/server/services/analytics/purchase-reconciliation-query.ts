@@ -32,6 +32,7 @@ type FactsRow = {
   currency: string;
   taxTotal: Prisma.Decimal;
   discountTotal: Prisma.Decimal;
+  couponDiscount: string | null;
   statusId: string | null;
   itemsSubtotal: Prisma.Decimal | null;
   inPeriod: boolean;
@@ -52,6 +53,7 @@ export async function readOrderFacts(input: {
   }
   const rows = await prisma.$queryRaw<FactsRow[]>(Prisma.sql`
     SELECT o."sourceId", o.status, o."paymentStatus", o."channelId", o.currency, o."taxTotal", o."discountTotal",
+           o.metadata->'bcRaw'->>'coupon_discount' AS "couponDiscount",
            o.metadata->'bcRaw'->>'status_id' AS "statusId",
            o.metadata->'bcRaw'->>'order_source' AS "orderSource",
            (o."orderDate" >= ${input.start} AND o."orderDate" < ${input.end}) AS "inPeriod",
@@ -70,10 +72,22 @@ export async function readOrderFacts(input: {
     currency: r.currency,
     statusId: toStatusId(r.statusId),
     taxTotal: r.taxTotal.toString(),
-    discountTotal: r.discountTotal.toString(),
+    discountTotal: orderDiscount(r.discountTotal.toString(), r.couponDiscount),
     itemsSubtotal: r.itemsSubtotal === null ? null : r.itemsSubtotal.toString(),
     inPeriod: r.inPeriod,
   }));
+}
+
+/**
+ * The order-level discount GA4 `value` may already be net of: BigCommerce
+ * `discount_amount` (stored as `discountTotal`) plus `coupon_discount`, which
+ * the mapper does not store. Production September to October 2026: every
+ * coupon order carried its coupon only in `coupon_discount` (review N3).
+ */
+export function orderDiscount(discountTotal: string, couponDiscount: string | null): string {
+  const coupon = Number(couponDiscount ?? "0");
+  const total = Number(discountTotal) + (Number.isFinite(coupon) ? coupon : 0);
+  return total.toFixed(2);
 }
 
 /** The stored payload's `status_id` (text from the jsonb path) as a number. */

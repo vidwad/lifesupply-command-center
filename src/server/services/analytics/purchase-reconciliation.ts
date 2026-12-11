@@ -66,19 +66,22 @@ export const INCOMPLETE_SIGNAL_LABELS: Record<IncompleteSignal, string> = {
   untracked: "Untracked (blocked or failed)",
   non_storefront_channel: "Non-storefront channel",
   offline_order: "Offline, phone or manual order",
-  checkout_not_completed: "Checkout not completed (Incomplete or Declined)",
+  checkout_not_completed: "Checkout not completed (Incomplete)",
   event_not_sale: "Cancelled or refunded after the event",
   checkout_not_instrumented: "Hosted checkout not instrumented",
   partial_period: "Partial period",
 };
 
 /**
- * BigCommerce `status_id` values of a checkout that never reached a
- * confirmation page: 0 Incomplete, 6 Declined. GA4 cannot see a purchase for
- * them, so they are outside the coverage denominator and carry their own
- * label (review finding F1 of PR #332; the sales treatment is docs/42 D-2).
+ * BigCommerce `status_id` of a checkout that never reached a confirmation
+ * page: 0 Incomplete (card declines at checkout arrive this way, with
+ * `payment_status` "declined"). GA4 cannot see a purchase for it, so it is
+ * outside the coverage denominator with its own label (review F1 of PR
+ * #332). Status 6 "Declined" is not included: production rows carry payment
+ * "pending", i.e. orders placed and then declined, which a purchase event can
+ * legitimately follow (review N1); the sale rule already labels them.
  */
-export const CHECKOUT_NOT_COMPLETED_STATUS_IDS: readonly number[] = [0, 6];
+export const CHECKOUT_NOT_COMPLETED_STATUS_IDS: readonly number[] = [0];
 
 export function checkoutNotCompleted(statusId: number | null): boolean {
   return statusId !== null && CHECKOUT_NOT_COMPLETED_STATUS_IDS.includes(statusId);
@@ -104,6 +107,7 @@ export type OrderFacts = SaleRuleInput & {
   /** Σ OrderItem.lineSubtotal (ex tax, before order-level discounts); null when no item is synced. */
   itemsSubtotal: string | null;
   taxTotal: string;
+  /** BigCommerce `discount_amount` plus `coupon_discount`: coupons are carried only in the latter. */
   discountTotal: string;
   /** Whether the order date falls inside the reconciled period. */
   inPeriod: boolean;
@@ -131,6 +135,8 @@ export type MatchedPurchase = {
   orderSource: OrderSourceKind;
   inPeriod: boolean;
   onLiveChannel: boolean;
+  /** The matched order is an unfinished checkout: the tag fired before confirmation. */
+  checkoutNotCompleted: boolean;
   currencyMatches: boolean;
   /** GA4 value − Σ lineSubtotal, in cents; null when not compared. */
   valueDeltaCents: number | null;
@@ -151,9 +157,12 @@ export type PurchaseReconciliation = {
   matchedOutsidePeriod: number;
   /** Matched orders on a channel outside the allow-list (e.g. Catalyst test orders). */
   matchedOffLiveChannel: number;
+  /** Matched orders that are unfinished checkouts: a tagging defect (review N2). */
+  matchedCheckoutNotCompleted: number;
   /**
-   * The figures below count in-scope matches only: in the period and on a
-   * live channel (§3.2 "same store, channel and period").
+   * The figures below count in-scope matches only: in the period, on a live
+   * channel and a completed checkout (§3.2 "same store, channel and period"),
+   * so `inScope.matched` equals `coverage.tracked`.
    */
   inScope: {
     matched: number;
@@ -246,6 +255,7 @@ export function reconcilePurchases(input: {
       orderSource: orderSourceKind(order.orderSource),
       inPeriod: order.inPeriod,
       onLiveChannel: onLive(order.channelId),
+      checkoutNotCompleted: checkoutNotCompleted(order.statusId),
       currencyMatches: purchase.currency.toUpperCase() === order.currency.toUpperCase(),
       valueDeltaCents: delta,
       valueBasis: basis,
@@ -253,7 +263,7 @@ export function reconcilePurchases(input: {
     });
   }
 
-  const scoped = matched.filter((m) => m.inPeriod && m.onLiveChannel);
+  const scoped = matched.filter((m) => m.inPeriod && m.onLiveChannel && !m.checkoutNotCompleted);
   const inScope = {
     matched: scoped.length,
     eventsNotSales: scoped.filter((m) => !m.sale).length,
@@ -307,6 +317,7 @@ export function reconcilePurchases(input: {
     unmatchedTransactionIds: unmatched,
     matchedOutsidePeriod: matched.filter((m) => !m.inPeriod).length,
     matchedOffLiveChannel: matched.filter((m) => !m.onLiveChannel).length,
+    matchedCheckoutNotCompleted: matched.filter((m) => m.checkoutNotCompleted).length,
     inScope,
     coverage,
   };
