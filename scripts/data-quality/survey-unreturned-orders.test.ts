@@ -34,6 +34,13 @@ describe("read-only canary", () => {
       );
       expect(source).not.toMatch(/\$executeRaw|\$queryRaw|writeAudit/);
       expect(source).not.toMatch(/method:\s*"(POST|PUT|PATCH|DELETE)"/);
+      expect(source).not.toMatch(/\$transaction|\[\s*["'`](create|update|upsert|delete)/);
+      const imports = [...source.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
+      for (const spec of imports) {
+        expect(spec).toMatch(
+          /(db\/client|store-credentials|data-quality\/unreturned-orders|orders\/sale-rule)$/,
+        );
+      }
     }
   });
 });

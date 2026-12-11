@@ -24,7 +24,9 @@ import {
   classifyReading,
   copyKey,
   copyKeys,
+  excessLine,
   formatSurvey,
+  lifetimeOrderExcess,
   readingFromResponse,
   summarise,
   type Candidate,
@@ -77,6 +79,7 @@ async function readOrder(
         method: "GET",
         headers: { "X-Auth-Token": apiToken, Accept: "application/json" },
         cache: "no-store",
+        signal: AbortSignal.timeout(30_000),
       });
     } catch {
       return readingFromResponse("network", "");
@@ -93,6 +96,7 @@ async function readOrder(
 
 async function surveyStore(
   store: { id: string; name: string },
+  otherStoreIds: readonly string[],
   options: Options,
 ): Promise<string[]> {
   const walk = await prisma.integrationSyncLog.findFirst({
@@ -121,12 +125,18 @@ async function surveyStore(
     },
   });
   const ids = rows.map((r) => r.sourceId).filter((s): s is string => Boolean(s));
-  const others = ids.length
-    ? await prisma.order.findMany({
-        where: { storeId: { not: store.id }, sourceSystem: "bigcommerce", sourceId: { in: ids } },
+  // One equality lookup per other store, so each is served by the
+  // store-scoped unique key rather than a whole-table scan.
+  const others: { sourceId: string | null; orderDate: Date; grandTotal: { toString(): string } }[] =
+    [];
+  for (const otherId of ids.length ? otherStoreIds : []) {
+    others.push(
+      ...(await prisma.order.findMany({
+        where: { storeId: otherId, sourceSystem: "bigcommerce", sourceId: { in: ids } },
         select: { sourceId: true, orderDate: true, grandTotal: true },
-      })
-    : [];
+      })),
+    );
+  }
   const copies = copyKeys(others.map((o) => ({ ...o, grandTotal: o.grandTotal.toString() })));
 
   const candidates: Candidate[] = rows
@@ -159,11 +169,22 @@ async function surveyStore(
     const reading: StoreReading = credentials
       ? await readOrder(credentials.storeHash, credentials.apiToken, candidate.sourceId)
       : { kind: "failed", status: "network" };
-    surveyed.push({ ...candidate, answer: classifyReading(reading) });
+    surveyed.push({ ...candidate, answer: classifyReading(reading, candidate.orderDate) });
   }
   if (!options.storeRead)
     lines.push(`${store.name}: --no-store-read, every answer is "unreadable".`);
-  return [...lines, ...formatSurvey(store.name, walk.startedAt, summarise(surveyed))];
+  const report = await prisma.reconciliationReport.findFirst({
+    where: { storeId: store.id, status: { in: ["ok", "discrepancies"] } },
+    orderBy: { createdAt: "desc" },
+    select: { createdAt: true, metrics: true },
+  });
+  return [
+    ...lines,
+    ...formatSurvey(store.name, walk.startedAt, summarise(surveyed)),
+    options.limit === null
+      ? excessLine(surveyed.length, lifetimeOrderExcess(report?.metrics), report?.createdAt ?? null)
+      : "  check: --limit given; candidates not tied to the reconciliation.",
+  ];
 }
 
 async function main(): Promise<number> {
@@ -179,16 +200,22 @@ async function main(): Promise<number> {
     },
     select: { store: { select: { id: true, name: true } } },
   });
-  const stores = connections
-    .map((c) => c.store)
-    .filter((s): s is { id: string; name: string } => Boolean(s));
+  const byId = new Map<string, { id: string; name: string }>();
+  for (const c of connections) if (c.store) byId.set(c.store.id, c.store);
+  const stores = [...byId.values()];
+  const allStoreIds = (await prisma.store.findMany({ select: { id: true } })).map((s) => s.id);
   if (stores.length === 0) {
     console.error("No BigCommerce connection is linked to a store.");
     return 1;
   }
   console.log("Read-only survey: nothing is written. Counts only.");
   for (const store of stores) {
-    for (const line of await surveyStore(store, parsed)) console.log(line);
+    for (const line of await surveyStore(
+      store,
+      allStoreIds.filter((id) => id !== store.id),
+      parsed,
+    ))
+      console.log(line);
   }
   return 0;
 }

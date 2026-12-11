@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyReading,
+  excessLine,
+  lifetimeOrderExcess,
   copyKey,
   copyKeys,
   formatSurvey,
@@ -22,28 +24,57 @@ const row = (over: Partial<SurveyedCandidate>): SurveyedCandidate => ({
 });
 
 describe("classifyReading", () => {
+  const stored = new Date("2026-03-01T10:00:00Z");
+  const found = (over: {
+    statusId?: number | null;
+    isDeleted?: boolean;
+    createdAt?: Date | null;
+  }) => ({
+    kind: "found" as const,
+    statusId: 0,
+    isDeleted: false,
+    createdAt: stored,
+    ...over,
+  });
   it("maps each store answer", () => {
-    expect(classifyReading({ kind: "not_found" })).toBe("gone");
-    expect(classifyReading({ kind: "failed", status: 401 })).toBe("unreadable");
-    expect(classifyReading({ kind: "found", statusId: 0, isDeleted: true })).toBe("archived");
-    expect(classifyReading({ kind: "found", statusId: 0, isDeleted: false })).toBe("incomplete");
-    expect(classifyReading({ kind: "found", statusId: 10, isDeleted: false })).toBe("listed");
-    expect(classifyReading({ kind: "found", statusId: null, isDeleted: false })).toBe("listed");
+    expect(classifyReading({ kind: "not_found" }, stored)).toBe("gone");
+    expect(classifyReading({ kind: "failed", status: 401 }, stored)).toBe("unreadable");
+    expect(classifyReading(found({ isDeleted: true }), stored)).toBe("archived");
+    expect(classifyReading(found({}), stored)).toBe("incomplete");
+    expect(classifyReading(found({ statusId: 10 }), stored)).toBe("listed");
+    expect(classifyReading(found({ statusId: null }), stored)).toBe("listed");
+  });
+  it("calls an order created at another time a different order", () => {
+    const other = new Date("2014-02-12T00:00:00Z");
+    expect(classifyReading(found({ isDeleted: true, createdAt: other }), stored)).toBe(
+      "different_order",
+    );
+    expect(classifyReading(found({ createdAt: new Date(stored.getTime() + 1000) }), stored)).toBe(
+      "incomplete",
+    );
+    expect(classifyReading(found({ createdAt: null }), stored)).toBe("incomplete");
   });
 });
 
 describe("readingFromResponse", () => {
   it("reads 404, 200 and failures", () => {
     expect(readingFromResponse(404, "")).toEqual({ kind: "not_found" });
-    expect(readingFromResponse(200, '{"status_id":0,"is_deleted":true}')).toEqual({
+    expect(
+      readingFromResponse(
+        200,
+        '{"status_id":0,"is_deleted":true,"date_created":"Tue, 01 Mar 2026 10:00:00 +0000"}',
+      ),
+    ).toEqual({
       kind: "found",
       statusId: 0,
       isDeleted: true,
+      createdAt: new Date("2026-03-01T10:00:00Z"),
     });
-    expect(readingFromResponse(200, '{"status_id":"x"}')).toEqual({
+    expect(readingFromResponse(200, '{"status_id":"x","date_created":"nonsense"}')).toEqual({
       kind: "found",
       statusId: null,
       isDeleted: false,
+      createdAt: null,
     });
     expect(readingFromResponse(200, "not json")).toEqual({ kind: "failed", status: 200 });
     expect(readingFromResponse(500, "")).toEqual({ kind: "failed", status: 500 });
@@ -103,5 +134,24 @@ describe("summarise", () => {
     expect(lines[0]).toContain("1 order(s) not returned");
     const text = lines.join("\n").replace(/\d{4}-\d{2}-\d{2}T[\d:.]+Z/g, "");
     expect(text).not.toMatch(/\$|\d+\.\d{2}/);
+  });
+});
+
+describe("reconciliation tie-out", () => {
+  it("reads the lifetime order excess", () => {
+    expect(
+      lifetimeOrderExcess([
+        { metric: "orders.range.count", ccValue: 1, bcValue: 1 },
+        { metric: "orders.lifetime.count", ccValue: 96269, bcValue: 95726 },
+      ]),
+    ).toBe(543);
+    expect(lifetimeOrderExcess(null)).toBeNull();
+    expect(lifetimeOrderExcess([{ metric: "orders.lifetime.count", ccValue: "x" }])).toBeNull();
+  });
+  it("says whether the candidates account for it", () => {
+    const at = new Date("2026-12-11T08:44:00Z");
+    expect(excessLine(543, 543, at)).toContain("equal");
+    expect(excessLine(540, 543, at)).toContain("differ");
+    expect(excessLine(1, null, null)).toContain("no reconciliation report");
   });
 });

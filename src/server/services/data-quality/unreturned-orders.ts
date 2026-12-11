@@ -20,6 +20,10 @@
  *   - `incomplete`: returned, not archived, status 0 (an unfinished checkout);
  *   - `listed`: returned, not archived, any other status. The list should
  *     have carried it, so this is a sync question, not a retirement one;
+ *   - `different_order`: the store returns an order under that id whose
+ *     creation time differs from the stored order date. BigCommerce ids
+ *     repeat across stores, so this is another order, not an answer about
+ *     the stored row (review finding F1 of PR #331);
  *   - `unreadable`: any other answer (network, 401, 429 after the retry).
  *
  * Independently of the store's answer it marks a row that is an exact copy
@@ -33,20 +37,30 @@
  */
 import { countsAsSale, type SaleRuleInput } from "@/server/services/orders/sale-rule";
 
-export type StoreAnswer = "gone" | "archived" | "incomplete" | "listed" | "unreadable";
+export type StoreAnswer =
+  | "gone"
+  | "archived"
+  | "incomplete"
+  | "listed"
+  | "different_order"
+  | "unreadable";
 
 export const STORE_ANSWERS: readonly StoreAnswer[] = [
   "gone",
   "archived",
   "incomplete",
   "listed",
+  "different_order",
   "unreadable",
 ];
+
+/** The stored order date is BigCommerce's `date_created`, to the second. */
+export const SAME_ORDER_TOLERANCE_MS = 1000;
 
 /** What the store said when asked for one order by id. */
 export type StoreReading =
   | { kind: "not_found" }
-  | { kind: "found"; statusId: number | null; isDeleted: boolean }
+  | { kind: "found"; statusId: number | null; isDeleted: boolean; createdAt: Date | null }
   | { kind: "failed"; status: number | "network" };
 
 /** One candidate row as stored here, with the facts the survey reports on. */
@@ -61,10 +75,21 @@ export type Candidate = SaleRuleInput & {
 
 export type SurveyedCandidate = Candidate & { answer: StoreAnswer };
 
-/** Pure: the store's answer for one order. */
-export function classifyReading(reading: StoreReading): StoreAnswer {
+/**
+ * Pure: the store's answer for one order. `storedOrderDate` is the row's
+ * `orderDate`; a returned order created at another time is another order.
+ * A response without a creation time cannot be checked and is taken as the
+ * same order.
+ */
+export function classifyReading(reading: StoreReading, storedOrderDate: Date): StoreAnswer {
   if (reading.kind === "not_found") return "gone";
   if (reading.kind === "failed") return "unreadable";
+  if (
+    reading.createdAt &&
+    Math.abs(reading.createdAt.getTime() - storedOrderDate.getTime()) > SAME_ORDER_TOLERANCE_MS
+  ) {
+    return "different_order";
+  }
   if (reading.isDeleted) return "archived";
   if (reading.statusId === 0) return "incomplete";
   return "listed";
@@ -75,12 +100,19 @@ export function readingFromResponse(status: number | "network", body: string): S
   if (status === 404) return { kind: "not_found" };
   if (status !== 200) return { kind: "failed", status };
   try {
-    const parsed = JSON.parse(body) as { status_id?: unknown; is_deleted?: unknown };
+    const parsed = JSON.parse(body) as {
+      status_id?: unknown;
+      is_deleted?: unknown;
+      date_created?: unknown;
+    };
     if (!parsed || typeof parsed !== "object") return { kind: "failed", status };
+    const created =
+      typeof parsed.date_created === "string" ? new Date(parsed.date_created).getTime() : NaN;
     return {
       kind: "found",
       statusId: typeof parsed.status_id === "number" ? parsed.status_id : null,
       isDeleted: parsed.is_deleted === true,
+      createdAt: Number.isFinite(created) ? new Date(created) : null,
     };
   } catch {
     return { kind: "failed", status };
@@ -166,6 +198,47 @@ export function summarise(rows: readonly SurveyedCandidate[]): StoreSurvey {
   };
 }
 
+/**
+ * Pure: the lifetime order excess (Command Center minus BigCommerce) from a
+ * reconciliation report's metrics, or null when the report does not carry it.
+ */
+export function lifetimeOrderExcess(metrics: unknown): number | null {
+  if (!Array.isArray(metrics)) return null;
+  for (const m of metrics) {
+    if (!m || typeof m !== "object") continue;
+    const { metric, ccValue, bcValue } = m as Record<string, unknown>;
+    if (metric !== "orders.lifetime.count") continue;
+    const cc = Number(ccValue);
+    const bc = Number(bcValue);
+    return Number.isFinite(cc) && Number.isFinite(bc) ? cc - bc : null;
+  }
+  return null;
+}
+
+/**
+ * Pure: whether the candidates account for the reconciliation's lifetime
+ * excess. Another writer (the six-hourly delay sweep, the customer relink)
+ * can bump `updatedAt` on a row the walk never returned, which hides it from
+ * the survey (review finding F2 of PR #331); a mismatch says so.
+ */
+export function excessLine(
+  candidates: number,
+  excess: number | null,
+  reportAt: Date | null,
+): string {
+  if (excess === null || !reportAt) {
+    return "  check: no reconciliation report with lifetime orders; candidates not tied to one.";
+  }
+  const at = reportAt.toISOString();
+  if (excess === candidates) {
+    return `  check: candidates equal the lifetime order excess of the reconciliation of ${at} (${excess}).`;
+  }
+  return (
+    `  check: candidates (${candidates}) differ from the lifetime order excess of the reconciliation of ${at}` +
+    ` (${excess}); rows touched by another writer after the walk, or store changes since, are not in this survey.`
+  );
+}
+
 /** Pure: the summary as printable lines. Counts only, never amounts. */
 export function formatSurvey(
   storeName: string,
@@ -177,11 +250,11 @@ export function formatSurvey(
     `${storeName}: ${survey.candidates} order(s) not returned by the full walk of ${walkStartedAt.toISOString()}` +
       ` (order dates ${day(survey.firstOrderDate)} to ${day(survey.lastOrderDate)});` +
       ` ${survey.sales} count as sales today; ${survey.copies} copy another store's order.`,
-    "  store answer   orders  sales  copies  customer-linked",
+    "  store answer     orders  sales  copies  customer-linked",
   ];
   for (const row of survey.byAnswer) {
     lines.push(
-      `  ${row.answer.padEnd(13)}  ${String(row.orders).padStart(6)}  ${String(row.sales).padStart(5)}` +
+      `  ${row.answer.padEnd(15)}  ${String(row.orders).padStart(6)}  ${String(row.sales).padStart(5)}` +
         `  ${String(row.copies).padStart(6)}  ${String(row.linked).padStart(15)}`,
     );
   }
