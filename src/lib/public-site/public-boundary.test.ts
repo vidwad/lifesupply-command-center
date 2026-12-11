@@ -63,6 +63,7 @@ const COMMAND_CENTER_MIGRATIONS_SINCE_WEBSITE_STAGES = new Set([
   "20261210140000_store_scoped_source_keys",
   // Indexes on every column referencing product_variants (DAT-01l, 2026-12-10).
   "20261210150000_variant_reference_indexes",
+  "20261211020000_drop_covered_store_indexes",
   // Product Studio publishing to BigCommerce (product owner, 2026-10-22).
   "20261022120000_product_studio_publish",
   // Product Studio batches from the products list (product owner, 2026-10-26).

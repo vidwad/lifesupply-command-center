@@ -302,7 +302,6 @@ model Customer {
   @@index([email])
   @@index([customerType])
   @@index([divisionId])
-  @@index([storeId])
   /// Default order of the customers list. The migration declares lastOrderAt
   /// DESC NULLS LAST, which Prisma cannot express here; keep them matched.
   @@index([deletedAt, lastOrderAt(sort: Desc), createdAt(sort: Desc), id])
@@ -396,7 +395,6 @@ model Category {
   /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
   /// the key is scoped by storeId so two stores' records never share a row.
   @@unique([storeId, sourceSystem, sourceId])
-  @@index([storeId])
   @@map("categories")
 }
 
@@ -444,7 +442,6 @@ model Product {
   /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
   /// the key is scoped by storeId so two stores' records never share a row.
   @@unique([storeId, sourceSystem, sourceId])
-  @@index([storeId])
   @@index([categoryId])
   @@index([sku])
   @@index([status])
@@ -928,7 +925,6 @@ model ProductVariant {
   /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
   /// the key is scoped by productId so two stores' records never share a row.
   @@unique([productId, sourceSystem, sourceId])
-  @@index([productId])
   @@index([sku])
   @@map("product_variants")
 }
@@ -1041,7 +1037,6 @@ model OrderShipment {
   /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
   /// the key is scoped by orderId so two stores' records never share a row.
   @@unique([orderId, sourceSystem, sourceId])
-  @@index([orderId])
   @@map("order_shipments")
 }
 
