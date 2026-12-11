@@ -9,7 +9,8 @@ import { describe, expect, it } from "vitest";
 import { assemblePack, assembleStorePack, type StoreRows } from "./assemble";
 import { packPeriod } from "./period";
 import type { OrdersRow } from "./queries";
-import { packRows, storeRows } from "./rows";
+import type { StorePack } from "./contract";
+import { packRows, RECONCILIATION_SECTION, reconciliationRows, storeRows } from "./rows";
 
 const now = new Date("2026-12-10T03:00:00Z");
 
@@ -126,5 +127,59 @@ describe("packRows", () => {
 
     const single = packRows(assemblePack({ period: a.period, stores: [a], now }));
     expect(single.some((r) => r.store === "Consolidated")).toBe(false);
+  });
+});
+
+describe("reconciliationRows (RPT-01d)", () => {
+  const base = {
+    storeName: "LifeSupply.ca",
+    period: { currency: "CAD" },
+  } as unknown as StorePack;
+
+  it("writes nothing for a pack stored before the check existed", () => {
+    expect(reconciliationRows(base)).toEqual([]);
+  });
+
+  it("writes one row with the reason when no reconciliation covers the month", () => {
+    const rows = reconciliationRows({
+      ...base,
+      reconciliation: { status: "none", reason: "No reconciliation has been run." },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      section: RECONCILIATION_SECTION,
+      value: null,
+      note: "No reconciliation has been run.",
+    });
+  });
+
+  it("writes BigCommerce's figure with the pack's figure and the difference in the note", () => {
+    const rows = reconciliationRows({
+      ...base,
+      reconciliation: {
+        status: "differs",
+        reportId: "rep-1",
+        reconciledAt: "2026-12-11T00:41:39.000Z",
+        rows: [
+          {
+            key: "saleOrders",
+            label: "Sale orders",
+            kind: "count",
+            pack: 516,
+            store: 513,
+            delta: 3,
+            differs: true,
+          },
+        ],
+      },
+    });
+    expect(rows[0]).toMatchObject({
+      figure: "Sale orders (BigCommerce)",
+      value: 513,
+      unit: "count",
+      basis: "measured",
+    });
+    expect(rows[0]!.note).toContain("This pack 516; difference 3, outside tolerance");
+    expect(rows[0]!.note).toContain("2026-12-11 00:41 UTC");
   });
 });

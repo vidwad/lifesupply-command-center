@@ -129,6 +129,31 @@ export type ComparisonSales = Pick<
   "orders" | "grossSales" | "productSales" | "partialRefunds" | "netSales" | "averageOrderValue"
 > & { period: PackPeriod };
 
+/** One pack figure held against BigCommerce's figure in a reconciliation report (RPT-01d). */
+export type ReconciliationCheckRow = {
+  key: "allOrders" | "saleOrders" | "grossSales";
+  label: string;
+  kind: "count" | "money";
+  pack: number;
+  /** BigCommerce's figure as the report read it; null when the report has none. */
+  store: number | null;
+  /** pack − store; null when the store figure is missing. */
+  delta: number | null;
+  /** Outside the reconciliation's tolerance (the same rule as "material"). */
+  differs: boolean;
+};
+
+/** The pack against the latest reconciliation report for the same store and month. */
+export type ReconciliationCheck =
+  | { status: "none"; reason: string }
+  | {
+      status: "matches" | "differs";
+      reportId: string;
+      /** When the report read the store; a later change in the store shows as a difference. */
+      reconciledAt: string;
+      rows: ReconciliationCheckRow[];
+    };
+
 export type StorePack = {
   storeId: string;
   storeName: string;
@@ -143,6 +168,8 @@ export type StorePack = {
   external: ExternalSection;
   coverage: CoverageSection;
   comparisons: { priorMonth: ComparisonSales | null; sameMonthLastYear: ComparisonSales | null };
+  /** Absent on packs stored before RPT-01d (December 11, 2026). */
+  reconciliation?: ReconciliationCheck;
 };
 
 export type PackDecision = { id: string; question: string; status: string };

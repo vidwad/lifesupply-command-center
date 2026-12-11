@@ -21,6 +21,7 @@ import { getDataQualityScorecard } from "@/server/services/data-quality/scorecar
 import { assemblePack, assembleStorePack, type StoreRows } from "./assemble";
 import type { CommercialPack, PackTimezone, StorePack } from "./contract";
 import { packPeriod, shiftMonth } from "./period";
+import { reconciliationCheck, type StoredReconciliationReport } from "./reconciliation-check";
 import {
   categoryMixSql,
   customersSql,
@@ -40,6 +41,7 @@ import {
 
 export * from "./contract";
 export { packPeriod, shiftMonth } from "./period";
+export { reconciliationCheck } from "./reconciliation-check";
 
 export const PACK_TTL_MS = 30 * 60 * 1000;
 /** Store-months held at once; a stream of one-off months cannot grow the process. */
@@ -155,9 +157,36 @@ export async function getCommercialPack(args: {
       if (!loaded) throw new Error(`No period for ${args.month}`);
       return loaded;
     });
-    packs.push(pack);
+    // Read on every request, outside the pack cache, so a reconciliation run
+    // a minute ago shows at once (RPT-01d). `reconciliation_reports` holds a
+    // handful of rows per store, served by (storeId, createdAt).
+    const report = await latestReconciliationReport(store.id, period);
+    packs.push({ ...pack, reconciliation: reconciliationCheck(pack, report) });
   }
   return assemblePack({ period, stores: packs, now });
+}
+
+/**
+ * The newest successful reconciliation report covering exactly this month
+ * for the store: the reconciliation stores the month's last millisecond as
+ * its end, the pack the next month's first instant.
+ */
+async function latestReconciliationReport(
+  storeId: string,
+  period: { rangeStart: string; rangeEnd: string },
+): Promise<StoredReconciliationReport | null> {
+  const start = new Date(period.rangeStart);
+  const end = new Date(period.rangeEnd);
+  return prisma.reconciliationReport.findFirst({
+    where: {
+      storeId,
+      rangeStart: start,
+      rangeEnd: { gte: new Date(end.getTime() - 1000), lt: end },
+      status: { in: ["ok", "discrepancies"] },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, createdAt: true, rangeStart: true, rangeEnd: true, metrics: true },
+  });
 }
 
 function emptyOrders(): OrdersRow {
