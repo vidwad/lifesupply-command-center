@@ -55,6 +55,7 @@ import {
   listPublishLogs,
   publishFlagState,
 } from "@/server/services/product-studio/publish-read";
+import { publishLogLabel } from "@/server/services/product-studio/publish-log-label";
 import {
   approvedSlotCount,
   buildWorkflowSteps,
@@ -938,15 +939,7 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                 store={storeImages}
                 logs={publishLogs.map((log) => ({
                   id: log.id,
-                  label:
-                    log.kind === "description"
-                      ? "Full description"
-                      : "Composition " +
-                        String(log.asset?.compositionSlot ?? "?") +
-                        (log.asset && log.asset.revision > 1 ? ` r${log.asset.revision}` : "") +
-                        (log.bigCommerceImageId != null
-                          ? ` → image #${log.bigCommerceImageId}`
-                          : ""),
+                  label: publishLogLabel(log),
                   status: log.status,
                   who: log.writtenBy?.name ?? log.writtenBy?.email ?? null,
                   at: formatWhen(log.writtenAt ?? log.createdAt),
