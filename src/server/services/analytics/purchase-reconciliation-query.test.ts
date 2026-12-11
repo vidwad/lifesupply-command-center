@@ -7,6 +7,7 @@ vi.mock("@/server/db/client", () => ({ prisma: { $queryRaw: queryRaw } }));
 
 import {
   MAX_TRANSACTION_IDS,
+  toStatusId,
   readOrderFacts,
   readPeriodOrders,
 } from "./purchase-reconciliation-query";
@@ -38,12 +39,14 @@ describe("readOrderFacts", () => {
         orderSource: "www",
         currency: "CAD",
         taxTotal: { toString: () => "13" },
+        discountTotal: { toString: () => "0" },
+        statusId: "10",
         itemsSubtotal: null,
         inPeriod: true,
       },
     ]);
     const facts = await readOrderFacts({ storeId: "s1", transactionIds: ["1", "1"], ...period });
-    expect(facts[0]).toMatchObject({ taxTotal: "13", itemsSubtotal: "0" });
+    expect(facts[0]).toMatchObject({ taxTotal: "13", itemsSubtotal: null, statusId: 10 });
     const sql = queryRaw.mock.calls[0]?.[0] as { sql: string; values: unknown[] };
     expect(sql.sql).toMatch(/"storeId" = \?/);
     expect(sql.sql).toMatch(/"sourceSystem" = \?/);
@@ -52,10 +55,24 @@ describe("readOrderFacts", () => {
   });
 });
 
+describe("toStatusId", () => {
+  it("reads the jsonb text", () => {
+    expect(toStatusId("0")).toBe(0);
+    expect(toStatusId("11")).toBe(11);
+    expect(toStatusId(null)).toBeNull();
+    expect(toStatusId("")).toBeNull();
+    expect(toStatusId("x")).toBeNull();
+  });
+});
+
 describe("readPeriodOrders", () => {
   it("bounds the period half-open by store", async () => {
-    queryRaw.mockResolvedValue([]);
-    await readPeriodOrders({ storeId: "s1", ...period });
+    queryRaw.mockResolvedValue([
+      { sourceId: "1", channelId: 1, orderSource: "www", statusId: "0" },
+    ]);
+    expect(await readPeriodOrders({ storeId: "s1", ...period })).toEqual([
+      { sourceId: "1", channelId: 1, orderSource: "www", statusId: 0 },
+    ]);
     const sql = queryRaw.mock.calls.at(-1)?.[0] as { sql: string };
     expect(sql.sql).toMatch(/"storeId" = \?\s+AND o\."orderDate" >= \? AND o\."orderDate" < \?/);
   });

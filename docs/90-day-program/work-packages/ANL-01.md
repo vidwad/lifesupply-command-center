@@ -5,9 +5,9 @@
 - **Task ID / wave / priority:** ANL-01 / waves 3–5 / P1. Increments: ANL-01a this contract (document only); ANL-01b the reconciliation query and labels (read-only code); ANL-02 GA4 item-level data and the funnel analysis (needs DAT-POL-7 and a Catalyst build).
 - **Business problem and customer/management value:** Nobody can say where product discovery loses customers between viewing a product, adding it to the cart, starting checkout and paying, by product, category or store. CAT-01 picks products to improve without a before/after signal, and MKT-02 drafts cannot be tied to storefront behaviour. The contract must exist before any tag: without one, item ids do not match the catalogue, purchases are counted twice, tax bases are mixed, and personal data reaches a third-party property.
 - **Success metric and baseline:** One id scheme, one value basis, one deduplication rule, and a reconciliation range beside every funnel figure. Baseline: the Command Center's GA4 connections are `not_configured` and the 60 `WebsiteMetric` rows are seed (gap register §1, December 9, 2026). No funnel figure exists.
-- **Task status:** PLANNED. Nothing is instrumented, measured or connected. ANL-01b (the reconciliation query and labels, read-only) built December 11, 2026 on branch `claude/anl-01b-purchase-reconciliation`: `src/server/services/analytics/purchase-reconciliation.ts` (pure) and `purchase-reconciliation-query.ts` (two SELECTs); no caller until ANL-02 supplies GA4 purchases.
+- **Task status:** IN DEVELOPMENT. Nothing is instrumented, measured or connected. ANL-01b (the reconciliation query and labels, read-only) built December 11, 2026 on branch `claude/anl-01b-purchase-reconciliation`: `src/server/services/analytics/purchase-reconciliation.ts` (pure) and `purchase-reconciliation-query.ts` (two SELECTs); no caller until ANL-02 supplies GA4 purchases.
 - **Owner / implementation agent / reviewer:** Lead / lifesupply-data with lifesupply-commerce (tags) / lifesupply-release-review.
-- **Base SHA / branch / upstream PRs:** main `8d020c7`; branch `claude/90d-anl-01-event-dictionary`; this file only.
+- **Base SHA / branch / upstream PRs:** ANL-01a: main `8d020c7`, branch `claude/90d-anl-01-event-dictionary`, PR #314 (this file only). ANL-01b: main `de62f4d`, branch `claude/anl-01b-purchase-reconciliation`, PR #332.
 
 ## Scope and dependencies
 
@@ -84,7 +84,7 @@ Item-scoped GA4 counts (`itemsViewed`, `itemsAddedToCart`, `itemsCheckedOut`, `i
 | Checkout-to-purchase rate | `itemsPurchased ÷ itemsCheckedOut` | Derived | Depends on ANL-DEC-2 |
 | High-view / low-cart list | Above the store's median item views and below its lower-quartile view-to-cart rate | Derived | Minimum 50 views |
 | Cart / checkout loss | Items added minus items purchased, by product and category | Derived | Not revenue |
-| Tracked purchase coverage | GA4 purchases matched to `Order` rows ÷ `Order` rows for the store, channel and period | Measured (reconciliation) | Beside every GA4 figure |
+| Tracked purchase coverage | GA4 purchases matched to `Order` rows ÷ completed-checkout `Order` rows for the store, live channels and period (Incomplete and Declined checkouts, BigCommerce status 0 and 6, are outside the denominator: they never reach a confirmation page) | Measured (reconciliation) | Beside every GA4 figure |
 | Session source / medium | Existing attribution report | Measured (GA4) | Session-scoped; not causal |
 
 ### 3.2 Reconciliation
@@ -104,6 +104,7 @@ Each appears beside every figure with a count or "not available", never omitted.
 | Offline, phone or manual order | BigCommerce `order_source` is `manual` or `external`. Corrected December 11, 2026: the first wording ("≠ `www`") would have labelled about 30% of storefront orders offline, because storefront orders also arrive as `iphone`, `android` and `ipad` (production read-only SQL, September to October 2026, both stores). The storefront set is `www`, `iphone`, `ipad`, `android`, `mobile`; any other value is "other" and a missing one "unknown", neither attributed. The mapper does not read the field; it is present in `Order.metadata.bcRaw` on every September to October 2026 order of both stores |
 | Cancelled or refunded after the event | Matched order fails `countsAsSale` |
 | Hosted checkout not instrumented | `add_shipping_info` / `add_payment_info` absent |
+| Checkout not completed (Incomplete or Declined) | Stored BigCommerce `status_id` 0 or 6; outside the coverage denominator; their sales treatment is docs/42 D-2 |
 | Partial period | Last sync before period end |
 
 ### 3.4 Attribution and lift
@@ -119,18 +120,18 @@ Evidence is captured on the COM-01 preview against the test property with `debug
 3. **Currency and value.** `currency` = `Order.currency`; `value` = Σ `price × quantity` = Σ `OrderItem.lineSubtotal` within 0.01; `tax` = `Order.taxTotal`; a string or one-decimal value fails.
 4. **Consent declined.** Banner unanswered, then declined: zero `collect` requests and no `_ga` cookie through a purchase; `consent_update` is the only event. Accepted later: events flow from then on.
 5. **SKU and variant mapping.** Ten products, three with variants: `item_id`, `item_variant`, `item_sku` and `item_category` equal `Product.sourceId`, `ProductVariant.sourceId`, the stored SKU and the RPT-01 walk result, read from the Command Center read-only; after the test order, `OrderItem.metadata.bcProductId` / `bcVariantId` equal the purchase items.
-6. **Reconciliation.** The ANL-01b query, given the test property's `transaction_id` list, returns match, channel, `order_source`, sale or non-sale and the value comparison in one bounded statement under `(storeId, orderDate)`, with `EXPLAIN (ANALYZE, BUFFERS)` on production before merge (docs/44).
+6. **Reconciliation.** The ANL-01b query, given the test property's `transaction_id` list, returns match, channel, `order_source`, sale or non-sale and the value comparison. Built as two bounded statements: the id lookup on the store-scoped key `(storeId, sourceSystem, sourceId)` with Σ `lineSubtotal` per order, and the period read on `(storeId, orderDate)`; `EXPLAIN (ANALYZE, BUFFERS)` on production before merge (docs/44). Matches outside the period or on a channel outside the allow-list are counted separately and kept out of the in-scope figures; an order with no synced items is "not compared", never a mismatch; a value within a cent of Σ `lineSubtotal` − `discountTotal` is reported as "after discount" (ANL-DEC-1).
 7. **Test property only.** The production property id is absent from the preview bundle and environment.
 
 ## 5. What can be built before the dependencies
 
-This dictionary; the ANL-01b reconciliation query over `Order` and `OrderItem` by a list of order ids (fixture-tested, read-only, no schema change); the label vocabulary as a shared type beside RPT-01's `Classification`; the `order_source` confirmation; the Catalyst consent and tag module as a specification for the commerce lane. `WebsiteMetric` is a daily store aggregate with no item dimension, so item-level storage is an ANL-02 design question; `prisma/schema.prisma` is untouched in ANL-01.
+This dictionary; the ANL-01b reconciliation query over `Order` and `OrderItem` by a list of order ids (fixture-tested, read-only, no schema change); the label vocabulary as a shared type (built in `src/server/services/analytics/purchase-reconciliation.ts`, ANL-01b's allowed path, rather than beside RPT-01's `Classification`); the `order_source` confirmation; the Catalyst consent and tag module as a specification for the commerce lane. `WebsiteMetric` is a daily store aggregate with no item dimension, so item-level storage is an ANL-02 design question; `prisma/schema.prisma` is untouched in ANL-01.
 
 ## 6. Decisions surfaced
 
 | ID | Question | Recommendation | Owner |
 | --- | --- | --- | --- |
-| ANL-DEC-1 | `value`/`price` basis: ex tax (GA4 definition, reconciles to `lineSubtotal`) or inc tax (matches RPT-01 gross sales) | Ex tax, difference named on every page | Product Owner / Finance |
+| ANL-DEC-1 | `value`/`price` basis: ex tax (GA4 definition, reconciles to `lineSubtotal`) or inc tax (matches RPT-01 gross sales) | Ex tax, difference named on every page. Also decide whether `value` is before or after order-level discounts: ANL-01b reports a value equal to Σ `lineSubtotal` − `discountTotal` as "after discount" rather than a defect | Product Owner / Finance |
 | ANL-DEC-2 | Where `purchase` is emitted: the hosted checkout confirmation page (client-side, cross-domain linking, consent-gated) or server-side from the order record (Measurement Protocol; not consent-gated per visitor, no session attribution) | Client-side with first-party `transaction_id` storage; the Command Center never emits GA4 events | Product Owner / Commerce lead |
 | ANL-DEC-3 | Consent mode: basic (nothing before a choice) or advanced (cookieless pings) | Basic | Product Owner |
 | ANL-DEC-4 | Google Signals, advertising features, data retention | Off, off, 14 months | Product Owner |
@@ -144,18 +145,18 @@ This dictionary; the ANL-01b reconciliation query over `Order` and `OrderItem` b
 | WP-02 | §4.1 with an email address typed into search: `search_term` is `[unmatched]`; no §2.1 field anywhere | Network log scan | NOT RUN |
 | WP-03 | §4.4 consent declined, then accepted | Network log + cookie jar | NOT RUN |
 | WP-04 | §4.2 duplicate purchase | DebugView + next-day report | NOT RUN |
-| WP-05 | §4.3 and §4.6 currency, value and reconciliation | ANL-01b output + EXPLAIN | PARTIAL (December 11, 2026): value, tax, currency and coverage logic fixture-tested; production `EXPLAIN (ANALYZE, BUFFERS)` for one LifeSupply.ca month (679 orders): the id lookup plans on `orders_storeId_sourceSystem_sourceId_key` with Σ `lineSubtotal` through `order_items_orderId_idx`, 463 ms cold; the period read on `orders_storeId_orderDate_idx`, 17 ms. GA4 side not run until ANL-02 |
+| WP-05 | §4.3 and §4.6 currency, value and reconciliation | ANL-01b output + EXPLAIN | PARTIAL (December 11, 2026): value, tax, currency and coverage logic fixture-tested only, not validated against GA4 data; production `EXPLAIN (ANALYZE, BUFFERS)` for one LifeSupply.ca month (679 orders): the id lookup plans on `orders_storeId_sourceSystem_sourceId_key` with Σ `lineSubtotal` through `order_items_orderId_idx`, 463 ms cold; the period read on `orders_storeId_orderDate_idx`, 17 ms. GA4 side not run until ANL-02 |
 | WP-06 | Every funnel figure shows class, coverage and §3.3 labels; with GA4 not configured every GA4 figure reads "not connected", never 0 | Page screenshot | NOT RUN |
 | WP-07 | A CAT-01 before/after is "observed change", never "lift", without a recorded comparison group and exposure window | Report text review | NOT RUN |
 | WP-08 | §4.7 test property only | Bundle scan + environment listing | NOT RUN |
 
 ## Execution and review
 
-- Branch/file owner: lifesupply-data; this file only. No code: typecheck, lint, test and build not run; `pnpm format:check` passes.
-- Independent reviewer findings: pending. Classification: documentation; no deployment.
+- Branch/file owner: ANL-01a lifesupply-data, this file only. ANL-01b lead, `src/server/services/analytics/` and this file; typecheck, lint, format, test and build pass (PR #332).
+- Independent reviewer findings: ANL-01b reviewed December 11, 2026, conditional GO; F1 (Incomplete and Declined checkouts out of the denominator), F2 (no synced items is not compared), F3 (out-of-period and off-channel matches kept out of the in-scope figures), F4 (discount basis), F6 (one pass, bound 1,500 ids) and F7 (malformed numbers not compared) applied; F5 and the rest below as ANL-02 entry conditions. Classification: ANL-01a documentation; ANL-01b read-only code, class A, no caller.
 - KPI impact: not yet measurable; no GA4 data exists.
 - Open blockers: DAT-POL-7, ARCH-01, DAT-POL-8, DAT-POL-5, ANL-DEC-1 to -4.
-- Next task: ANL-01b, then ANL-02 once DAT-POL-7 and a Catalyst preview exist.
+- Next task: ANL-02 once DAT-POL-7 and a Catalyst preview exist. Entry conditions from the ANL-01b review: confirm the `order_source` of one Catalyst preview test order and record it in §3.3 (a headless value such as `checkout_api` would fall into "source unknown"); the caller enforces a server-side permission; WP-05 is accepted only with the GA4 side and a witnessed production EXPLAIN.
 
 ## Stage closure
 

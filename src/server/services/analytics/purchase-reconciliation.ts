@@ -55,6 +55,7 @@ export type IncompleteSignal =
   | "untracked"
   | "non_storefront_channel"
   | "offline_order"
+  | "checkout_not_completed"
   | "event_not_sale"
   | "checkout_not_instrumented"
   | "partial_period";
@@ -65,10 +66,23 @@ export const INCOMPLETE_SIGNAL_LABELS: Record<IncompleteSignal, string> = {
   untracked: "Untracked (blocked or failed)",
   non_storefront_channel: "Non-storefront channel",
   offline_order: "Offline, phone or manual order",
+  checkout_not_completed: "Checkout not completed (Incomplete or Declined)",
   event_not_sale: "Cancelled or refunded after the event",
   checkout_not_instrumented: "Hosted checkout not instrumented",
   partial_period: "Partial period",
 };
+
+/**
+ * BigCommerce `status_id` values of a checkout that never reached a
+ * confirmation page: 0 Incomplete, 6 Declined. GA4 cannot see a purchase for
+ * them, so they are outside the coverage denominator and carry their own
+ * label (review finding F1 of PR #332; the sales treatment is docs/42 D-2).
+ */
+export const CHECKOUT_NOT_COMPLETED_STATUS_IDS: readonly number[] = [0, 6];
+
+export function checkoutNotCompleted(statusId: number | null): boolean {
+  return statusId !== null && CHECKOUT_NOT_COMPLETED_STATUS_IDS.includes(statusId);
+}
 
 /** One GA4 purchase event, as the property reports it. */
 export type Ga4Purchase = {
@@ -84,10 +98,13 @@ export type OrderFacts = SaleRuleInput & {
   sourceId: string;
   channelId: number | null;
   orderSource: string | null;
+  /** BigCommerce `status_id` from the stored payload. */
+  statusId: number | null;
   currency: string;
-  /** Σ OrderItem.lineSubtotal, as a decimal string. */
-  itemsSubtotal: string;
+  /** Σ OrderItem.lineSubtotal (ex tax, before order-level discounts); null when no item is synced. */
+  itemsSubtotal: string | null;
   taxTotal: string;
+  discountTotal: string;
   /** Whether the order date falls inside the reconciled period. */
   inPeriod: boolean;
 };
@@ -97,7 +114,15 @@ export type PeriodOrder = {
   sourceId: string;
   channelId: number | null;
   orderSource: string | null;
+  statusId: number | null;
 };
+
+/** How GA4 `value` relates to the order's items. */
+export type ValueBasis =
+  | "match" // within a cent of Σ lineSubtotal
+  | "after_discount" // within a cent of Σ lineSubtotal − discountTotal
+  | "mismatch" // neither: a mapping defect
+  | "not_compared"; // no synced items, or a malformed number
 
 export type MatchedPurchase = {
   transactionId: string;
@@ -105,11 +130,12 @@ export type MatchedPurchase = {
   channelId: number | null;
   orderSource: OrderSourceKind;
   inPeriod: boolean;
+  onLiveChannel: boolean;
   currencyMatches: boolean;
-  /** GA4 value − Σ lineSubtotal, in cents. */
-  valueDeltaCents: number;
-  valueWithinCent: boolean;
-  /** Null when GA4 sent no tax. */
+  /** GA4 value − Σ lineSubtotal, in cents; null when not compared. */
+  valueDeltaCents: number | null;
+  valueBasis: ValueBasis;
+  /** Null when GA4 sent no tax or a number is malformed. */
   taxWithinCent: boolean | null;
 };
 
@@ -117,28 +143,66 @@ export type PurchaseReconciliation = {
   purchases: number;
   /** Transaction ids seen more than once (a deduplication failure, §4 item 2). */
   duplicateTransactionIds: string[];
+  /** Every matched purchase, in and out of scope. */
   matched: MatchedPurchase[];
   /** Purchases with no order of that id in the store: a mapping defect. */
   unmatchedTransactionIds: string[];
-  eventsNotSales: number;
-  valueWithinCent: number;
-  taxWithinCent: number;
-  taxCompared: number;
+  /** Matched orders dated outside the period (UTC bounds until DAT-POL-5). */
+  matchedOutsidePeriod: number;
+  /** Matched orders on a channel outside the allow-list (e.g. Catalyst test orders). */
+  matchedOffLiveChannel: number;
+  /**
+   * The figures below count in-scope matches only: in the period and on a
+   * live channel (§3.2 "same store, channel and period").
+   */
+  inScope: {
+    matched: number;
+    eventsNotSales: number;
+    valueCompared: number;
+    valueMatch: number;
+    valueAfterDiscount: number;
+    valueMismatch: number;
+    /** Matched orders with no synced items: value not compared. */
+    itemsMissing: number;
+    taxCompared: number;
+    taxWithinCent: number;
+    currencyMismatch: number;
+  };
   coverage: {
-    /** Orders of the store and period on the live channels. */
-    ordersOnLiveChannels: number;
-    /** Of those, matched by a purchase. */
-    tracked: number;
-    /** Orders of the period without a purchase, by §3.3 label. */
+    /** Every period order is in exactly one of the next three. */
+    checkoutNotCompleted: number;
     nonStorefrontChannel: number;
+    /** Completed checkouts on the live channels: the coverage denominator. */
+    ordersOnLiveChannels: number;
+    /** These four sum to ordersOnLiveChannels. */
+    tracked: number;
     offlineOrders: number;
     untracked: number;
-    /** Orders whose `order_source` is missing or unrecognised; not attributed. */
+    /** `order_source` missing or unrecognised; not attributed. */
     sourceUnknown: number;
   };
 };
 
-const cents = (value: number | string): number => Math.round(Number(value) * 100);
+/** Pure: a decimal to cents, or null when it is not a finite number. */
+function cents(value: number | string | null): number | null {
+  if (value === null) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? Math.round(n * 100) : null;
+}
+
+function valueBasis(
+  purchaseValue: number,
+  order: OrderFacts,
+): { delta: number | null; basis: ValueBasis } {
+  const value = cents(purchaseValue);
+  const items = cents(order.itemsSubtotal);
+  if (value === null || items === null) return { delta: null, basis: "not_compared" };
+  const delta = value - items;
+  if (Math.abs(delta) <= 1) return { delta, basis: "match" };
+  const discount = cents(order.discountTotal) ?? 0;
+  if (discount > 0 && Math.abs(delta + discount) <= 1) return { delta, basis: "after_discount" };
+  return { delta, basis: "mismatch" };
+}
 
 /**
  * Pure: reconcile one store's GA4 purchases for one period.
@@ -152,55 +216,82 @@ export function reconcilePurchases(input: {
   periodOrders: readonly PeriodOrder[];
   liveChannelIds: readonly number[];
 }): PurchaseReconciliation {
-  const seen = new Map<string, number>();
-  for (const p of input.purchases) seen.set(p.transactionId, (seen.get(p.transactionId) ?? 0) + 1);
-  const duplicateTransactionIds = [...seen.entries()].filter(([, n]) => n > 1).map(([id]) => id);
+  const live = new Set(input.liveChannelIds);
+  const onLive = (channelId: number | null) => channelId !== null && live.has(channelId);
+
+  // First purchase per transaction id; later ones are duplicates.
+  const first = new Map<string, Ga4Purchase>();
+  const duplicates = new Set<string>();
+  for (const p of input.purchases) {
+    if (first.has(p.transactionId)) duplicates.add(p.transactionId);
+    else first.set(p.transactionId, p);
+  }
 
   const bySourceId = new Map(input.orders.map((o) => [o.sourceId, o]));
   const matched: MatchedPurchase[] = [];
   const unmatched: string[] = [];
-  // One purchase per transaction id is reconciled; duplicates are reported above.
-  for (const id of seen.keys()) {
-    const purchase = input.purchases.find((p) => p.transactionId === id);
+  for (const [id, purchase] of first) {
     const order = bySourceId.get(id);
-    if (!purchase || !order) {
+    if (!order) {
       unmatched.push(id);
       continue;
     }
-    const delta = cents(purchase.value) - cents(order.itemsSubtotal);
+    const { delta, basis } = valueBasis(purchase.value, order);
+    const tax = cents(purchase.tax);
+    const orderTax = cents(order.taxTotal);
     matched.push({
       transactionId: id,
       sale: countsAsSale(order),
       channelId: order.channelId,
       orderSource: orderSourceKind(order.orderSource),
       inPeriod: order.inPeriod,
+      onLiveChannel: onLive(order.channelId),
       currencyMatches: purchase.currency.toUpperCase() === order.currency.toUpperCase(),
       valueDeltaCents: delta,
-      valueWithinCent: Math.abs(delta) <= 1,
-      taxWithinCent:
-        purchase.tax == null ? null : Math.abs(cents(purchase.tax) - cents(order.taxTotal)) <= 1,
+      valueBasis: basis,
+      taxWithinCent: tax === null || orderTax === null ? null : Math.abs(tax - orderTax) <= 1,
     });
   }
 
-  const live = new Set(input.liveChannelIds);
+  const scoped = matched.filter((m) => m.inPeriod && m.onLiveChannel);
+  const inScope = {
+    matched: scoped.length,
+    eventsNotSales: scoped.filter((m) => !m.sale).length,
+    valueCompared: scoped.filter((m) => m.valueBasis !== "not_compared").length,
+    valueMatch: scoped.filter((m) => m.valueBasis === "match").length,
+    valueAfterDiscount: scoped.filter((m) => m.valueBasis === "after_discount").length,
+    valueMismatch: scoped.filter((m) => m.valueBasis === "mismatch").length,
+    itemsMissing: scoped.filter((m) => {
+      const order = bySourceId.get(m.transactionId);
+      return order !== undefined && order.itemsSubtotal === null;
+    }).length,
+    taxCompared: scoped.filter((m) => m.taxWithinCent !== null).length,
+    taxWithinCent: scoped.filter((m) => m.taxWithinCent === true).length,
+    currencyMismatch: scoped.filter((m) => !m.currencyMatches).length,
+  };
+
   const trackedIds = new Set(matched.map((m) => m.transactionId));
   const coverage = {
+    checkoutNotCompleted: 0,
+    nonStorefrontChannel: 0,
     ordersOnLiveChannels: 0,
     tracked: 0,
-    nonStorefrontChannel: 0,
     offlineOrders: 0,
     untracked: 0,
     sourceUnknown: 0,
   };
   for (const order of input.periodOrders) {
-    const onLive = order.channelId != null && live.has(order.channelId);
-    if (onLive) coverage.ordersOnLiveChannels += 1;
-    if (trackedIds.has(order.sourceId)) {
-      if (onLive) coverage.tracked += 1;
+    if (checkoutNotCompleted(order.statusId)) {
+      coverage.checkoutNotCompleted += 1;
       continue;
     }
-    if (!onLive) {
+    if (!onLive(order.channelId)) {
       coverage.nonStorefrontChannel += 1;
+      continue;
+    }
+    coverage.ordersOnLiveChannels += 1;
+    if (trackedIds.has(order.sourceId)) {
+      coverage.tracked += 1;
       continue;
     }
     const kind = orderSourceKind(order.orderSource);
@@ -211,13 +302,12 @@ export function reconcilePurchases(input: {
 
   return {
     purchases: input.purchases.length,
-    duplicateTransactionIds,
+    duplicateTransactionIds: [...duplicates],
     matched,
     unmatchedTransactionIds: unmatched,
-    eventsNotSales: matched.filter((m) => !m.sale).length,
-    valueWithinCent: matched.filter((m) => m.valueWithinCent).length,
-    taxWithinCent: matched.filter((m) => m.taxWithinCent === true).length,
-    taxCompared: matched.filter((m) => m.taxWithinCent !== null).length,
+    matchedOutsidePeriod: matched.filter((m) => !m.inPeriod).length,
+    matchedOffLiveChannel: matched.filter((m) => !m.onLiveChannel).length,
+    inScope,
     coverage,
   };
 }

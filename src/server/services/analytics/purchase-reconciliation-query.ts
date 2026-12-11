@@ -21,7 +21,7 @@ import type { OrderFacts, PeriodOrder } from "@/server/services/analytics/purcha
 const SOURCE_SYSTEM_BIGCOMMERCE = "bigcommerce";
 
 /** A larger list is a sign the caller is not reconciling one store-period. */
-export const MAX_TRANSACTION_IDS = 5000;
+export const MAX_TRANSACTION_IDS = 1500;
 
 type FactsRow = {
   sourceId: string;
@@ -31,6 +31,8 @@ type FactsRow = {
   orderSource: string | null;
   currency: string;
   taxTotal: Prisma.Decimal;
+  discountTotal: Prisma.Decimal;
+  statusId: string | null;
   itemsSubtotal: Prisma.Decimal | null;
   inPeriod: boolean;
 };
@@ -49,7 +51,8 @@ export async function readOrderFacts(input: {
     );
   }
   const rows = await prisma.$queryRaw<FactsRow[]>(Prisma.sql`
-    SELECT o."sourceId", o.status, o."paymentStatus", o."channelId", o.currency, o."taxTotal",
+    SELECT o."sourceId", o.status, o."paymentStatus", o."channelId", o.currency, o."taxTotal", o."discountTotal",
+           o.metadata->'bcRaw'->>'status_id' AS "statusId",
            o.metadata->'bcRaw'->>'order_source' AS "orderSource",
            (o."orderDate" >= ${input.start} AND o."orderDate" < ${input.end}) AS "inPeriod",
            (SELECT SUM(i."lineSubtotal") FROM order_items i WHERE i."orderId" = o.id) AS "itemsSubtotal"
@@ -65,10 +68,19 @@ export async function readOrderFacts(input: {
     channelId: r.channelId,
     orderSource: r.orderSource,
     currency: r.currency,
+    statusId: toStatusId(r.statusId),
     taxTotal: r.taxTotal.toString(),
-    itemsSubtotal: (r.itemsSubtotal ?? 0).toString(),
+    discountTotal: r.discountTotal.toString(),
+    itemsSubtotal: r.itemsSubtotal === null ? null : r.itemsSubtotal.toString(),
     inPeriod: r.inPeriod,
   }));
+}
+
+/** The stored payload's `status_id` (text from the jsonb path) as a number. */
+export function toStatusId(raw: string | null): number | null {
+  if (raw === null || raw === "") return null;
+  const n = Number(raw);
+  return Number.isInteger(n) ? n : null;
 }
 
 export async function readPeriodOrders(input: {
@@ -76,13 +88,16 @@ export async function readPeriodOrders(input: {
   start: Date;
   end: Date;
 }): Promise<PeriodOrder[]> {
-  const rows = await prisma.$queryRaw<PeriodOrder[]>(Prisma.sql`
-    SELECT o."sourceId", o."channelId", o.metadata->'bcRaw'->>'order_source' AS "orderSource"
+  const rows = await prisma.$queryRaw<
+    (Omit<PeriodOrder, "statusId"> & { statusId: string | null })[]
+  >(Prisma.sql`
+    SELECT o."sourceId", o."channelId", o.metadata->'bcRaw'->>'order_source' AS "orderSource",
+           o.metadata->'bcRaw'->>'status_id' AS "statusId"
     FROM orders o
     WHERE o."storeId" = ${input.storeId}
       AND o."orderDate" >= ${input.start} AND o."orderDate" < ${input.end}
       AND o."sourceSystem" = ${SOURCE_SYSTEM_BIGCOMMERCE}
       AND o."sourceId" IS NOT NULL
   `);
-  return rows;
+  return rows.map((r) => ({ ...r, statusId: toStatusId(r.statusId) }));
 }
