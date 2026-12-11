@@ -12,7 +12,9 @@ const source = readFileSync(join(__dirname, "run-reconciliation.ts"), "utf8");
 
 function countCall(model: "customer" | "product"): string {
   const match = source.match(
-    new RegExp(`prisma\\.${model}\\.count\\(\\{ where: \\{[^}]*SOURCE_SYSTEM[^}]*\\} \\}\\)`),
+    new RegExp(
+      `prisma\\.${model}\\.count\\(\\{ where: \\{[^}]*sourceSystem: SOURCE_SYSTEM\\b[^}]*\\} \\}\\)`,
+    ),
   );
   expect(match, `prisma.${model}.count with SOURCE_SYSTEM`).not.toBeNull();
   return match![0];
