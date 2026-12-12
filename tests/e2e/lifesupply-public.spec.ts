@@ -477,8 +477,8 @@ test.describe("LifeSupply public site", () => {
       () => window.matchMedia("(hover: hover) and (pointer: fine)").matches,
     );
     if (!fine) {
-      // A touch screen keeps the device's own scrolling, and never asks for
-      // the library that eases a wheel.
+      // A touch screen keeps the device's own scrolling, and the library
+      // that eases a wheel is never started there.
       await expect(root).toHaveAttribute("data-scene-wheel", "native");
       await page.waitForTimeout(1000);
       await expect(html).not.toHaveClass(/lenis/);
@@ -519,6 +519,9 @@ test.describe("LifeSupply public site", () => {
       page.evaluate(
         () => document.documentElement.scrollHeight - window.innerHeight - window.scrollY,
       );
+    // The wait below relies on the page having moved since the last glide
+    // was cut: the library's "scrolling" mark clears on the next scroll, so
+    // after a key that scrolls nothing it would stay and this would time out.
     const midGlide = async (from: number) => {
       await page.evaluate((top) => window.scrollTo(0, top), from);
       await expect(html).not.toHaveClass(/lenis-scrolling/, { timeout: 10000 });
