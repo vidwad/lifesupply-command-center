@@ -317,6 +317,10 @@ What it does and does not do:
   latest successful full orders walk began (the `pnpm orders:survey-unreturned`
   selection). It refuses a store whose walk has failed records, no recorded
   count, or more than a fifth of the live orders absent.
+- Before believing any 404, it asks the store for its newest order the walk
+  wrote (a positive control). Unless the store returns it with the stored
+  creation time, the whole store is refused and the output says why: a
+  wrong store hash or endpoint would otherwise answer 404 for every id.
 - It asks the store for each candidate by id, one at a time, and retires an
   order only when its own store answers 404 now. Archived, incomplete, still
   listed, a different order under the same id, or an unreadable answer: never.
@@ -332,8 +336,13 @@ What it does and does not do:
   summary row) and one `orders.retirement_run` row with the counts.
 - Output is counts only: per store, by the store's answer and by the sale
   rule. `--store <storeId>` and `--limit <n>` narrow a run.
-- It reports open exceptions that name a retired order and leaves them open;
-  closing them is a person's decision.
+- Each order's audit row is written as soon as it is retired. If the run
+  fails partway, the summary row and the customer recompute still run for
+  the orders already retired, and the error is then reported. Those rows are
+  no longer candidates, so a re-run picks up only the rest.
+- By design it counts the open exceptions that name a retired order and
+  leaves them open, so they stay in the exceptions queue until a person
+  closes them.
 
 Afterwards, re-run the reconciliation per store: lifetime orders should match
 the store, within any orders created or deleted since the walk. The web

@@ -139,6 +139,29 @@ export async function selectUnreturnedCandidates(args: {
     }));
 }
 
+/**
+ * The positive control: the store's newest live BigCommerce order that the
+ * walk (or a later sync) wrote. The store must return it before any 404 is
+ * believed. Served by `(storeId, orderDate)`, newest first.
+ */
+export async function latestWalkedOrder(
+  storeId: string,
+  walkStartedAt: Date,
+): Promise<{ sourceId: string; orderDate: Date } | null> {
+  const row = await prisma.order.findFirst({
+    where: {
+      storeId,
+      sourceSystem: "bigcommerce",
+      ...LIVE_ORDER_WHERE,
+      sourceId: { not: null },
+      updatedAt: { gte: walkStartedAt },
+    },
+    orderBy: { orderDate: "desc" },
+    select: { sourceId: true, orderDate: true },
+  });
+  return row?.sourceId ? { sourceId: row.sourceId, orderDate: row.orderDate } : null;
+}
+
 /** Asks the store for one order by its BigCommerce id. */
 export type StoreOrderReader = (sourceId: string) => Promise<StoreReading>;
 

@@ -938,7 +938,8 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         (tables[row.table_name] ??= []).push(`${row.column_name} ${row.data_type}`);
       }
       return {
-        note: "Column names are camelCase and must be double-quoted in SQL. Sales exclude orders with status cancelled or refunded and payment failed or refunded.",
+        note: 'Column names are camelCase and must be double-quoted in SQL. Sales exclude orders with status cancelled or refunded and payment failed or refunded. Orders with "deletedAt" set were retired because the store no longer has them: every order figure, sales or otherwise, excludes them (add o."deletedAt" IS NULL to any query over orders or order_items).',
+
         tables,
       };
     },

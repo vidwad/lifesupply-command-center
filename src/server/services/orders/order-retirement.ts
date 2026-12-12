@@ -24,12 +24,19 @@
  * a walk with failed records or without a recorded count, or a candidate set
  * larger than a fifth of the store's live orders refuses the whole run.
  *
- * After an applied run the lifetime figures of every customer linked to a
- * retired order are recomputed through the shared path
- * (`customers/lifetime-metrics.ts`), store by store. Every retirement is
- * audited as `order.retired_from_store`: one row per order up to a cap and a
- * summary row beyond it. Audit rows carry ids, dates and the store's answer,
- * never customer details or amounts.
+ * A POSITIVE CONTROL comes before any 404 is believed: the store must return
+ * its newest order the walk wrote, with the stored creation time. A wrong
+ * store hash, endpoint or path change that answers 404 for every id fails the
+ * control and refuses the whole store.
+ *
+ * Every retirement is audited as `order.retired_from_store` the moment its
+ * write succeeds: one row per order up to a cap, and one summary row for the
+ * rest. The summary row and the lifetime recompute of every customer linked
+ * to a retired order (`customers/lifetime-metrics.ts`, store by store) run
+ * even when a later step throws, and the error is then rethrown, because a
+ * retired row is no longer a candidate and a re-run could not repair it.
+ * Audit rows carry ids, dates and the store's answer, never customer details
+ * or amounts.
  */
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
@@ -38,14 +45,17 @@ import { logger } from "@/server/logger";
 import { recomputeCustomerLifetimeMetrics } from "@/server/services/customers/lifetime-metrics";
 import {
   classifyReading,
+  SAME_ORDER_TOLERANCE_MS,
   summarise,
   type StoreAnswer,
+  type StoreReading,
   type StoreSurvey,
   type SurveyedCandidate,
 } from "@/server/services/data-quality/unreturned-orders";
 import {
   countUnreturnedCandidates,
   latestFullOrderWalk,
+  latestWalkedOrder,
   selectUnreturnedCandidates,
   storeOrderReader,
   type FullOrderWalk,
@@ -62,6 +72,24 @@ export const ORDER_RETIREMENT_AUDIT_ROW_CAP = 100;
 /** Pure: the one store answer that retires an order. */
 export function retiresOnAnswer(answer: StoreAnswer): boolean {
   return answer === "gone";
+}
+
+/**
+ * Pure: whether the store's answer for the positive control (an order the
+ * walk returned) proves the reads reach the right store. Only a 200 whose
+ * creation time matches the stored order date does; anything else is a
+ * reason to believe no 404 from this store.
+ */
+export function controlRefusal(reading: StoreReading, storedOrderDate: Date): string | null {
+  if (reading.kind === "not_found")
+    return "the store answered 404 for an order its own walk returned, so its 404s prove nothing (wrong store, hash or endpoint?)";
+  if (reading.kind === "failed")
+    return `the store could not be read for an order its own walk returned (${String(reading.status)})`;
+  if (!reading.createdAt)
+    return "the store returned the control order without a creation time, so it cannot be matched";
+  if (Math.abs(reading.createdAt.getTime() - storedOrderDate.getTime()) > SAME_ORDER_TOLERANCE_MS)
+    return "the store returned a different order under the control order's id (wrong store?)";
+  return null;
 }
 
 export type OrderRetirementDecision = { retire: true } | { retire: false; reason: string };
@@ -181,35 +209,75 @@ export async function retireUnreturnedOrders(args: {
     read = reader.read;
   }
 
+  // The positive control (F2 of the PR #335 review): before any 404 is
+  // believed, the store must return an order its own walk returned.
+  if (candidates.length > 0) {
+    const control = await latestWalkedOrder(args.storeId, walk.startedAt);
+    if (!control)
+      return refuse(
+        "Positive control failed: no order written by the walk to check the store against.",
+        candidates,
+      );
+    const failure = controlRefusal(await read!(control.sourceId), control.orderDate);
+    if (failure)
+      return refuse(
+        `Positive control failed on order ${control.sourceId}: ${failure}.`,
+        candidates,
+      );
+  }
+
   const surveyed: SurveyedCandidate[] = [];
-  const retired: (SurveyedCandidate & { customerId: string | null; sale: boolean })[] = [];
+  const retired: RetiredOrder[] = [];
   const goneIds: string[] = [];
   let goneSales = 0;
   let leftChanged = 0;
   const retiredAt = new Date();
-  for (const candidate of candidates) {
-    const reading = await read!(candidate.sourceId);
-    const answer = classifyReading(reading, candidate.orderDate);
-    const row: SurveyedCandidate = { ...candidate, answer };
-    surveyed.push(row);
-    if (!retiresOnAnswer(answer)) continue;
-    goneIds.push(candidate.id);
-    const sale = countsAsSale(candidate);
-    if (sale) goneSales += 1;
-    if (!args.apply) continue;
-    // Condition 1 again, at the write: still live, and still not written
-    // since the walk began. A sync that touched the row in between wins.
-    const { count } = await prisma.order.updateMany({
-      where: {
-        id: candidate.id,
-        storeId: args.storeId,
-        deletedAt: null,
-        updatedAt: { lt: walk.startedAt },
-      },
-      data: { deletedAt: retiredAt },
-    });
-    if (count === 1) retired.push({ ...row, customerId: candidate.customerId, sale });
-    else leftChanged += 1;
+  const audit = auditContext(walk, retiredAt, args);
+  let customersRecomputed = 0;
+  try {
+    for (const candidate of candidates) {
+      const reading = await read!(candidate.sourceId);
+      const answer = classifyReading(reading, candidate.orderDate);
+      const row: SurveyedCandidate = { ...candidate, answer };
+      surveyed.push(row);
+      if (!retiresOnAnswer(answer)) continue;
+      goneIds.push(candidate.id);
+      const sale = countsAsSale(candidate);
+      if (sale) goneSales += 1;
+      if (!args.apply) continue;
+      // Condition 1 again, at the write: still live, and still not written
+      // since the walk began. A sync that touched the row in between wins.
+      const { count } = await prisma.order.updateMany({
+        where: {
+          id: candidate.id,
+          storeId: args.storeId,
+          deletedAt: null,
+          updatedAt: { lt: walk.startedAt },
+        },
+        data: { deletedAt: retiredAt },
+      });
+      if (count !== 1) {
+        leftChanged += 1;
+        continue;
+      }
+      const order: RetiredOrder = { ...row, customerId: candidate.customerId, sale };
+      retired.push(order);
+      // Audited the moment it is retired, so a later failure cannot leave a
+      // retired order without its row (F1 of the PR #335 review).
+      if (retired.length <= ORDER_RETIREMENT_AUDIT_ROW_CAP) await auditRetirement(order, audit);
+    }
+  } finally {
+    // Whatever happened above, every order already retired is accounted for:
+    // the overflow summary row and the linked customers' recompute. When this
+    // block runs on an error, that error is rethrown once it finishes.
+    if (retired.length > 0) {
+      await auditOverflow(retired.slice(ORDER_RETIREMENT_AUDIT_ROW_CAP), audit);
+      customersRecomputed = await recomputeLinkedCustomers(retired);
+      logger.info(
+        { storeId: args.storeId, retired: retired.length, leftChanged, customersRecomputed },
+        "orders retired: the store no longer has them",
+      );
+    }
   }
 
   const openExceptions =
@@ -222,16 +290,6 @@ export async function retireUnreturnedOrders(args: {
             status: { in: ["open", "investigating", "blocked"] },
           },
         });
-
-  let customersRecomputed = 0;
-  if (retired.length > 0) {
-    await auditRetirements(retired, walk, retiredAt, args);
-    customersRecomputed = await recomputeLinkedCustomers(retired);
-    logger.info(
-      { storeId: args.storeId, retired: retired.length, leftChanged, customersRecomputed },
-      "orders retired: the store no longer has them",
-    );
-  }
 
   return {
     storeId: args.storeId,
@@ -248,50 +306,71 @@ export async function retireUnreturnedOrders(args: {
   };
 }
 
-async function auditRetirements(
-  retired: readonly (SurveyedCandidate & { sale: boolean })[],
+type RetiredOrder = SurveyedCandidate & { customerId: string | null; sale: boolean };
+
+type AuditContext = {
+  actorUserId: string | null;
+  storeId: string;
+  common: {
+    noticedBy: OrderRetirementNotice;
+    retiredAt: string;
+    storeId: string;
+    walkSyncLogId: string;
+    walkStartedAt: string;
+  };
+};
+
+function auditContext(
   walk: FullOrderWalk,
   retiredAt: Date,
   args: { storeId: string; actorUserId?: string | null },
-): Promise<void> {
-  const common = {
-    noticedBy: "unreturned_order_404" satisfies OrderRetirementNotice,
-    retiredAt: retiredAt.toISOString(),
+): AuditContext {
+  return {
+    actorUserId: args.actorUserId ?? null,
     storeId: args.storeId,
-    walkSyncLogId: walk.syncLogId,
-    walkStartedAt: walk.startedAt.toISOString(),
+    common: {
+      noticedBy: "unreturned_order_404",
+      retiredAt: retiredAt.toISOString(),
+      storeId: args.storeId,
+      walkSyncLogId: walk.syncLogId,
+      walkStartedAt: walk.startedAt.toISOString(),
+    },
   };
-  for (const order of retired.slice(0, ORDER_RETIREMENT_AUDIT_ROW_CAP)) {
-    await writeAudit({
-      actorUserId: args.actorUserId ?? null,
-      action: "order.retired_from_store",
-      entityType: "Order",
-      entityId: order.id,
-      beforeData: { deletedAt: null },
-      afterData: {
-        ...common,
-        bigCommerceOrderId: order.sourceId,
-        orderDate: order.orderDate.toISOString(),
-        storeAnswer: order.answer,
-        countedAsSale: order.sale,
-        copyOfOtherStore: order.copyOfOtherStore,
-      },
-    });
-  }
-  const rest = retired.slice(ORDER_RETIREMENT_AUDIT_ROW_CAP);
-  if (rest.length > 0) {
-    await writeAudit({
-      actorUserId: args.actorUserId ?? null,
-      action: "order.retired_from_store",
-      entityType: "Store",
-      entityId: args.storeId,
-      afterData: {
-        ...common,
-        summaryOf: rest.length,
-        orders: rest.map((order) => ({ id: order.id, bigCommerceOrderId: order.sourceId })),
-      },
-    });
-  }
+}
+
+/** One order's audit row, written right after its retirement. `writeAudit` never throws. */
+async function auditRetirement(order: RetiredOrder, ctx: AuditContext): Promise<void> {
+  await writeAudit({
+    actorUserId: ctx.actorUserId,
+    action: "order.retired_from_store",
+    entityType: "Order",
+    entityId: order.id,
+    beforeData: { deletedAt: null },
+    afterData: {
+      ...ctx.common,
+      bigCommerceOrderId: order.sourceId,
+      orderDate: order.orderDate.toISOString(),
+      storeAnswer: order.answer,
+      countedAsSale: order.sale,
+      copyOfOtherStore: order.copyOfOtherStore,
+    },
+  });
+}
+
+/** One summary row for the orders retired beyond the per-order cap. */
+async function auditOverflow(rest: readonly RetiredOrder[], ctx: AuditContext): Promise<void> {
+  if (rest.length === 0) return;
+  await writeAudit({
+    actorUserId: ctx.actorUserId,
+    action: "order.retired_from_store",
+    entityType: "Store",
+    entityId: ctx.storeId,
+    afterData: {
+      ...ctx.common,
+      summaryOf: rest.length,
+      orders: rest.map((order) => ({ id: order.id, bigCommerceOrderId: order.sourceId })),
+    },
+  });
 }
 
 /**

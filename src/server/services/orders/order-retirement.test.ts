@@ -28,6 +28,7 @@ const mocks = vi.hoisted(() => ({
   latestFullOrderWalk: vi.fn(),
   selectUnreturnedCandidates: vi.fn(),
   countUnreturnedCandidates: vi.fn(),
+  latestWalkedOrder: vi.fn(),
   storeOrderReader: vi.fn(),
   writeAudit: vi.fn(),
   recompute: vi.fn(),
@@ -45,6 +46,7 @@ vi.mock("@/server/services/data-quality/unreturned-orders-reads", () => ({
   latestFullOrderWalk: mocks.latestFullOrderWalk,
   selectUnreturnedCandidates: mocks.selectUnreturnedCandidates,
   countUnreturnedCandidates: mocks.countUnreturnedCandidates,
+  latestWalkedOrder: mocks.latestWalkedOrder,
   storeOrderReader: mocks.storeOrderReader,
 }));
 vi.mock("@/server/audit", () => ({ writeAudit: mocks.writeAudit }));
@@ -53,6 +55,7 @@ vi.mock("@/server/services/customers/lifetime-metrics", () => ({
 }));
 
 import {
+  controlRefusal,
   ORDER_RETIREMENT_AUDIT_ROW_CAP,
   orderRetirementDecision,
   retireUnreturnedOrders,
@@ -102,8 +105,24 @@ function readingFor(answer: StoreAnswer): StoreReading {
   }
 }
 
+/** The positive control: the store's newest order the walk wrote. */
+const CONTROL = { sourceId: "ctl", orderDate: new Date("2026-12-10T09:30:00Z") };
+const CONTROL_FOUND: StoreReading = {
+  kind: "found",
+  statusId: 10,
+  isDeleted: false,
+  createdAt: CONTROL.orderDate,
+};
+
+/** A reader that returns the control order as the store would, and `inner` for the rest. */
+function withControl(inner: (sourceId: string) => Promise<StoreReading>) {
+  return async (sourceId: string) =>
+    sourceId === CONTROL.sourceId ? CONTROL_FOUND : inner(sourceId);
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.latestWalkedOrder.mockResolvedValue(CONTROL);
   mocks.storeFindMany.mockResolvedValue([{ id: "store_ca" }, { id: "store_wm" }]);
   mocks.orderCount.mockResolvedValue(10_000);
   mocks.orderUpdateMany.mockResolvedValue({ count: 1 });
@@ -178,7 +197,7 @@ describe("retireUnreturnedOrders", () => {
       storeId: "store_ca",
       apply: true,
       actorUserId: "usr_1",
-      readOrder: read,
+      readOrder: withControl(read),
     });
 
     expect(read).toHaveBeenCalledTimes(answers.length);
@@ -209,7 +228,11 @@ describe("retireUnreturnedOrders", () => {
       events.push(`write ${q.where.id}`);
       return { count: 1 };
     });
-    await retireUnreturnedOrders({ storeId: "store_ca", apply: true, readOrder: read });
+    await retireUnreturnedOrders({
+      storeId: "store_ca",
+      apply: true,
+      readOrder: withControl(read),
+    });
     expect(events).toEqual(["read 1", "write ord_1", "read 2", "write ord_2"]);
   });
 
@@ -221,7 +244,7 @@ describe("retireUnreturnedOrders", () => {
     const run = await retireUnreturnedOrders({
       storeId: "store_ca",
       apply: false,
-      readOrder: async () => readingFor("gone"),
+      readOrder: withControl(async () => readingFor("gone")),
     });
     expect(mocks.orderUpdateMany).not.toHaveBeenCalled();
     expect(mocks.writeAudit).not.toHaveBeenCalled();
@@ -235,7 +258,7 @@ describe("retireUnreturnedOrders", () => {
     const run = await retireUnreturnedOrders({
       storeId: "store_ca",
       apply: true,
-      readOrder: async () => readingFor("gone"),
+      readOrder: withControl(async () => readingFor("gone")),
     });
     expect(run).toMatchObject({ gone: 1, retired: 0, leftChanged: 1, applied: false });
     expect(mocks.writeAudit).not.toHaveBeenCalled();
@@ -246,7 +269,11 @@ describe("retireUnreturnedOrders", () => {
     mocks.selectUnreturnedCandidates.mockResolvedValue([candidate("1")]);
     mocks.latestFullOrderWalk.mockResolvedValue({ ...WALK, recordsFailed: 1 });
     const read = vi.fn();
-    const run = await retireUnreturnedOrders({ storeId: "store_ca", apply: true, readOrder: read });
+    const run = await retireUnreturnedOrders({
+      storeId: "store_ca",
+      apply: true,
+      readOrder: withControl(read),
+    });
     expect(run.refused).toMatch(/failed to store 1/);
     expect(run.survey.candidates).toBe(1);
     expect(read).not.toHaveBeenCalled();
@@ -261,7 +288,7 @@ describe("retireUnreturnedOrders", () => {
       storeId: "store_ca",
       apply: true,
       limit: 2,
-      readOrder: read,
+      readOrder: withControl(read),
     });
     expect(run.refused).toMatch(/5000 of 10000/);
     expect(read).not.toHaveBeenCalled();
@@ -286,7 +313,7 @@ describe("retireUnreturnedOrders", () => {
       storeId: "store_wm",
       apply: true,
       actorUserId: "usr_1",
-      readOrder: async () => readingFor("gone"),
+      readOrder: withControl(async () => readingFor("gone")),
     });
     expect(mocks.customerFindMany).toHaveBeenCalledWith({
       where: { id: { in: ["cus_1"] } },
@@ -319,11 +346,108 @@ describe("retireUnreturnedOrders", () => {
     await retireUnreturnedOrders({
       storeId: "store_ca",
       apply: true,
-      readOrder: async () => readingFor("gone"),
+      readOrder: withControl(async () => readingFor("gone")),
     });
     expect(mocks.writeAudit).toHaveBeenCalledTimes(ORDER_RETIREMENT_AUDIT_ROW_CAP + 1);
     const last = mocks.writeAudit.mock.calls.at(-1)![0] as { afterData: { summaryOf: number } };
     expect(last.afterData.summaryOf).toBe(3);
+  });
+});
+
+describe("a failure partway through an applied run (F1 of the PR #335 review)", () => {
+  it("still audits and recomputes every order already retired, then rethrows", async () => {
+    mocks.selectUnreturnedCandidates.mockResolvedValue([candidate("1"), candidate("2")]);
+    mocks.orderUpdateMany
+      .mockResolvedValueOnce({ count: 1 })
+      .mockRejectedValueOnce(new Error("connection reset"));
+
+    await expect(
+      retireUnreturnedOrders({
+        storeId: "store_ca",
+        apply: true,
+        actorUserId: "usr_1",
+        readOrder: withControl(async () => readingFor("gone")),
+      }),
+    ).rejects.toThrow("connection reset");
+
+    expect(mocks.orderUpdateMany).toHaveBeenCalledTimes(2);
+    expect(mocks.writeAudit).toHaveBeenCalledTimes(1);
+    expect(mocks.writeAudit.mock.calls[0]![0]).toMatchObject({
+      action: "order.retired_from_store",
+      entityId: "ord_1",
+    });
+    expect(mocks.customerFindMany).toHaveBeenCalledWith({
+      where: { id: { in: ["cus_1"] } },
+      select: { storeId: true },
+    });
+    expect(mocks.recompute).toHaveBeenCalledWith({ storeId: "store_ca" });
+  });
+
+  it("writes each per-order audit row before the next order is read", async () => {
+    mocks.selectUnreturnedCandidates.mockResolvedValue([candidate("1"), candidate("2")]);
+    const events: string[] = [];
+    mocks.writeAudit.mockImplementation(async (row: { entityId: string }) => {
+      events.push(`audit ${row.entityId}`);
+    });
+    await retireUnreturnedOrders({
+      storeId: "store_ca",
+      apply: true,
+      readOrder: withControl(async (sourceId) => {
+        events.push(`read ${sourceId}`);
+        return readingFor("gone");
+      }),
+    });
+    expect(events).toEqual(["read 1", "audit ord_1", "read 2", "audit ord_2"]);
+  });
+});
+
+describe("the positive control (F2 of the PR #335 review)", () => {
+  const read404 = async (): Promise<StoreReading> => ({ kind: "not_found" });
+
+  it("refuses the whole store when the store answers 404 for an order its walk returned", async () => {
+    mocks.selectUnreturnedCandidates.mockResolvedValue([candidate("1"), candidate("2")]);
+    const read = vi.fn(read404);
+    const run = await retireUnreturnedOrders({ storeId: "store_ca", apply: true, readOrder: read });
+    expect(run.refused).toMatch(/^Positive control failed on order ctl: the store answered 404/);
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(read).toHaveBeenCalledWith("ctl");
+    expect(mocks.orderUpdateMany).not.toHaveBeenCalled();
+    expect(run.survey.candidates).toBe(2);
+    expect(run.gone).toBe(0);
+  });
+
+  it("refuses when the control order comes back with another creation time", async () => {
+    mocks.selectUnreturnedCandidates.mockResolvedValue([candidate("1")]);
+    const run = await retireUnreturnedOrders({
+      storeId: "store_ca",
+      apply: true,
+      readOrder: async (sourceId) =>
+        sourceId === "ctl"
+          ? { ...CONTROL_FOUND, createdAt: new Date("2015-01-01T00:00:00Z") }
+          : readingFor("gone"),
+    });
+    expect(run.refused).toMatch(/different order/);
+    expect(mocks.orderUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuses when there is no order written by the walk to check against", async () => {
+    mocks.selectUnreturnedCandidates.mockResolvedValue([candidate("1")]);
+    mocks.latestWalkedOrder.mockResolvedValue(null);
+    const run = await retireUnreturnedOrders({
+      storeId: "store_ca",
+      apply: true,
+      readOrder: withControl(async () => readingFor("gone")),
+    });
+    expect(run.refused).toMatch(/no order written by the walk/);
+    expect(mocks.orderUpdateMany).not.toHaveBeenCalled();
+  });
+
+  it("accepts only a 200 with the stored creation time", () => {
+    const at = CONTROL.orderDate;
+    expect(controlRefusal(CONTROL_FOUND, at)).toBeNull();
+    expect(controlRefusal({ kind: "not_found" }, at)).toMatch(/404/);
+    expect(controlRefusal({ kind: "failed", status: 401 }, at)).toMatch(/401/);
+    expect(controlRefusal({ ...CONTROL_FOUND, createdAt: null }, at)).toMatch(/creation time/);
   });
 });
 

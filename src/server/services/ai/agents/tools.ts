@@ -196,6 +196,7 @@ export const AGENT_TOOLS: Record<string, AgentTool> = {
           currency: true,
           exceptionStatus: true,
           exceptionReason: true,
+          deletedAt: true,
           store: { select: { name: true } },
           // First name only — enough to draft a greeting, no full identity.
           customer: { select: { firstName: true, customerType: true } },
@@ -209,13 +210,22 @@ export const AGENT_TOOLS: Record<string, AgentTool> = {
         },
       });
       if (!order) throw new Error(`Order ${orderId} not found.`);
+      // A retired order (DAT-01q): the store no longer has it, so a draft must
+      // not treat it as a live order the customer can expect to arrive.
+      const { deletedAt, ...rest } = order;
       return {
         data: {
-          ...order,
+          ...rest,
           grandTotal: Number(order.grandTotal),
           refundedTotal: Number(order.refundedTotal),
+          removedFromStore: deletedAt !== null,
+          ...(deletedAt
+            ? {
+                removedFromStoreNote: `The store no longer has this order (removed from the store; noticed ${deletedAt.toISOString().slice(0, 10)}). Do not describe it as an active order.`,
+              }
+            : {}),
         },
-        source: `order ${order.orderNumber} (status, shipments, items; first name only)`,
+        source: `order ${order.orderNumber} (status, shipments, items; first name only${deletedAt ? "; removed from the store" : ""})`,
       };
     },
   },
