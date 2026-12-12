@@ -465,6 +465,100 @@ test.describe("LifeSupply public site", () => {
     await expect(page.locator("[data-home-parallax]")).toHaveAttribute("data-scene-motion", "on");
   });
 
+  test("eases the mouse wheel on the home page where there is a mouse, and only there", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    const root = page.locator("[data-home-parallax]");
+    const html = page.locator("html");
+    await expect(root).toHaveAttribute("data-scene-motion", "on");
+    const fine = await page.evaluate(
+      () => window.matchMedia("(hover: hover) and (pointer: fine)").matches,
+    );
+    if (!fine) {
+      // A touch screen keeps the device's own scrolling, and never asks for
+      // the library that eases a wheel.
+      await expect(root).toHaveAttribute("data-scene-wheel", "native");
+      await expect(html).not.toHaveClass(/lenis/);
+      return;
+    }
+    await expect(root).toHaveAttribute("data-scene-wheel", "eased");
+    await expect(html).toHaveClass(/(^|\s)lenis(\s|$)/);
+
+    // Every position the page passes through, frame by frame.
+    const record = () =>
+      page.evaluate(() => {
+        const seen: number[] = [];
+        (window as unknown as { __seen: number[] }).__seen = seen;
+        const tick = () => {
+          seen.push(window.scrollY);
+          if (seen.length < 600) requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      });
+    const recorded = () =>
+      page.evaluate(() => (window as unknown as { __seen: number[] }).__seen.slice());
+
+    // One notch of the wheel glides to rest: the page passes through places
+    // on the way instead of landing in a single step, and never goes back.
+    await page.mouse.move(720, 450);
+    await record();
+    await page.mouse.wheel(0, 100);
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 8000 }).toBe(100);
+    const notch = await recorded();
+    expect(new Set(notch.filter((y) => y > 2 && y < 98)).size).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < notch.length; i++) expect(notch[i]!).toBeGreaterThanOrEqual(notch[i - 1]!);
+
+    // A link to a section of this page glides there too, stops where a plain
+    // jump would (under the section's scroll margin), and still moves the
+    // address to the section.
+    await record();
+    await page.locator('main a[href="/#businesses"]').first().click();
+    // Read once the glide is at rest: part-way through, the position is
+    // the glide's own and not yet the section's.
+    await expect(html).toHaveClass(/lenis-smooth/);
+    await expect(html).not.toHaveClass(/lenis-scrolling/, { timeout: 10000 });
+    const restingTop = () =>
+      page.evaluate(() =>
+        Math.round(document.getElementById("businesses")!.getBoundingClientRect().top),
+      );
+    await expect.poll(restingTop, { timeout: 10000 }).toBe(96);
+    await expect(page).toHaveURL(/#businesses$/);
+    const glide = await recorded();
+    const end = await page.evaluate(() => window.scrollY);
+    expect(new Set(glide.filter((y) => y > 110 && y < end - 10)).size).toBeGreaterThanOrEqual(3);
+    for (let i = 1; i < glide.length; i++)
+      expect(glide[i]!).toBeGreaterThanOrEqual(glide[i - 1]! - 1);
+
+    // The keyboard is left to the browser, and the page still answers it.
+    await page.keyboard.press("End");
+    await expect
+      .poll(
+        () =>
+          page.evaluate(
+            () => document.documentElement.scrollHeight - window.innerHeight - window.scrollY,
+          ),
+        { timeout: 8000 },
+      )
+      .toBeLessThanOrEqual(2);
+
+    // Switching the scene off hands the wheel back to the browser.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const toggle = page.getByRole("button", { name: /Background motion/ });
+    await toggle.click();
+    await expect(root).toHaveAttribute("data-scene-wheel", "native");
+    await expect(html).not.toHaveClass(/lenis/);
+    await toggle.click();
+    await expect(html).toHaveClass(/(^|\s)lenis(\s|$)/);
+
+    // Leaving the home page takes the easing down with it: no other page
+    // has it.
+    await page.locator('header a[href="/about-us"]').first().click();
+    await expect(page).toHaveURL(/\/about-us$/);
+    await expect(html).not.toHaveClass(/lenis/);
+  });
+
   test("moves the home scene from script where the browser has no scroll timelines", async ({
     page,
   }) => {
@@ -566,6 +660,12 @@ test.describe("LifeSupply public site", () => {
           .evaluate((el) => getComputedStyle(el).transform),
       ).toBe("none");
     await expect(page.getByRole("button", { name: /Background motion/ })).toHaveCount(0);
+    // Nor is the wheel eased: scrolling is the browser's own.
+    await expect(page.locator("[data-home-parallax]")).toHaveAttribute(
+      "data-scene-wheel",
+      "native",
+    );
+    await expect(page.locator("html")).not.toHaveClass(/lenis/);
     // Reveal animations collapse too: a section far below the fold is fully
     // opaque without scrolling to it. The nearest ancestor carrying an inline
     // style is the motion wrapper; with reduced motion there is none.
