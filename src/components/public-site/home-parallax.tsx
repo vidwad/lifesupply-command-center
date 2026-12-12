@@ -5,6 +5,7 @@ import { preload } from "react-dom";
 import {
   motion,
   useMotionValue,
+  useMotionValueEvent,
   useScroll,
   useSpring,
   useTransform,
@@ -45,6 +46,12 @@ import {
  * figures. No plate uses a blend mode: the two upper ones are white with
  * the picture in their alpha channel (home-scene.ts).
  *
+ * A mouse wheel moves a page in notches, and plates that follow the page
+ * exactly follow the notches too. So where there is a mouse, the wheel's
+ * travel is eased (useEasedWheel): each notch glides to rest, and the page
+ * and its plates glide together. Everything but the wheel (touch, keys,
+ * the scrollbar, links) is left to the browser.
+ *
  * Nothing here is content. The stage is hidden from assistive technology and
  * takes no pointer events; every word on the page is ordinary HTML above it.
  * The server render, the first client render, a visitor who prefers reduced
@@ -59,6 +66,83 @@ function subscribeReducedMotion(onChange: () => void) {
   const query = window.matchMedia(REDUCED_MOTION_QUERY);
   query.addEventListener("change", onChange);
   return () => query.removeEventListener("change", onChange);
+}
+
+function subscribeFinePointer(onChange: () => void) {
+  const query = window.matchMedia(FINE_POINTER_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+/** A mouse or trackpad that can hover. False on the server and on touch screens. */
+function useFinePointer() {
+  return useSyncExternalStore(
+    subscribeFinePointer,
+    () => window.matchMedia(FINE_POINTER_QUERY).matches,
+    () => false,
+  );
+}
+
+/*
+ * How much of the remaining distance a wheel scroll covers in a sixtieth of
+ * a second. About a tenth: a notch is most of the way there in a third of a
+ * second and at rest within about one.
+ */
+const WHEEL_EASE = 0.11;
+
+/**
+ * Eases wheel scrolling while `enabled`, and says whether it is doing so.
+ * The library is fetched only then, so a phone never downloads it, and it is
+ * taken down again when the scene is switched off or the page is left. If
+ * it cannot be fetched the wheel simply stays the browser's own.
+ *
+ * Only the wheel is eased. A glide lasts most of a second and rewrites the
+ * page's position on every frame, so left alone it would undo anything else
+ * that moved the page meanwhile: a key, focus moving to a link off screen, a
+ * press on Back to top or on a link to a section. So the glide stops at the
+ * first key or press and the browser does what it would have done. A wheel
+ * turned with Shift held is left alone as well, and so is a scrollable box
+ * inside the page. Nothing is stored.
+ */
+function useEasedWheel(enabled: boolean) {
+  const [running, setRunning] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    let cancelled = false;
+    let stop: (() => void) | undefined;
+    import("lenis")
+      .then(({ default: Lenis }) => {
+        if (cancelled) return;
+        const lenis = new Lenis({
+          lerp: WHEEL_EASE,
+          autoRaf: true,
+          allowNestedScroll: true,
+          virtualScroll: ({ event }) => !event.shiftKey,
+        });
+        // Stopping drops the glide where the page now is; starting again
+        // leaves the next turn of the wheel eased as before.
+        const yieldToBrowser = () => {
+          lenis.stop();
+          lenis.start();
+        };
+        const early = { capture: true } as const;
+        window.addEventListener("keydown", yieldToBrowser, early);
+        window.addEventListener("pointerdown", yieldToBrowser, early);
+        stop = () => {
+          window.removeEventListener("keydown", yieldToBrowser, early);
+          window.removeEventListener("pointerdown", yieldToBrowser, early);
+          lenis.destroy();
+        };
+        setRunning(true);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      stop?.();
+      setRunning(false);
+    };
+  }, [enabled]);
+  return running;
 }
 
 /** True on the server and before hydration, so the first paint is the still one. */
@@ -128,6 +212,32 @@ function useSceneDriver(): "css" | "script" {
     () => (typeof CSS !== "undefined" && CSS.supports(SCROLL_TIMELINE_SUPPORT) ? "css" : "script"),
     () => "css",
   );
+}
+
+/**
+ * Feeds the page's scroll position to the plates when script is moving
+ * them. Mounted only then: under the stylesheet nothing reads the position,
+ * so nothing subscribes to the scroll. The position is sprung so a plate
+ * settles instead of stepping, unless the wheel is already eased, when a
+ * second easing would only make the plates trail the page.
+ */
+function ScriptedProgress({
+  target,
+  into,
+  eased,
+}: {
+  target: React.RefObject<HTMLDivElement | null>;
+  into: MotionValue<number>;
+  eased: boolean;
+}) {
+  const { scrollYProgress } = useScroll({ target, offset: ["start start", "end end"] });
+  const sprung = useSpring(scrollYProgress, { stiffness: 120, damping: 28, mass: 0.4 });
+  const source = eased ? scrollYProgress : sprung;
+  useEffect(() => {
+    into.set(source.get());
+  }, [into, source]);
+  useMotionValueEvent(source, "change", (value) => into.set(value));
+  return null;
 }
 
 /**
@@ -250,8 +360,11 @@ export function HomeParallax({
     [wanted, active, prefersStill, toggle],
   );
 
-  const { scrollYProgress } = useScroll({ target: ref, offset: ["start start", "end end"] });
-  const progress = useSpring(scrollYProgress, { stiffness: 120, damping: 28, mass: 0.4 });
+  const finePointer = useFinePointer();
+  const easedWheel = useEasedWheel(active && finePointer);
+
+  // Written only while script moves the plates (ScriptedProgress).
+  const progress = useMotionValue(0);
 
   const rawX = useMotionValue(0);
   const rawY = useMotionValue(0);
@@ -259,7 +372,7 @@ export function HomeParallax({
   const pointerY = useSpring(rawY, { stiffness: 60, damping: 18 });
 
   useEffect(() => {
-    if (!active || !window.matchMedia(FINE_POINTER_QUERY).matches) {
+    if (!active || !finePointer) {
       rawX.set(0);
       rawY.set(0);
       return;
@@ -270,7 +383,7 @@ export function HomeParallax({
     };
     window.addEventListener("pointermove", onMove, { passive: true });
     return () => window.removeEventListener("pointermove", onMove);
-  }, [active, rawX, rawY]);
+  }, [active, finePointer, rawX, rawY]);
 
   // The scene dims a little as the page descends, so long copy stays easy.
   const veil = useTransform(progress, [0, 0.2, 1], [0, 0.12, 0.28]);
@@ -283,8 +396,10 @@ export function HomeParallax({
         data-home-parallax
         data-scene-motion={active ? "on" : "off"}
         data-scene-driver={driver}
+        data-scene-wheel={easedWheel ? "eased" : "native"}
         className="lsh-home-parallax relative isolate bg-[var(--lsh-ink)] text-white"
       >
+        {scripted ? <ScriptedProgress target={ref} into={progress} eased={easedWheel} /> : null}
         <div
           aria-hidden="true"
           data-home-scene

@@ -529,6 +529,18 @@ describe("brand tokens", () => {
     // states of every control on the site.
     const scene = stripComments(read(`${PUBLIC_DIR}/home-parallax.tsx`));
     expect(scene).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
+    // The wheel is eased by a library fetched only when it will be used, so
+    // the server render and a phone never carry it; the server render says
+    // the wheel is the browser's own. The library stores nothing either,
+    // and its version is pinned exactly.
+    expect(scene).toMatch(/import\("lenis"\)/);
+    expect(scene).not.toMatch(/from "lenis/);
+    expect(stage).toContain('data-scene-wheel="native"');
+    const lenis = read("node_modules/lenis/dist/lenis.mjs");
+    expect(lenis).not.toMatch(
+      /localStorage|sessionStorage|document\.cookie|indexedDB|fetch\(|XMLHttpRequest|sendBeacon/,
+    );
+    expect(JSON.parse(read("package.json")).dependencies.lenis).toMatch(/^\d+\.\d+\.\d+$/);
     expect(stage.match(/<img\b[^>]*alt=""/g)).toHaveLength(3);
     // None of the three is lazy: all are in the first view.
     expect(stage).not.toMatch(/<img\b[^>]*loading="lazy"/);
