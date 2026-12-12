@@ -280,12 +280,181 @@
       );
   }
 
+  /* Phones and tablets: a lighter grade, so the scene reads on a small screen. */
+  @media (width < 64rem) {
+    .lsh-home-scene-grade {
+      background:
+        radial-gradient(ellipse 120% 90% at 50% 40%, transparent 50%, rgba(0, 0, 0, 0.4) 100%),
+        linear-gradient(
+          180deg,
+          rgba(0, 0, 0, 0.2) 0%,
+          rgba(0, 0, 0, 0) 34%,
+          rgba(0, 0, 0, 0.3) 100%
+        );
+    }
+  }
+
   .lsh-home-scene-glow {
     background:
       radial-gradient(ellipse 55% 60% at 0% 100%, rgba(222, 0, 0, 0.3), transparent 70%),
       radial-gradient(ellipse 35% 40% at 100% 0%, rgba(222, 0, 0, 0.12), transparent 70%);
-    mix-blend-mode: screen;
     opacity: 0.6;
+  }
+
+  /* The scene dims a little under long copy; still, it holds one value. */
+  .lsh-home-scene-veil {
+    opacity: 0.2;
+  }
+
+  /*
+   * The scene's motion, where the browser can drive an animation from the
+   * scroll position itself. The page wrapper is a view timeline; while it
+   * covers the viewport (the `contain` range) each plate runs the camera
+   * that home-scene.ts records, on the compositor and in step with the
+   * page. Script applies the same figures where this is not supported
+   * (data-scene-driver="script"), and nothing moves at all when the scene is
+   * still (data-scene-motion="off"): reduced motion, no JavaScript, or the
+   * visitor's own switch.
+   */
+  @supports (animation-timeline: view()) {
+    .lsh-home-parallax {
+      view-timeline: --lsh-scene block;
+    }
+
+    .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"]
+      :is([data-scene-layer], [data-scene-veil], [data-scene-glow], [data-scene-progress]) {
+      animation-duration: auto;
+      animation-timing-function: linear;
+      animation-fill-mode: both;
+      animation-timeline: --lsh-scene;
+      animation-range: contain 0% contain 100%;
+    }
+
+    .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-layer="far"] {
+      animation-name: lsh-scene-far;
+    }
+
+    .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-layer="mid"] {
+      animation-name: lsh-scene-mid;
+    }
+
+    .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-layer="near"] {
+      animation-name: lsh-scene-near;
+    }
+
+    .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-veil] {
+      animation-name: lsh-scene-veil;
+    }
+
+    .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-glow] {
+      animation-name: lsh-scene-glow;
+    }
+
+    .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-progress] {
+      animation-name: lsh-scene-progress;
+    }
+  }
+
+  @keyframes lsh-scene-far {
+    0% {
+      transform: translate3d(0%, 0%, 0) scale(1);
+      opacity: 1;
+    }
+    25% {
+      transform: translate3d(0%, -1.5%, 0) scale(1.06);
+      opacity: 1;
+    }
+    50% {
+      transform: translate3d(0%, -3%, 0) scale(1.12);
+      opacity: 1;
+    }
+    75% {
+      transform: translate3d(0%, -4%, 0) scale(1.18);
+      opacity: 1;
+    }
+    100% {
+      transform: translate3d(0%, -5%, 0) scale(1.24);
+      opacity: 1;
+    }
+  }
+
+  @keyframes lsh-scene-mid {
+    0% {
+      transform: translate3d(0%, 0%, 0) scale(1);
+      opacity: 0.9;
+    }
+    25% {
+      transform: translate3d(5%, -4%, 0) scale(1.1);
+      opacity: 1;
+    }
+    50% {
+      transform: translate3d(2%, -8%, 0) scale(1.2);
+      opacity: 0.78;
+    }
+    75% {
+      transform: translate3d(-4%, -11%, 0) scale(1.3);
+      opacity: 0.62;
+    }
+    100% {
+      transform: translate3d(-8%, -14%, 0) scale(1.4);
+      opacity: 0.5;
+    }
+  }
+
+  @keyframes lsh-scene-near {
+    0% {
+      transform: translate3d(0%, 0%, 0) scale(1);
+      opacity: 1;
+    }
+    25% {
+      transform: translate3d(5%, -2%, 0) scale(1.16);
+      opacity: 0.82;
+    }
+    50% {
+      transform: translate3d(10%, -4%, 0) scale(1.34);
+      opacity: 0.56;
+    }
+    75% {
+      transform: translate3d(14%, -6%, 0) scale(1.52);
+      opacity: 0.4;
+    }
+    100% {
+      transform: translate3d(18%, -8%, 0) scale(1.7);
+      opacity: 0.3;
+    }
+  }
+
+  @keyframes lsh-scene-veil {
+    0% {
+      opacity: 0;
+    }
+    20% {
+      opacity: 0.12;
+    }
+    100% {
+      opacity: 0.28;
+    }
+  }
+
+  @keyframes lsh-scene-glow {
+    0% {
+      opacity: 0.55;
+    }
+    50% {
+      opacity: 0.9;
+    }
+    100% {
+      opacity: 0.7;
+    }
+  }
+
+  @keyframes lsh-scene-progress {
+    from {
+      transform: scaleX(0);
+    }
+    to {
+      transform: scaleX(1);
+    }
   }
 
   /*
