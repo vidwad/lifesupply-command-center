@@ -49,7 +49,8 @@ import {
  * A mouse wheel moves a page in notches, and plates that follow the page
  * exactly follow the notches too. So where there is a mouse, the wheel's
  * travel is eased (useEasedWheel): each notch glides to rest, and the page
- * and its plates glide together. Touch scrolling is left to the device.
+ * and its plates glide together. Everything but the wheel (touch, keys,
+ * the scrollbar, links) is left to the browser.
  *
  * Nothing here is content. The stage is hidden from assistive technology and
  * takes no pointer events; every word on the page is ordinary HTML above it.
@@ -90,34 +91,58 @@ function useFinePointer() {
 const WHEEL_EASE = 0.11;
 
 /**
- * Eases wheel scrolling while `enabled`. The library is fetched only then,
- * so a phone never downloads it, and it is taken down again when the scene
- * is switched off or the page is left. Keyboard, scrollbar and touch
- * scrolling stay the browser's own; a scrollable box inside the page keeps
- * its own wheel; links to a section on this page glide there, because a
- * plain jump made part-way through a glide would be overridden by it.
- * Nothing is stored.
+ * Eases wheel scrolling while `enabled`, and says whether it is doing so.
+ * The library is fetched only then, so a phone never downloads it, and it is
+ * taken down again when the scene is switched off or the page is left. If
+ * it cannot be fetched the wheel simply stays the browser's own.
+ *
+ * Only the wheel is eased. A glide lasts most of a second and rewrites the
+ * page's position on every frame, so left alone it would undo anything else
+ * that moved the page meanwhile: a key, focus moving to a link off screen, a
+ * press on Back to top or on a link to a section. So the glide stops at the
+ * first key or press and the browser does what it would have done. A wheel
+ * turned with Shift held is left alone as well, and so is a scrollable box
+ * inside the page. Nothing is stored.
  */
 function useEasedWheel(enabled: boolean) {
+  const [running, setRunning] = useState(false);
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
     let stop: (() => void) | undefined;
-    void import("lenis").then(({ default: Lenis }) => {
-      if (cancelled) return;
-      const lenis = new Lenis({
-        lerp: WHEEL_EASE,
-        autoRaf: true,
-        anchors: true,
-        allowNestedScroll: true,
-      });
-      stop = () => lenis.destroy();
-    });
+    import("lenis")
+      .then(({ default: Lenis }) => {
+        if (cancelled) return;
+        const lenis = new Lenis({
+          lerp: WHEEL_EASE,
+          autoRaf: true,
+          allowNestedScroll: true,
+          virtualScroll: ({ event }) => !event.shiftKey,
+        });
+        // Stopping drops the glide where the page now is; starting again
+        // leaves the next turn of the wheel eased as before.
+        const yieldToBrowser = () => {
+          lenis.stop();
+          lenis.start();
+        };
+        const early = { capture: true } as const;
+        window.addEventListener("keydown", yieldToBrowser, early);
+        window.addEventListener("pointerdown", yieldToBrowser, early);
+        stop = () => {
+          window.removeEventListener("keydown", yieldToBrowser, early);
+          window.removeEventListener("pointerdown", yieldToBrowser, early);
+          lenis.destroy();
+        };
+        setRunning(true);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
       stop?.();
+      setRunning(false);
     };
   }, [enabled]);
+  return running;
 }
 
 /** True on the server and before hydration, so the first paint is the still one. */
@@ -336,8 +361,7 @@ export function HomeParallax({
   );
 
   const finePointer = useFinePointer();
-  const easedWheel = active && finePointer;
-  useEasedWheel(easedWheel);
+  const easedWheel = useEasedWheel(active && finePointer);
 
   // Written only while script moves the plates (ScriptedProgress).
   const progress = useMotionValue(0);

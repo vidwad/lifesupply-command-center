@@ -480,7 +480,9 @@ test.describe("LifeSupply public site", () => {
       // A touch screen keeps the device's own scrolling, and never asks for
       // the library that eases a wheel.
       await expect(root).toHaveAttribute("data-scene-wheel", "native");
+      await page.waitForTimeout(1000);
       await expect(html).not.toHaveClass(/lenis/);
+      expect(await page.evaluate(() => "lenisVersion" in window)).toBe(false);
       return;
     }
     await expect(root).toHaveAttribute("data-scene-wheel", "eased");
@@ -510,38 +512,88 @@ test.describe("LifeSupply public site", () => {
     expect(new Set(notch.filter((y) => y > 2 && y < 98)).size).toBeGreaterThanOrEqual(3);
     for (let i = 1; i < notch.length; i++) expect(notch[i]!).toBeGreaterThanOrEqual(notch[i - 1]!);
 
-    // A link to a section of this page glides there too, stops where a plain
-    // jump would (under the section's scroll margin), and still moves the
-    // address to the section.
-    await record();
-    await page.locator('main a[href="/#businesses"]').first().click();
-    // Read once the glide is at rest: part-way through, the position is
-    // the glide's own and not yet the section's.
-    await expect(html).toHaveClass(/lenis-smooth/);
-    await expect(html).not.toHaveClass(/lenis-scrolling/, { timeout: 10000 });
-    const restingTop = () =>
-      page.evaluate(() =>
-        Math.round(document.getElementById("businesses")!.getBoundingClientRect().top),
+    // Only the wheel is eased. A glide lasts most of a second and writes
+    // the page's position on every frame, so anything else that moves the
+    // page part-way through one must win, as it would in a plain browser.
+    const atFoot = () =>
+      page.evaluate(
+        () => document.documentElement.scrollHeight - window.innerHeight - window.scrollY,
       );
-    await expect.poll(restingTop, { timeout: 10000 }).toBe(96);
-    await expect(page).toHaveURL(/#businesses$/);
-    const glide = await recorded();
-    const end = await page.evaluate(() => window.scrollY);
-    expect(new Set(glide.filter((y) => y > 110 && y < end - 10)).size).toBeGreaterThanOrEqual(3);
-    for (let i = 1; i < glide.length; i++)
-      expect(glide[i]!).toBeGreaterThanOrEqual(glide[i - 1]! - 1);
+    const midGlide = async (from: number) => {
+      await page.evaluate((top) => window.scrollTo(0, top), from);
+      await expect(html).not.toHaveClass(/lenis-scrolling/, { timeout: 10000 });
+      await page.mouse.move(720, 450);
+      await page.mouse.wheel(0, 300);
+      await expect(html).toHaveClass(/lenis-smooth/);
+    };
 
-    // The keyboard is left to the browser, and the page still answers it.
+    // A key: End goes to the foot of the page.
+    await midGlide(0);
     await page.keyboard.press("End");
+    await expect.poll(atFoot, { timeout: 8000 }).toBeLessThanOrEqual(2);
+
+    // Focus: Shift+Tab from the top goes to the last link on the page, and
+    // the page follows it there instead of leaving it off screen.
+    await page.reload();
+    await expect(html).toHaveClass(/(^|\s)lenis(\s|$)/);
+    await midGlide(0);
+    await page.keyboard.press("Shift+Tab");
     await expect
       .poll(
         () =>
-          page.evaluate(
-            () => document.documentElement.scrollHeight - window.innerHeight - window.scrollY,
-          ),
+          page.evaluate(() => {
+            const box = document.activeElement!.getBoundingClientRect();
+            return box.top >= 0 && box.bottom <= window.innerHeight;
+          }),
         { timeout: 8000 },
       )
-      .toBeLessThanOrEqual(2);
+      .toBe(true);
+    expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(1000);
+
+    // The site's own control: Back to top goes to the top.
+    await midGlide(1500);
+    await page.getByRole("button", { name: "Back to top" }).click();
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 8000 }).toBe(0);
+
+    // A link to a section of this page lands under the section's scroll
+    // margin and moves the address, exactly as it does without the easing,
+    // and stays there: no glide is left to pull the page back. Followed
+    // from the keyboard here, because the hero is moving under the pointer.
+    const topOf = (id: string) =>
+      page.evaluate(
+        (section) => Math.round(document.getElementById(section)!.getBoundingClientRect().top),
+        id,
+      );
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.locator('main a[href="/#businesses"]').first().focus();
+    await midGlide(0);
+    await page.keyboard.press("Enter");
+    await expect.poll(() => topOf("businesses"), { timeout: 10000 }).toBe(96);
+    await expect(page).toHaveURL(/#businesses$/);
+    await page.waitForTimeout(1000);
+    expect(await topOf("businesses")).toBe(96);
+
+    // The section index, pinned beside the page on a wide screen, pressed
+    // with the mouse part-way through a glide.
+    await page.setViewportSize({ width: 1760, height: 950 });
+    await midGlide(0);
+    await page.locator('[data-scene-rail] a[href="#home-direction"]').click();
+    await expect.poll(() => topOf("home-direction"), { timeout: 10000 }).toBe(96);
+    await expect(page).toHaveURL(/#home-direction$/);
+    await page.waitForTimeout(1000);
+    expect(await topOf("home-direction")).toBe(96);
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // After all of that the wheel is still eased.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(html).not.toHaveClass(/lenis-scrolling/, { timeout: 10000 });
+    await page.mouse.move(720, 450);
+    await record();
+    await page.mouse.wheel(0, 100);
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 8000 }).toBe(100);
+    expect(new Set((await recorded()).filter((y) => y > 2 && y < 98)).size).toBeGreaterThanOrEqual(
+      3,
+    );
 
     // Switching the scene off hands the wheel back to the browser.
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -666,6 +718,7 @@ test.describe("LifeSupply public site", () => {
       "native",
     );
     await expect(page.locator("html")).not.toHaveClass(/lenis/);
+    expect(await page.evaluate(() => "lenisVersion" in window)).toBe(false);
     // Reveal animations collapse too: a section far below the fold is fully
     // opaque without scrolling to it. The nearest ancestor carrying an inline
     // style is the motion wrapper; with reduced motion there is none.
