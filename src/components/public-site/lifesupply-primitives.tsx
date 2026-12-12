@@ -249,7 +249,7 @@ export function PublicHero({
               // backing is dropped.
               <div
                 data-hero-label
-                className="inline-block bg-black/90 px-2.5 py-1.5 lg:bg-transparent lg:p-0"
+                className="w-fit bg-black/90 px-2.5 py-1.5 lg:bg-transparent lg:p-0"
               >
                 <Eyebrow tone="onDark">{eyebrow}</Eyebrow>
               </div>

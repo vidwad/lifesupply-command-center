@@ -281,7 +281,7 @@
   }
 
   /* Phones and tablets: a lighter grade, so the scene reads on a small screen. */
-  @media (max-width: 1023px) {
+  @media (width < 64rem) {
     .lsh-home-scene-grade {
       background:
         radial-gradient(ellipse 120% 90% at 50% 40%, transparent 50%, rgba(0, 0, 0, 0.4) 100%),

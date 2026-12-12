@@ -15,6 +15,14 @@
  * exposure of the original is kept without asking the browser for a blend
  * mode on every frame (2026-12-12; the first version used the blend).
  *
+ * The method is exact; these files are not pixel-for-pixel the first
+ * version's. When they were re-encoded the black point of each picture was
+ * lifted by about ten levels of 255, so the faint grain in its dark areas
+ * became fully transparent, and the plates went from 2400 to 1920 wide. The
+ * stage as a whole measures about three levels darker on average (under one
+ * per cent of the range, eleven at the 99th percentile), with no fringe,
+ * halo or banding found on review.
+ *
  * All three are decorative. The scene is hidden from assistive technology,
  * carries no copy, and is never evidence of a LifeSupply premises, system,
  * employee or customer: the figure is a newly rendered face after the stock
@@ -61,7 +69,7 @@ export const HOME_SCENE = {
     height: 1080,
     kind: "light",
     provenance: provenance(
-      "the data displays alone, with the one legible word in them softened, then stored at 1920×1080 as white with the picture as its alpha channel (AVIF, with a 1280×720 WebP fallback)",
+      "the data displays alone, with the one legible word in them softened, then stored at 1920×1080, with its black point lifted by about ten levels, as white with the picture as its alpha channel (AVIF, with a 1280×720 WebP fallback)",
     ),
   },
   near: {
@@ -73,7 +81,7 @@ export const HOME_SCENE = {
     height: 1080,
     kind: "light",
     provenance: provenance(
-      "the figure alone, everything outside her outline masked out, then stored at 1920×1080 as white with the picture as its alpha channel (AVIF, with a 1280×720 WebP fallback)",
+      "the figure alone, everything outside her outline masked out, then stored at 1920×1080, with its black point lifted by about ten levels, as white with the picture as its alpha channel (AVIF, with a 1280×720 WebP fallback)",
     ),
   },
 } as const satisfies Record<string, HomeSceneLayer>;

@@ -42,8 +42,8 @@ import {
  * Where the browser can drive an animation from the scroll position itself,
  * the stylesheet moves the plates (globals.css, `lsh-scene-*`), on the
  * compositor and in step with the page; elsewhere script applies the same
- * figures. Neither plate uses a blend mode: the two upper ones are white
- * with the picture in their alpha channel (home-scene.ts).
+ * figures. No plate uses a blend mode: the two upper ones are white with
+ * the picture in their alpha channel (home-scene.ts).
  *
  * Nothing here is content. The stage is hidden from assistive technology and
  * takes no pointer events; every word on the page is ordinary HTML above it.
@@ -180,6 +180,9 @@ function ScenePlate({
       className="absolute inset-[-6%]"
     >
       <motion.div
+        // Keyed on who is writing: when script stops (the visitor's switch),
+        // the element is made afresh, so nothing script last wrote stays on it.
+        key={active && driver === "script" ? "scripted" : "plain"}
         aria-hidden="true"
         data-scene-layer={layer}
         style={active && driver === "script" ? { scale, x, y, opacity } : undefined}
@@ -302,12 +305,14 @@ export function HomeParallax({
             />
           ))}
           <motion.span
+            key={scripted ? "glow-scripted" : "glow-plain"}
             data-scene-glow
             className="lsh-home-scene-glow absolute inset-0"
             style={scripted ? { opacity: glow } : undefined}
           />
           <span className="lsh-home-scene-grade absolute inset-0" />
           <motion.span
+            key={scripted ? "veil-scripted" : "veil-plain"}
             data-scene-veil
             className="lsh-home-scene-veil absolute inset-0 bg-black"
             style={scripted ? { opacity: veil } : undefined}

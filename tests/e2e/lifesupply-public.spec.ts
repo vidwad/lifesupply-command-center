@@ -498,16 +498,24 @@ test.describe("LifeSupply public site", () => {
     await expect
       .poll(async () => (await scaleOf("mid")) - (await scaleOf("far")), { timeout: 8000 })
       .toBeGreaterThan(0.05);
+    // Switched off part-way down the page, nothing script last wrote stays
+    // behind: every plate is back in place at full strength, and the veil
+    // and glow hold their still values.
     const toggle = page.getByRole("button", { name: /Background motion/ });
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await toggle.click();
+    await toggle.evaluate((el) => (el as HTMLButtonElement).click());
     await expect(root).toHaveAttribute("data-scene-motion", "off");
-    for (const layer of ["far", "mid", "near"])
-      expect(
-        await page
-          .locator(`[data-scene-layer="${layer}"]`)
-          .evaluate((el) => getComputedStyle(el).transform),
-      ).toBe("none");
+    for (const layer of ["far", "mid", "near"]) {
+      const plate = page.locator(`[data-scene-layer="${layer}"]`);
+      expect(await plate.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
+      expect(await plate.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+      expect(await plate.getAttribute("style")).toBeNull();
+    }
+    expect(
+      await page.locator("[data-scene-veil]").evaluate((el) => getComputedStyle(el).opacity),
+    ).toBe("0.2");
+    expect(
+      await page.locator("[data-scene-glow]").evaluate((el) => getComputedStyle(el).opacity),
+    ).toBe("0.6");
   });
 
   test("keeps the home scene inside the viewport at phone width", async ({ page }) => {
