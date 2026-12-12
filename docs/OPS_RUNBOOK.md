@@ -919,6 +919,8 @@ Use after a migration adds a column to a large table, or when `EXPLAIN` shows ro
 - `pnpm db:analyze --table orders` is a dry run: it prints when the table was last analysed and how many row changes it has seen since.
 - `pnpm db:analyze --table orders --apply --i-understand-this-writes-to-production` runs `ANALYZE` on that table and prints the state again. It changes no row, does not block reads or writes, and is not a vacuum.
 - Tables allowed: `orders`, `order_items`, `customers`, `products`.
-- Run it as a Render one-off job, on the owner's instruction, outside the nightly window. Render runs a job's command without a shell, so a piped command such as `echo ... | prisma db execute --stdin` prints its text and reports success without running anything: use this command.
+- Run it as a Render one-off job, on the owner's instruction, for the table the owner named, outside the nightly window (06:30 to 09:30 UTC), and only after the merge that carries the script is live on the web service. Do not run it while a deploy whose migration touches the same table is in progress.
+- Run the dry run first. If its "automatic" time is later than the migration, autoanalyze has already done the work and the apply is unnecessary.
+- An applied run exits with an error unless the table's last-analysed time moved forward: the database answers `ANALYZE` with success even when it skipped the table. Expect seconds to tens of seconds, longer if a sync is running. Render runs a job's command without a shell, so a piped command such as `echo ... | prisma db execute --stdin` prints its text and reports success without running anything: use this command.
 - Afterwards, re-run the `EXPLAIN (ANALYZE, BUFFERS)` that showed the problem and record the result in docs/44.
 

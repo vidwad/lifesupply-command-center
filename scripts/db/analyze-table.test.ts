@@ -7,6 +7,7 @@ import {
   ANALYZABLE_TABLES,
   PRODUCTION_ACK,
   analyzeStatement,
+  analyzeTookEffect,
   formatState,
   isProductionEnvironment,
   parseArgs,
@@ -66,6 +67,19 @@ describe("db:analyze", () => {
     );
   });
 
+  it("counts a run only when the database's own last-analysed time moved forward", () => {
+    const at = (iso: string) => ({ last_analyze: new Date(iso) });
+    // Never analysed before, analysed now.
+    expect(analyzeTookEffect({ last_analyze: null }, at("2026-12-12T03:30:00Z"))).toBe(true);
+    expect(analyzeTookEffect(null, at("2026-12-12T03:30:00Z"))).toBe(true);
+    // Analysed before, and again now.
+    expect(analyzeTookEffect(at("2026-12-12T03:00:00Z"), at("2026-12-12T03:30:00Z"))).toBe(true);
+    // The statement returned but the database skipped the table.
+    expect(analyzeTookEffect({ last_analyze: null }, { last_analyze: null })).toBe(false);
+    expect(analyzeTookEffect(at("2026-12-12T03:00:00Z"), at("2026-12-12T03:00:00Z"))).toBe(false);
+    expect(analyzeTookEffect(at("2026-12-12T03:00:00Z"), null)).toBe(false);
+  });
+
   it("sends nothing but the statistics read and ANALYZE", () => {
     const source = readFileSync(join(__dirname, "analyze-table.ts"), "utf8").replace(
       /\/\*[\s\S]*?\*\/|\/\/.*$/gm,
@@ -73,7 +87,14 @@ describe("db:analyze", () => {
     );
     expect(source.match(/\$executeRawUnsafe\(/g)).toHaveLength(1);
     expect(source).toContain("$executeRawUnsafe(analyzeStatement(parsed.table))");
-    expect(source).not.toMatch(/\b(VACUUM|DELETE|UPDATE|INSERT|DROP|TRUNCATE|ALTER|REINDEX)\b/);
+    expect(source).not.toMatch(/\$queryRawUnsafe|\$executeRaw`/);
+    expect(source).not.toMatch(
+      /\b(VACUUM|DELETE|UPDATE|INSERT|DROP|TRUNCATE|ALTER|REINDEX)\b(?! \w+ since)/i,
+    );
+    // The apply path reports success only after the effect is confirmed.
+    expect(source.indexOf("analyzeTookEffect(before, after)")).toBeLessThan(
+      source.indexOf("`Analysed ${parsed.table}"),
+    );
     expect(source).not.toMatch(/prisma\.\w+\.(create|update|delete|upsert)/);
   });
 });

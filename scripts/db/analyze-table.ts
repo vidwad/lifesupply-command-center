@@ -104,6 +104,21 @@ export function formatState(label: string, table: string, row: StatsRow | null):
   );
 }
 
+/**
+ * Pure: whether the table's manual-analyse time moved forward. Postgres
+ * answers `ANALYZE` with success even when it skipped the table (a role that
+ * does not own it gets a warning, not an error), so the statement returning
+ * is not evidence. Both times are the database's own, never this machine's.
+ */
+export function analyzeTookEffect(
+  before: Pick<StatsRow, "last_analyze"> | null,
+  after: Pick<StatsRow, "last_analyze"> | null,
+): boolean {
+  if (!after?.last_analyze) return false;
+  if (!before?.last_analyze) return true;
+  return after.last_analyze.getTime() > before.last_analyze.getTime();
+}
+
 async function main() {
   const parsed = parseArgs(process.argv.slice(2));
   if ("error" in parsed) {
@@ -123,15 +138,26 @@ async function main() {
       ? `APPLY: refreshing planner statistics for ${parsed.table}. No row changes.`
       : `DRY RUN: reading the statistics state of ${parsed.table}; nothing is run.`,
   );
-  console.log(formatState("Before", parsed.table, await readState(parsed.table)));
+  const before = await readState(parsed.table);
+  console.log(formatState("Before", parsed.table, before));
   if (!parsed.apply) {
     console.log("Dry run complete. Re-run with --apply to analyse the table.");
     return;
   }
   const started = Date.now();
   await prisma.$executeRawUnsafe(analyzeStatement(parsed.table));
-  console.log(`Analysed ${parsed.table} in ${Date.now() - started} ms.`);
-  console.log(formatState("After", parsed.table, await readState(parsed.table)));
+  const elapsed = Date.now() - started;
+  const after = await readState(parsed.table);
+  console.log(formatState("After", parsed.table, after));
+  if (!analyzeTookEffect(before, after)) {
+    console.error(
+      `FAILED: the statement returned after ${elapsed} ms but ${parsed.table}'s last-analysed time did not move. ` +
+        "The database skipped it (the role may not own the table). Nothing changed.",
+    );
+    process.exitCode = 1;
+    return;
+  }
+  console.log(`Analysed ${parsed.table} in ${elapsed} ms.`);
 }
 
 // Only run when executed directly, so the test can import the pure helpers.
