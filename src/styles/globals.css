@@ -264,6 +264,63 @@
     background: radial-gradient(ellipse at 95% 0%, rgba(222, 0, 0, 0.14), transparent 65%);
   }
 
+  /*
+   * The homepage scene (home-parallax.tsx, 2026-12-11). The grade keeps the
+   * three plates one picture: a vignette, a floor of black for the copy that
+   * scrolls over it, and brand red arriving from the lower left.
+   */
+  .lsh-home-scene-grade {
+    background:
+      radial-gradient(ellipse 120% 90% at 50% 40%, transparent 45%, rgba(0, 0, 0, 0.5) 100%),
+      linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.3) 0%,
+        rgba(0, 0, 0, 0.04) 34%,
+        rgba(0, 0, 0, 0.4) 100%
+      );
+  }
+
+  .lsh-home-scene-glow {
+    background:
+      radial-gradient(ellipse 55% 60% at 0% 100%, rgba(222, 0, 0, 0.3), transparent 70%),
+      radial-gradient(ellipse 35% 40% at 100% 0%, rgba(222, 0, 0, 0.12), transparent 70%);
+    mix-blend-mode: screen;
+    opacity: 0.6;
+  }
+
+  /* A section drawn as a sheet of dark glass over the scene. */
+  .lsh-scene-sheet {
+    background-color: rgba(8, 8, 8, 0.72);
+  }
+
+  /* Long copy and photographs: a denser sheet, so nothing behind competes. */
+  .lsh-scene-sheet-deep {
+    background-color: rgba(8, 8, 8, 0.86);
+  }
+
+  /* A section with no sheet: only a scrim, densest where its copy starts. */
+  .lsh-scene-open {
+    background-image: linear-gradient(
+      100deg,
+      rgba(0, 0, 0, 0.86) 0%,
+      rgba(0, 0, 0, 0.76) 55%,
+      rgba(0, 0, 0, 0.68) 100%
+    );
+  }
+
+  @media (min-width: 1024px) {
+    @supports (backdrop-filter: blur(1px)) {
+      .lsh-scene-sheet {
+        background-color: rgba(8, 8, 8, 0.6);
+        backdrop-filter: blur(14px) saturate(1.1);
+      }
+
+      .lsh-scene-sheet-deep {
+        background-color: rgba(8, 8, 8, 0.8);
+      }
+    }
+  }
+
   .lsh-proof-item {
     position: relative;
   }

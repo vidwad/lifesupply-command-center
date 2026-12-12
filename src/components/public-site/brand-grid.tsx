@@ -19,8 +19,17 @@ import {
  * link is the brand's verified canonical URL, opened in a new tab because
  * it is a separate site with its own accounts and checkout.
  */
-export function BrandGrid({ compact = false }: { compact?: boolean }) {
+export function BrandGrid({
+  compact = false,
+  tone = "onLight",
+}: {
+  compact?: boolean;
+  /** `onDark` sets the card text for a dark ground (homepage scene, 2026-12-11). */
+  tone?: "onLight" | "onDark";
+}) {
   const products = getGraphic("balkowitschProducts");
+  const dark = tone === "onDark";
+  const accent = dark ? "text-[var(--lsh-red-on-ink)]" : "text-[var(--lsh-brand-red)]";
   return (
     <Stagger className="grid gap-x-8 gap-y-12 sm:grid-cols-2 xl:grid-cols-4">
       {OPERATING_BRANDS.map((record) => (
@@ -61,9 +70,7 @@ export function BrandGrid({ compact = false }: { compact?: boolean }) {
               aria-hidden="true"
               className="mt-0 block h-0.5 w-full origin-left scale-x-0 bg-[var(--lsh-brand-red)] transition-transform duration-200 ease-out group-hover:scale-x-100 motion-reduce:transition-none"
             />
-            <p className="lsh-display mt-5 text-sm text-[var(--lsh-brand-red)]">
-              {brandCardDescriptor(record)}
-            </p>
+            <p className={`lsh-display mt-5 text-sm ${accent}`}>{brandCardDescriptor(record)}</p>
             {record.asset ? (
               <Image
                 src={record.asset.src}
@@ -74,14 +81,22 @@ export function BrandGrid({ compact = false }: { compact?: boolean }) {
                 className="mt-3 h-8 w-auto"
               />
             ) : (
-              <h3 className="lsh-display mt-3 text-2xl leading-none text-[var(--lsh-charcoal)]">
+              <h3
+                className={`lsh-display mt-3 text-2xl leading-none ${
+                  dark ? "text-white" : "text-[var(--lsh-charcoal)]"
+                }`}
+              >
                 {record.name}
               </h3>
             )}
-            <p className="mt-3 text-sm leading-6 text-[var(--lsh-muted)]">
+            <p
+              className={`mt-3 text-sm leading-6 ${dark ? "text-white/75" : "text-[var(--lsh-muted)]"}`}
+            >
               {record.card ? record.card.summary : record.purpose}
             </p>
-            <span className="lsh-action mt-auto inline-flex items-center gap-2 pt-5 text-sm text-[var(--lsh-brand-red)]">
+            <span
+              className={`lsh-action mt-auto inline-flex items-center gap-2 pt-5 text-sm ${accent}`}
+            >
               {record.card ? record.card.cta : `Visit ${record.name}`}{" "}
               <ExternalLink
                 size={15}

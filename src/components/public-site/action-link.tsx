@@ -12,6 +12,9 @@ const VARIANTS = {
   onDark: `${BASE} border border-white/45 text-white hover:border-white hover:bg-white hover:text-black`,
   onLight: `${BASE} border border-[var(--lsh-rule-strong)] text-[var(--lsh-charcoal)] hover:border-black hover:bg-black hover:text-white`,
   text: "lsh-action inline-flex items-center gap-2 text-sm text-[var(--lsh-brand-red)] transition-colors hover:text-[var(--lsh-red-hover)]",
+  /** The text action on a dark ground, in the red that passes AA there. */
+  textOnDark:
+    "lsh-action inline-flex items-center gap-2 text-sm text-[var(--lsh-red-on-ink)] transition-colors hover:text-white",
 } as const;
 
 /**

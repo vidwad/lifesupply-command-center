@@ -102,6 +102,8 @@ export function PublicHero({
   status,
   aside,
   treatment = "default",
+  ground = "ink",
+  footer,
 }: {
   eyebrow: string;
   title: string;
@@ -130,7 +132,18 @@ export function PublicHero({
   aside?: React.ReactNode;
   /** Editorial media occupies its own column, never behind the text. */
   treatment?: "default" | "editorial";
+  /**
+   * `scene` leaves the hero's own ground transparent and makes it nearly a
+   * viewport tall, for the homepage, whose photograph is a pinned scene
+   * behind the whole page rather than a layer inside the hero (product
+   * owner, 2026-12-11). The left-heavy scrim is kept, so the copy has the
+   * same contrast it had over the photograph.
+   */
+  ground?: "ink" | "scene";
+  /** A small control set at the foot of the hero, such as the motion switch. */
+  footer?: React.ReactNode;
 }) {
+  const onScene = ground === "scene";
   const isHome = size === "home";
   if (treatment === "editorial") {
     return (
@@ -166,9 +179,16 @@ export function PublicHero({
   return (
     <section
       data-public-hero
-      className={`relative overflow-hidden bg-[var(--lsh-ink)] px-5 text-white lg:px-8 ${
-        isHome ? "pb-16 pt-12 lg:pb-20 lg:pt-16" : "py-10 sm:py-14 lg:py-20"
-      } ${media ? "flex items-center lg:min-h-[28rem]" : ""}`}
+      data-hero-ground={onScene ? "scene" : undefined}
+      className={`relative overflow-hidden px-5 text-white lg:px-8 ${
+        onScene ? "bg-transparent" : "bg-[var(--lsh-ink)]"
+      } ${isHome ? "pb-16 pt-12 lg:pb-20 lg:pt-16" : "py-10 sm:py-14 lg:py-20"} ${
+        onScene
+          ? "flex min-h-[calc(100svh-4.5rem)] items-center"
+          : media
+            ? "flex items-center lg:min-h-[28rem]"
+            : ""
+      }`}
     >
       {media}
       {/*
@@ -180,7 +200,7 @@ export function PublicHero({
        */}
       <div
         className={`absolute inset-0 ${
-          media
+          media || onScene
             ? scrim === "light"
               ? "[background-image:linear-gradient(105deg,rgba(0,0,0,0.88)_0%,rgba(0,0,0,0.62)_45%,rgba(0,0,0,0.3)_100%)]"
               : "[background-image:linear-gradient(105deg,rgba(0,0,0,0.92)_0%,rgba(0,0,0,0.8)_45%,rgba(0,0,0,0.55)_100%)]"
@@ -260,6 +280,9 @@ export function PublicHero({
           ) : null}
         </div>
       </div>
+      {footer ? (
+        <div className="absolute bottom-3 right-5 z-10 lg:bottom-5 lg:right-8">{footer}</div>
+      ) : null}
     </section>
   );
 }
