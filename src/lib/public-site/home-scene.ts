@@ -19,7 +19,7 @@
  * version's. When they were re-encoded the black point of each picture was
  * lifted by about ten levels of 255, so the faint grain in its dark areas
  * became fully transparent, and the plates went from 2400 to 1920 wide. The
- * stage as a whole measures about three levels darker on average (under one
+ * stage as a whole measures about three levels darker on average (about one
  * per cent of the range, eleven at the 99th percentile), with no fringe,
  * halo or banding found on review.
  *
