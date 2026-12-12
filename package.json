@@ -34,6 +34,7 @@
     "orders:backfill-channel": "tsx scripts/data-quality/backfill-order-channel.ts",
     "orders:survey-unreturned": "tsx scripts/data-quality/survey-unreturned-orders.ts",
     "orders:retire-unreturned": "tsx scripts/data-quality/retire-unreturned-orders.ts",
+    "db:analyze": "tsx scripts/db/analyze-table.ts",
     "sync:dispatch": "tsx scripts/data-quality/dispatch-bigcommerce.ts",
     "ai:live-voice": "tsx scripts/ai/set-live-voice.ts",
     "catalog:restore-studio-listing": "tsx scripts/catalog/restore-studio-listing.ts",
