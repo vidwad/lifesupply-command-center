@@ -194,6 +194,8 @@ What the 705 rows are (DAT-01t survey, December 11, 2026, read-only, job 16:00 t
 
 Lifetime customers now match within 0.1% for both stores: LifeSupply.ca 77,611 / 77,616 and WellmartMedical.com 1,412 / 1,413. The relink (`pnpm orders:relink-customers`, dry run of December 11) found no order left to link. The full order walk had already linked every order whose customer exists. It left 44 registered orders whose account is no longer in the store and 69 guest orders without an email.
 
+DAT-POL-9 was decided on December 11, 2026 (retire) and the 705 orders were retired on December 12 (DAT-01q, PR #335; one-off jobs recorded in DAT-01.md). Each was read again from its own store in the same run and answered 404, after a known order on the same store answered with its stored creation time. The rows keep their items and customer links, leave every order figure, and return if the store ever lists them again. Live BigCommerce order rows (LifeSupply.ca 95,726, WellmartMedical.com 1,184) equal the store-side lifetime order counts of the December 11 08:44 UTC reconciliation above; the next reconciliation run confirms it. The store-level lifetime recompute changed the figures of 137 customers (WellmartMedical.com 134, LifeSupply.ca 3) of the 374 the retired orders link to; WellmartMedical.com's lifetime sale orders drop by 150 and LifeSupply.ca's by 4. Month-level figures for the reconciled months are unchanged.
+
 ---
 
 ## 9. Relationship to Phase 11

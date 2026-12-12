@@ -195,6 +195,19 @@ Both are one cold load per store per half hour on a page read occasionally; the 
 index from DAT-01g now serves the store filter. A `(storeId, orderDate)` index would remove the
 `BitmapAnd` and the customer lookups could become a hash join; both are open items below.
 
+### Orders `deletedAt` (DAT-01q, December 12, 2026)
+
+Production `EXPLAIN (ANALYZE, BUFFERS)`, cold, after the migration and the retirement run:
+
+| Query | Before (no filter) | After (`"deletedAt" IS NULL`) |
+| --- | --- | --- |
+| Count of all orders (orders page header) | 2.6 s, index-only scan on `orders_exceptionStatus_idx`, 65,091 heap fetches | 5.6 s, sequential scan, 31,628 pages |
+| Count of active statuses (operations, dashboard) | 3.9 s, index-only scan on `orders_status_idx`, 57,270 heap fetches | 5.5 s, sequential scan |
+| Default orders list, 50 newest | not measured | 0.15 ms, backward scan of `orders_orderDate_idx` with a residual filter |
+| Count of order items joined to live orders (sales readiness) | not measured | 24.7 s: nested loop over 96,922 orders, because the planner estimates 484 live rows |
+
+The list keeps its index. The counts lose their index-only scans, but those scans already fetched most rows from the heap because the visibility map is stale (the `VACUUM` item below), so they cost about 2.2 times (all orders) and 1.4 times (active statuses) as much. The join is the real regression: the new column has no statistics until the table is analysed, so the planner treats `"deletedAt" IS NULL` as selective. Running `ANALYZE orders` (statistics only, no vacuum) or the next autoanalyze (`n_mod_since_analyze` 8,351 of about 9,700 needed on December 12) corrects the estimate; re-measure the join afterwards.
+
 ## 6. Open items
 
 | Item | Measured | Note |
@@ -202,6 +215,7 @@ index from DAT-01g now serves the store filter. A `(storeId, orderDate)` index w
 | `/orders` list | 13,528 ms (`?_rsc`, November 5, 20:56 UTC) | Its count and aggregates scan the orders and order-items heaps; the same treatment as the lists above |
 | Product detail page | 8,755 ms (one prefetch, November 5, 23:23 UTC) | Not yet examined; it was prefetched from the products list while the customers page loaded |
 | `VACUUM (ANALYZE) orders` | 5,208 heap fetches on the open-order count | Owner's decision; see §5 |
+| `ANALYZE orders` after the `deletedAt` migration | Planner estimates 484 live orders of 96,922; an orders-to-items join takes 24.7 s on a nested loop | Owner's decision, or wait for autoanalyze; see §5, DAT-01q |
 | Trigram index for customer search | about 1 s per search | Needs `pg_trgm` and a migration |
 | Postgres plan | a tenth of a core, 64 MB of cache | Owner's billing decision; every figure above moves with it |
 | `(storeId, orderDate)` index on orders | 3.6 s and 4.0 s cold on the cohort queries, 3.7 s on the candidate-queue pool, 81 ms on the pack's month pass | Added by migration `20261210130000_orders_store_date_index` (DAT-01h, December 10, 2026) and live on production at 04:39 UTC. Re-measured alone after the deploy: the cohort customers query runs an Index Scan on the new index (no `BitmapAnd`) in **3.2 s** cold, from 3.6 s; the candidate-queue pool reads the new index too. The remaining cost is heap reads: 5,782 pages read from disk for 9,071 index hits, a 1.5 kB-wide heap against 64 MB of cache. Warm runs are faster; a narrower heap, more cache (plan) or `VACUUM` are the owner's calls (§6). Two of these queries run at once take 5–6 s each, so the 30-minute caches and the one-at-a-time rule stay |
