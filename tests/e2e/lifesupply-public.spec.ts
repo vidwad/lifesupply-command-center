@@ -405,6 +405,18 @@ test.describe("LifeSupply public site", () => {
     await page.goto("/");
     const root = page.locator("[data-home-parallax]");
     await expect(root).toHaveAttribute("data-scene-motion", "on");
+    // This browser can run an animation from the scroll position, so the
+    // stylesheet moves the plates and script writes nothing on them.
+    await expect(root).toHaveAttribute("data-scene-driver", "css");
+    for (const layer of ["far", "mid", "near"]) {
+      const plate = page.locator(`[data-scene-layer="${layer}"]`);
+      expect(await plate.evaluate((el) => getComputedStyle(el).animationName)).toBe(
+        `lsh-scene-${layer}`,
+      );
+      expect(await plate.getAttribute("style")).toBeNull();
+      // No blend mode anywhere in the stage: the upper plates carry alpha.
+      expect(await plate.evaluate((el) => getComputedStyle(el).mixBlendMode)).toBe("normal");
+    }
     const scene = page.locator("[data-home-scene]");
     expect(await scene.evaluate((el) => getComputedStyle(el).position)).toBe("sticky");
     expect(await scene.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
@@ -453,6 +465,51 @@ test.describe("LifeSupply public site", () => {
     await expect(page.locator("[data-home-parallax]")).toHaveAttribute("data-scene-motion", "on");
   });
 
+  test("moves the home scene from script where the browser has no scroll timelines", async ({
+    page,
+  }) => {
+    // The same camera, applied by script: what a browser without view
+    // timelines gets. Only the script's own feature check is overridden.
+    await page.addInitScript(() => {
+      const supports = CSS.supports.bind(CSS);
+      CSS.supports = ((...args: [string, string?]) =>
+        String(args[0]).includes("animation-timeline")
+          ? false
+          : supports(...(args as [string]))) as typeof CSS.supports;
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    const root = page.locator("[data-home-parallax]");
+    await expect(root).toHaveAttribute("data-scene-motion", "on");
+    await expect(root).toHaveAttribute("data-scene-driver", "script");
+    const scaleOf = (layer: string) =>
+      page
+        .locator(`[data-scene-layer="${layer}"]`)
+        .evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+    expect(
+      await page
+        .locator('[data-scene-layer="near"]')
+        .evaluate((el) => getComputedStyle(el).animationName),
+    ).toBe("none");
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.5));
+    await expect
+      .poll(async () => (await scaleOf("near")) - (await scaleOf("mid")), { timeout: 8000 })
+      .toBeGreaterThan(0.01);
+    await expect
+      .poll(async () => (await scaleOf("mid")) - (await scaleOf("far")), { timeout: 8000 })
+      .toBeGreaterThan(0.05);
+    const toggle = page.getByRole("button", { name: /Background motion/ });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await toggle.click();
+    await expect(root).toHaveAttribute("data-scene-motion", "off");
+    for (const layer of ["far", "mid", "near"])
+      expect(
+        await page
+          .locator(`[data-scene-layer="${layer}"]`)
+          .evaluate((el) => getComputedStyle(el).transform),
+      ).toBe("none");
+  });
+
   test("keeps the home scene inside the viewport at phone width", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/");
@@ -462,6 +519,21 @@ test.describe("LifeSupply public site", () => {
       await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
     ).toBeLessThanOrEqual(0);
     await expect(page.locator("[data-scene-rail]")).toBeHidden();
+    // The stage covers the whole visible height while pinned, so no strip of
+    // bare ground shows beneath it.
+    const stage = await page
+      .locator("[data-home-scene]")
+      .evaluate((el) => el.getBoundingClientRect());
+    expect(Math.round(stage.top)).toBe(0);
+    expect(stage.height).toBeGreaterThanOrEqual(844);
+    // On a narrow screen the red label sits on its own backing, which is
+    // what lets the scrim over the rest of the hero be lighter there.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    expect(
+      await page
+        .locator("[data-hero-label]")
+        .evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).toBe("rgba(0, 0, 0, 0.9)");
   });
 
   test("keeps the dark hero photograph and content static under reduced motion", async ({

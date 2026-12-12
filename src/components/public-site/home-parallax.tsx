@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import { preload } from "react-dom";
 import {
   motion,
   useMotionValue,
@@ -20,7 +21,12 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import { HOME_SCENE, type HomeSceneLayerKey } from "@/lib/public-site/home-scene";
+import {
+  HOME_SCENE,
+  HOME_SCENE_CAMERA,
+  HOME_SCENE_STOPS,
+  type HomeSceneLayerKey,
+} from "@/lib/public-site/home-scene";
 
 /*
  * The homepage as one scene seen through three depths (product owner,
@@ -32,6 +38,12 @@ import { HOME_SCENE, type HomeSceneLayerKey } from "@/lib/public-site/home-scene
  * is moved by the page's scroll position at its own rate: the loft barely,
  * the displays more, the figure most. A fine pointer adds a few pixels of
  * the same separation. That difference in rate is the whole effect.
+ *
+ * Where the browser can drive an animation from the scroll position itself,
+ * the stylesheet moves the plates (globals.css, `lsh-scene-*`), on the
+ * compositor and in step with the page; elsewhere script applies the same
+ * figures. Neither plate uses a blend mode: the two upper ones are white
+ * with the picture in their alpha channel (home-scene.ts).
  *
  * Nothing here is content. The stage is hidden from assistive technology and
  * takes no pointer events; every word on the page is ordinary HTML above it.
@@ -99,38 +111,24 @@ const SceneMotionContext = createContext<SceneMotion>({
   toggle: () => {},
 });
 
-/**
- * How each plate travels over the length of the page. `scale` and the two
- * offsets (percent of the plate) are read at five evenly spaced points of
- * the scroll; `pointer` is the most a fine pointer can add, in pixels.
+const STOPS = [...HOME_SCENE_STOPS];
+
+/*
+ * Who moves the plates. Where the browser can run an animation from the
+ * scroll position itself (a view timeline), the stylesheet does it: the
+ * plates then move on the compositor in step with the page, with no script
+ * between a scroll and a frame. Elsewhere the same figures are applied from
+ * script, as the first version did everywhere.
  */
-const STOPS = [0, 0.25, 0.5, 0.75, 1];
-const CAMERA: Record<
-  HomeSceneLayerKey,
-  { scale: number[]; x: number[]; y: number[]; opacity: number[]; pointer: number }
-> = {
-  far: {
-    scale: [1, 1.06, 1.12, 1.18, 1.24],
-    x: [0, 0, 0, 0, 0],
-    y: [0, -1.5, -3, -4, -5],
-    opacity: [1, 1, 1, 1, 1],
-    pointer: 8,
-  },
-  mid: {
-    scale: [1, 1.1, 1.2, 1.3, 1.4],
-    x: [0, 5, 2, -4, -8],
-    y: [0, -4, -8, -11, -14],
-    opacity: [0.9, 1, 0.78, 0.62, 0.5],
-    pointer: 18,
-  },
-  near: {
-    scale: [1, 1.16, 1.34, 1.52, 1.7],
-    x: [0, 5, 10, 14, 18],
-    y: [0, -2, -4, -6, -8],
-    opacity: [1, 0.82, 0.56, 0.4, 0.3],
-    pointer: 34,
-  },
-};
+const SCROLL_TIMELINE_SUPPORT = "animation-timeline: view()";
+
+function useSceneDriver(): "css" | "script" {
+  return useSyncExternalStore(
+    () => () => {},
+    () => (typeof CSS !== "undefined" && CSS.supports(SCROLL_TIMELINE_SUPPORT) ? "css" : "script"),
+    () => "css",
+  );
+}
 
 /**
  * Where each plate's subject sits, so a portrait crop keeps it in frame. The
@@ -149,50 +147,77 @@ function ScenePlate({
   pointerX,
   pointerY,
   active,
+  driver,
 }: {
   layer: HomeSceneLayerKey;
   progress: MotionValue<number>;
   pointerX: MotionValue<number>;
   pointerY: MotionValue<number>;
   active: boolean;
+  driver: "css" | "script";
 }) {
   const plate = HOME_SCENE[layer];
-  const camera = CAMERA[layer];
-  const scale = useTransform(progress, STOPS, camera.scale);
-  const opacity = useTransform(progress, STOPS, camera.opacity);
-  const travelX = useTransform(progress, STOPS, camera.x);
-  const travelY = useTransform(progress, STOPS, camera.y);
-  const x = useTransform(
-    [travelX, pointerX],
-    ([travel, pointer]: number[]) =>
-      `calc(${travel!.toFixed(3)}% + ${(-pointer! * camera.pointer).toFixed(2)}px)`,
-  );
-  const y = useTransform(
-    [travelY, pointerY],
-    ([travel, pointer]: number[]) =>
-      `calc(${travel!.toFixed(3)}% + ${(-pointer! * camera.pointer * 0.6).toFixed(2)}px)`,
-  );
+  const camera = HOME_SCENE_CAMERA[layer];
+  // The plates of light are fetched with the page, as the interior is. The
+  // hint names AVIF, so a browser that cannot read it skips the hint.
+  if (plate.kind === "light") preload(plate.src, { as: "image", type: "image/avif" });
+  const scale = useTransform(progress, STOPS, [...camera.scale]);
+  const opacity = useTransform(progress, STOPS, [...camera.opacity]);
+  const travelX = useTransform(progress, STOPS, [...camera.x]);
+  const travelY = useTransform(progress, STOPS, [...camera.y]);
+  const x = useTransform(travelX, (travel) => `${travel.toFixed(3)}%`);
+  const y = useTransform(travelY, (travel) => `${travel.toFixed(3)}%`);
+  const nudgeX = useTransform(pointerX, (pointer) => -pointer * camera.pointer);
+  const nudgeY = useTransform(pointerY, (pointer) => -pointer * camera.pointer * 0.6);
   return (
+    // The outer box carries the pointer's few pixels; the inner one carries
+    // the scroll, from the stylesheet or from script. Kept apart so the two
+    // never write the same property.
     <motion.div
       aria-hidden="true"
-      data-scene-layer={layer}
-      style={active ? { scale, x, y, opacity } : undefined}
-      className={`absolute inset-[-6%] ${plate.blend === "screen" ? "mix-blend-screen" : ""} ${
-        active ? "will-change-transform" : ""
-      }`}
+      data-scene-nudge={layer}
+      style={active ? { x: nudgeX, y: nudgeY } : undefined}
+      className="absolute inset-[-6%]"
     >
-      <Image
-        src={plate.src}
-        alt=""
-        fill
-        // All three are in the first view on every screen, so none waits to
-        // be scrolled to. A lazy plate does not hold the load event, and a
-        // navigation that left before it finished could abort it mid-request.
-        priority
-        sizes="(min-width: 1024px) 112vw, 200vw"
-        className={`object-cover ${POSITION[layer]} ${layer === "far" ? "opacity-60" : ""}`}
-        draggable={false}
-      />
+      <motion.div
+        aria-hidden="true"
+        data-scene-layer={layer}
+        style={active && driver === "script" ? { scale, x, y, opacity } : undefined}
+        className={`absolute inset-0 ${active ? "will-change-transform" : ""}`}
+      >
+        {plate.kind === "base" ? (
+          <Image
+            src={plate.src}
+            alt=""
+            fill
+            // All three plates are in the first view on every screen, so none
+            // waits to be scrolled to.
+            priority
+            // On a narrow screen the interior sits at 60% under a scrim, so a
+            // viewport-wide file is enough; it is not sharpened for the crop.
+            sizes="(min-width: 1024px) 112vw, 100vw"
+            className={`object-cover ${POSITION[layer]} opacity-60`}
+            draggable={false}
+          />
+        ) : (
+          // A plate of light is served as its own file (home-scene.ts): AVIF,
+          // or the WebP fallback where AVIF is not understood.
+          <picture>
+            <source srcSet={plate.src} type="image/avif" />
+            {/* A plain element on purpose: the optimizer would re-encode this plate's alpha at four times the weight. */}
+            <img
+              src={plate.fallback.src}
+              width={plate.fallback.width}
+              height={plate.fallback.height}
+              alt=""
+              loading="eager"
+              decoding="async"
+              className={`absolute inset-0 h-full w-full object-cover ${POSITION[layer]}`}
+              draggable={false}
+            />
+          </picture>
+        )}
+      </motion.div>
     </motion.div>
   );
 }
@@ -215,6 +240,8 @@ export function HomeParallax({
   const toggle = useCallback(() => writeWanted(!readWanted()), []);
 
   const active = wanted && !prefersStill;
+  const driver = useSceneDriver();
+  const scripted = active && driver === "script";
   const context = useMemo<SceneMotion>(
     () => ({ wanted, active, available: !prefersStill, toggle }),
     [wanted, active, prefersStill, toggle],
@@ -252,12 +279,16 @@ export function HomeParallax({
         ref={ref}
         data-home-parallax
         data-scene-motion={active ? "on" : "off"}
+        data-scene-driver={driver}
         className="lsh-home-parallax relative isolate bg-[var(--lsh-ink)] text-white"
       >
         <div
           aria-hidden="true"
           data-home-scene
-          className="pointer-events-none sticky top-0 z-0 h-[100svh] overflow-hidden"
+          // The largest viewport height, not the smallest: on a phone the
+          // address bar slides away as the page scrolls, and a stage sized
+          // for the bar's presence would leave a strip uncovered below it.
+          className="pointer-events-none sticky top-0 z-0 h-[100lvh] overflow-hidden"
         >
           {(["far", "mid", "near"] as const).map((layer) => (
             <ScenePlate
@@ -267,27 +298,30 @@ export function HomeParallax({
               pointerX={pointerX}
               pointerY={pointerY}
               active={active}
+              driver={driver}
             />
           ))}
           <motion.span
+            data-scene-glow
             className="lsh-home-scene-glow absolute inset-0"
-            style={active ? { opacity: glow } : undefined}
+            style={scripted ? { opacity: glow } : undefined}
           />
           <span className="lsh-home-scene-grade absolute inset-0" />
           <motion.span
-            className="absolute inset-0 bg-black"
-            style={active ? { opacity: veil } : { opacity: 0.2 }}
+            data-scene-veil
+            className="lsh-home-scene-veil absolute inset-0 bg-black"
+            style={scripted ? { opacity: veil } : undefined}
           />
           {active ? (
             <motion.span
               data-scene-progress
               className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-[var(--lsh-brand-red)]"
-              style={{ scaleX: progress }}
+              style={scripted ? { scaleX: progress } : undefined}
             />
           ) : null}
         </div>
         {rail}
-        <div className="relative z-10 -mt-[100svh]">{children}</div>
+        <div className="relative z-10 -mt-[100lvh]">{children}</div>
       </div>
     </SceneMotionContext.Provider>
   );
@@ -375,7 +409,7 @@ export function SceneRail({ items }: { items: readonly SceneRailItem[] }) {
     <nav
       aria-label="On this page"
       data-scene-rail
-      className="pointer-events-none sticky top-0 z-20 -mt-[100svh] hidden h-[100svh] items-center justify-end pr-6 min-[1720px]:flex"
+      className="pointer-events-none sticky top-0 z-20 -mt-[100lvh] hidden h-[100lvh] items-center justify-end pr-6 min-[1720px]:flex"
     >
       <ol className="pointer-events-auto flex flex-col bg-black/75 px-3 py-1">
         {items.map((item, index) => {

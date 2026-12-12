@@ -202,9 +202,11 @@ export function PublicHero({
         className={`absolute inset-0 ${
           onScene
             ? // Over the pinned scene the copy can sit anywhere across a narrow
-              // screen, so the scrim there is even and dense; from 1024px the
-              // copy keeps to the left and the right side opens to the scene.
-              "[background-image:linear-gradient(180deg,rgba(0,0,0,0.88)_0%,rgba(0,0,0,0.88)_84%,rgba(0,0,0,0.6)_100%)] lg:[background-image:linear-gradient(105deg,rgba(0,0,0,0.9)_0%,rgba(0,0,0,0.82)_45%,rgba(0,0,0,0.3)_100%)]"
+              // screen, so the scrim there is even: at 0.72 a pure-white pixel
+              // of the scene comes through no lighter than rgb(72), which
+              // white copy clears with room. From 1024px the copy keeps to the
+              // left under a dense scrim and the right side opens to the scene.
+              "[background-image:linear-gradient(180deg,rgba(0,0,0,0.72)_0%,rgba(0,0,0,0.72)_80%,rgba(0,0,0,0.45)_100%)] lg:[background-image:linear-gradient(105deg,rgba(0,0,0,0.9)_0%,rgba(0,0,0,0.82)_45%,rgba(0,0,0,0.3)_100%)]"
             : media
               ? scrim === "light"
                 ? "[background-image:linear-gradient(105deg,rgba(0,0,0,0.88)_0%,rgba(0,0,0,0.62)_45%,rgba(0,0,0,0.3)_100%)]"
@@ -238,7 +240,22 @@ export function PublicHero({
            * staggered delays are decoration and collapse under reduced motion.
            */}
           <div className="lsh-enter">
-            <Eyebrow tone="onDark">{eyebrow}</Eyebrow>
+            {onScene ? (
+              // Below 1024px the hero's scrim is lighter, so more of the scene
+              // shows behind the headline (product owner, 2026-12-12). The red
+              // label is the one piece of hero copy that needs a near-black
+              // ground to hold 4.5:1, so there it gets a backing of its own.
+              // From 1024px the scrim is dense where the label sits and the
+              // backing is dropped.
+              <div
+                data-hero-label
+                className="inline-block bg-black/90 px-2.5 py-1.5 lg:bg-transparent lg:p-0"
+              >
+                <Eyebrow tone="onDark">{eyebrow}</Eyebrow>
+              </div>
+            ) : (
+              <Eyebrow tone="onDark">{eyebrow}</Eyebrow>
+            )}
           </div>
           {/* The single h1 for the route. */}
           <h1
