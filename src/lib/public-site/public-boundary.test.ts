@@ -530,6 +530,8 @@ describe("brand tokens", () => {
     const scene = stripComments(read(`${PUBLIC_DIR}/home-parallax.tsx`));
     expect(scene).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
     expect(stage.match(/<img\b[^>]*alt=""/g)).toHaveLength(3);
+    // None of the three is lazy: all are in the first view.
+    expect(stage).not.toMatch(/<img\b[^>]*loading="lazy"/);
     expect(stage).toContain('data-scene-motion="off"');
     expect(stage).not.toMatch(/data-scene-layer="[a-z]+"[^>]*style=/);
     expect(stage).not.toContain("data-scene-progress");

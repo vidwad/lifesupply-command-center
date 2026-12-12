@@ -185,7 +185,10 @@ function ScenePlate({
         src={plate.src}
         alt=""
         fill
-        priority={layer === "far"}
+        // All three are in the first view on every screen, so none waits to
+        // be scrolled to. A lazy plate does not hold the load event, and a
+        // navigation that left before it finished could abort it mid-request.
+        priority
         sizes="(min-width: 1024px) 112vw, 200vw"
         className={`object-cover ${POSITION[layer]} ${layer === "far" ? "opacity-60" : ""}`}
         draggable={false}
@@ -374,7 +377,7 @@ export function SceneRail({ items }: { items: readonly SceneRailItem[] }) {
       data-scene-rail
       className="pointer-events-none sticky top-0 z-20 -mt-[100svh] hidden h-[100svh] items-center justify-end pr-6 min-[1720px]:flex"
     >
-      <ol className="pointer-events-auto flex flex-col gap-1">
+      <ol className="pointer-events-auto flex flex-col bg-black/75 px-3 py-1">
         {items.map((item, index) => {
           const isCurrent = item.id === current;
           return (
@@ -382,7 +385,7 @@ export function SceneRail({ items }: { items: readonly SceneRailItem[] }) {
               <a
                 href={`#${item.id}`}
                 aria-current={isCurrent ? "location" : undefined}
-                className="group flex min-h-11 items-center justify-end gap-3 bg-black/75 px-3"
+                className="group flex min-h-11 items-center justify-end gap-3"
               >
                 <span
                   className={`lsh-display text-[11px] transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none ${
