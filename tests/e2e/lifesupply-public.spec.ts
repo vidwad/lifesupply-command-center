@@ -127,7 +127,7 @@ test.describe("LifeSupply public site", () => {
     await expect.poll(async () => (await header.boundingBox())?.y ?? -1, { timeout: 8000 }).toBe(0);
   });
 
-  test("retains the original dark photograph-backed hero, decoded without footage", async ({
+  test("draws the home hero over the pinned three-plate scene, decoded without footage", async ({
     page,
   }) => {
     await page.goto("/");
@@ -136,7 +136,29 @@ test.describe("LifeSupply public site", () => {
     await expect(hero).toHaveCount(1);
     await expect(hero.locator("h1")).toHaveCount(1);
     await expect(page.locator("[data-editorial-hero]")).toHaveCount(0);
-    const backdrop = hero.locator('[data-hero-band="data"]');
+    // Since 2026-12-11 the hero photograph is a pinned scene behind the
+    // whole page: three generated plates of it, each decorative.
+    await expect(hero).toHaveAttribute("data-hero-ground", "scene");
+    const scene = page.locator("[data-home-scene]");
+    await expect(scene).toHaveAttribute("aria-hidden", "true");
+    await expect(scene.locator("[data-scene-layer]")).toHaveCount(3);
+    await expect(scene.locator("[data-hero-band]")).toHaveCount(0);
+    for (const layer of ["mid", "near"]) {
+      const plate = scene.locator(`[data-scene-layer="${layer}"] img`);
+      await expect(plate).toHaveAttribute("alt", "");
+      await expect
+        .poll(() => plate.evaluate((img) => (img as HTMLImageElement).naturalWidth), {
+          timeout: 10000,
+        })
+        .toBeGreaterThan(0);
+    }
+    // The stage keeps its black ground, which the two upper plates need.
+    expect(
+      await page
+        .locator("[data-home-parallax]")
+        .evaluate((el) => getComputedStyle(el).backgroundColor),
+    ).toBe("rgb(0, 0, 0)");
+    const backdrop = scene.locator('[data-scene-layer="far"]');
     await expect(backdrop).toHaveAttribute("aria-hidden", "true");
     const image = backdrop.locator("img");
     await expect(image).toHaveAttribute("alt", "");
@@ -376,6 +398,72 @@ test.describe("LifeSupply public site", () => {
     expect(Math.abs(stillAfter - stillBefore)).toBeLessThan(0.5);
   });
 
+  test("moves the three plates of the home scene at different rates, and stops on request", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    const root = page.locator("[data-home-parallax]");
+    await expect(root).toHaveAttribute("data-scene-motion", "on");
+    const scene = page.locator("[data-home-scene]");
+    expect(await scene.evaluate((el) => getComputedStyle(el).position)).toBe("sticky");
+    expect(await scene.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("none");
+    // The copy and its order are untouched: the scene adds no heading.
+    await expect(page.locator("main h1")).toHaveCount(1);
+
+    const scaleOf = (layer: string) =>
+      page
+        .locator(`[data-scene-layer="${layer}"]`)
+        .evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.5));
+    // Depth is the difference in rate: nearer plates have grown more.
+    await expect
+      .poll(async () => (await scaleOf("near")) - (await scaleOf("mid")), { timeout: 8000 })
+      .toBeGreaterThan(0.01);
+    await expect
+      .poll(async () => (await scaleOf("mid")) - (await scaleOf("far")), { timeout: 8000 })
+      .toBeGreaterThan(0.05);
+    // The stage stays pinned while the page moves over it.
+    expect(await scene.evaluate((el) => Math.round(el.getBoundingClientRect().top))).toBe(0);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const toggle = page.getByRole("button", { name: /Background motion/ });
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(root).toHaveAttribute("data-scene-motion", "off");
+    for (const layer of ["far", "mid", "near"])
+      expect(
+        await page
+          .locator(`[data-scene-layer="${layer}"]`)
+          .evaluate((el) => getComputedStyle(el).transform),
+      ).toBe("none");
+    // The switch is in view on arrival, and its name does not change with
+    // its state: the pressed state carries on and off.
+    await expect(toggle).toBeInViewport();
+    await expect(toggle).toHaveAccessibleName("Background motion");
+    // The choice lasts for the visit and is written nowhere: the privacy
+    // page says no control stores anything, and a reload starts afresh.
+    expect(await page.evaluate(() => window.localStorage.length)).toBe(0);
+    expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0);
+    await page.reload();
+    await expect(page.locator("[data-home-parallax]")).toHaveAttribute("data-scene-motion", "on");
+  });
+
+  test("keeps the home scene inside the viewport at phone width", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await expect(page.locator("[data-home-scene] [data-scene-layer] img")).toHaveCount(3);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.4));
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+    await expect(page.locator("[data-scene-rail]")).toBeHidden();
+  });
+
   test("keeps the dark hero photograph and content static under reduced motion", async ({
     page,
   }) => {
@@ -384,10 +472,20 @@ test.describe("LifeSupply public site", () => {
     await expect(page.locator("video")).toHaveCount(0);
     // The hero is a still photograph for everyone since 2026-09-12, so there
     // is nothing left here for reduced motion to turn off.
-    const image = page.locator('[data-hero-band="data"] img');
+    const image = page.locator('[data-scene-layer="far"] img');
     await expect(image).toHaveCount(1);
     expect(await image.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
     expect(await image.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
+    // The scene's three plates hold still, and the switch is not offered:
+    // the system preference has already made the choice.
+    await expect(page.locator("[data-home-parallax]")).toHaveAttribute("data-scene-motion", "off");
+    for (const layer of ["far", "mid", "near"])
+      expect(
+        await page
+          .locator(`[data-scene-layer="${layer}"]`)
+          .evaluate((el) => getComputedStyle(el).transform),
+      ).toBe("none");
+    await expect(page.getByRole("button", { name: /Background motion/ })).toHaveCount(0);
     // Reveal animations collapse too: a section far below the fold is fully
     // opaque without scrolling to it. The nearest ancestor carrying an inline
     // style is the motion wrapper; with reduced motion there is none.

@@ -264,6 +264,53 @@
     background: radial-gradient(ellipse at 95% 0%, rgba(222, 0, 0, 0.14), transparent 65%);
   }
 
+  /*
+   * The homepage scene (home-parallax.tsx, 2026-12-11). The grade keeps the
+   * three plates one picture: a vignette, a floor of black for the copy that
+   * scrolls over it, and brand red arriving from the lower left.
+   */
+  .lsh-home-scene-grade {
+    background:
+      radial-gradient(ellipse 120% 90% at 50% 40%, transparent 45%, rgba(0, 0, 0, 0.5) 100%),
+      linear-gradient(
+        180deg,
+        rgba(0, 0, 0, 0.3) 0%,
+        rgba(0, 0, 0, 0.04) 34%,
+        rgba(0, 0, 0, 0.4) 100%
+      );
+  }
+
+  .lsh-home-scene-glow {
+    background:
+      radial-gradient(ellipse 55% 60% at 0% 100%, rgba(222, 0, 0, 0.3), transparent 70%),
+      radial-gradient(ellipse 35% 40% at 100% 0%, rgba(222, 0, 0, 0.12), transparent 70%);
+    mix-blend-mode: screen;
+    opacity: 0.6;
+  }
+
+  /*
+   * A section drawn as a dark sheet over the scene. The sheets are dense on
+   * purpose: the red used for labels on dark (--lsh-red-on-ink) needs a
+   * ground no lighter than about rgb(34, 34, 34) to hold 4.5:1, and at 0.9 a
+   * pure-white pixel of the scene behind it comes through as rgb(33, 33, 33).
+   * The scene is seen in the hero and in the open stretches between
+   * sections; under copy it is a faint presence, not a picture. No backdrop
+   * blur: it cost several frames on machines without a GPU and added light.
+   */
+  .lsh-scene-sheet {
+    background-color: rgba(8, 8, 8, 0.9);
+  }
+
+  /* Long copy and photographs: a denser sheet, so nothing behind competes. */
+  .lsh-scene-sheet-deep {
+    background-color: rgba(8, 8, 8, 0.93);
+  }
+
+  /* A section between two sheets: the same density, on pure black. */
+  .lsh-scene-open {
+    background-color: rgba(0, 0, 0, 0.9);
+  }
+
   .lsh-proof-item {
     position: relative;
   }

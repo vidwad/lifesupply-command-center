@@ -41,7 +41,10 @@ test.describe("Enterprise frontend slice 1", () => {
     const context = await browser.newContext({ javaScriptEnabled: false, baseURL });
     const page = await context.newPage();
     await page.goto("/");
-    await expect(page.locator('[data-public-hero] [data-hero-band="data"] img')).toBeVisible();
+    // Home's photograph is the pinned scene behind the page since 2026-12-11;
+    // without JavaScript its three plates are stacked still.
+    await expect(page.locator('[data-home-scene] [data-scene-layer="far"] img')).toBeVisible();
+    await expect(page.locator("[data-home-scene] [data-scene-layer] img")).toHaveCount(3);
     await expect(page.locator("[data-public-hero] h1")).toBeVisible();
     expect(await page.locator('main [data-stat="figure"]').allTextContents()).toEqual([
       "25+",
@@ -86,13 +89,16 @@ test.describe("Enterprise frontend slice 1", () => {
         expect(await hero.locator("h1").evaluate((el) => getComputedStyle(el).color)).toBe(
           "rgb(255, 255, 255)",
         );
+        // Home's hero fills the first view beneath the 7.5rem header, over
+        // the pinned scene (product owner, 2026-12-11); the page heroes keep
+        // their fixed minimum.
         expect(await hero.evaluate((el) => getComputedStyle(el).minHeight)).toBe(
-          width >= 1024 ? "448px" : "0px",
+          route === "/" ? "780px" : width >= 1024 ? "448px" : "0px",
         );
         await expect(
-          hero.locator(
-            route === "/" ? '[data-hero-band="data"]' : '[data-hero-graphic="suppliesFlatlay"]',
-          ),
+          route === "/"
+            ? page.locator('[data-home-scene] [data-scene-layer="far"]')
+            : hero.locator('[data-hero-graphic="suppliesFlatlay"]'),
         ).toHaveAttribute("aria-hidden", "true");
         if (route !== "/") {
           await page.getByText("Explore the illustrative portal concept", { exact: true }).click();

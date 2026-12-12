@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest";
 
 import { GraphicBackdrop } from "@/components/public-site/graphic-backdrop";
 import { PublicHero } from "@/components/public-site/lifesupply-primitives";
-import { HeroBackdrop } from "@/components/public-site/parallax-band";
+import { HomeParallax } from "@/components/public-site/home-parallax";
 import { PortalConcept } from "@/components/public-site/portal-concept";
 import { SupplierMarquee } from "@/components/public-site/supplier-marquee";
 import { ACTIONS } from "@/lib/public-site/actions";
@@ -475,27 +475,72 @@ describe("brand tokens", () => {
     expect(declarations(".lsh-action")).toContain("min-height: 44px");
   });
 
-  it("keeps active Home and Medical heroes dark, image-backed and server-readable", () => {
+  it("draws Home as one dark scene: three still plates on the server, the copy readable over them", () => {
+    // Product owner, 2026-12-11: the registered hero photograph, improved and
+    // held in three depth plates, stays pinned behind the whole page. The
+    // hero keeps its copy, its dark treatment and its left-heavy scrim.
+    const source = bodyOf(stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`)), "LifeSupplyHome");
+    expect(source).toContain("<HomeParallax");
+    expect(source).toContain('ground="scene"');
+    expect(source).toContain('scrim="light"');
+    expect(source).toContain("title={homepage.title}");
+    expect(source).toContain("description={homepage.description}");
+    expect(source).not.toContain("<HeroBackdrop");
+
+    const hero = renderToStaticMarkup(
+      createElement(PublicHero, {
+        eyebrow: homepage.eyebrow,
+        title: homepage.title,
+        description: homepage.description,
+        size: "home",
+        scrim: "light",
+        ground: "scene",
+      }),
+    );
+    expect(hero).toMatch(/<section\b[^>]*data-public-hero/);
+    expect(hero).toContain('data-hero-ground="scene"');
+    expect(hero).toContain("bg-transparent");
+    expect(hero).not.toContain("bg-[var(--lsh-ink)]");
+    expect(hero).toContain("text-white");
+    expect(hero).toContain("linear-gradient(105deg,rgba(0,0,0,");
+    expect(hero.match(/<h1\b/g)).toHaveLength(1);
+    expect(hero).toContain(homepage.title);
+    expect(hero).toContain(homepage.description);
+    expect(hero).not.toMatch(/opacity:0(?:[;"\s])|visibility:hidden/);
+
+    // The stage as the server sends it: decorative, three plates back to
+    // front, the interior keeping the hero-band marker, and no transform or
+    // opacity written on any of them, so the first paint is the still one.
+    const stage = renderToStaticMarkup(
+      createElement(HomeParallax, null, createElement("p", null, "page")),
+    );
+    expect(stage).toMatch(/<div aria-hidden="true" data-home-scene/);
+    expect(stage.match(/data-scene-layer="(far|mid|near)"/g)).toEqual([
+      'data-scene-layer="far"',
+      'data-scene-layer="mid"',
+      'data-scene-layer="near"',
+    ]);
+    // The plates are generated from the hero photograph, not the photograph
+    // itself, so none carries the legacy band's marker.
+    expect(stage).not.toContain("data-hero-band");
+    // The stage's own ground is black: the screen-blended plates need it.
+    expect(stage).toMatch(/data-home-parallax[^>]*class="[^"]*bg-\[var\(--lsh-ink\)\]/);
+    // The switch lasts for the visit and stores nothing, as the privacy page
+    // states of every control on the site.
+    const scene = stripComments(read(`${PUBLIC_DIR}/home-parallax.tsx`));
+    expect(scene).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
+    expect(stage.match(/<img\b[^>]*alt=""/g)).toHaveLength(3);
+    expect(stage).toContain('data-scene-motion="off"');
+    expect(stage).not.toMatch(/data-scene-layer="[a-z]+"[^>]*style=/);
+    expect(stage).not.toContain("data-scene-progress");
+    expect(stage.indexOf("data-home-scene")).toBeLessThan(stage.indexOf("<p>page</p>"));
+  });
+
+  it("keeps the active Medical hero dark, image-backed and server-readable", () => {
     // The owner retained the original registered imagery and dark treatment,
     // not the dormant editorial column, while keeping the enterprise copy.
     expect(pages()).not.toMatch(/treatment\s*=\s*["']editorial["']/);
     const heroes = [
-      {
-        name: "LifeSupplyHome",
-        source: stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`)),
-        backdrop: 'media={<HeroBackdrop band="data" prominence="full" position="72% 50%" />}',
-        marker: 'data-hero-band="data"',
-        position: "72% 50%",
-        size: "home" as const,
-        scrim: "light" as const,
-        copy: homepage,
-        copySource: "homepage",
-        media: createElement(HeroBackdrop, {
-          band: "data",
-          prominence: "full",
-          position: "72% 50%",
-        }),
-      },
       {
         name: "MedicalSupplySolutionsPage",
         source: stripComments(read(`${PUBLIC_DIR}/pages/operations.tsx`)),
@@ -514,7 +559,6 @@ describe("brand tokens", () => {
       expect(source, hero.name).toContain(hero.backdrop);
       expect(source, hero.name).toContain(`title={${hero.copySource}.title}`);
       expect(source, hero.name).toContain(`description={${hero.copySource}.description}`);
-      if (hero.scrim === "light") expect(source, hero.name).toContain('scrim="light"');
       const markup = renderToStaticMarkup(
         createElement(PublicHero, {
           eyebrow: hero.copy.eyebrow,
@@ -556,6 +600,13 @@ describe("brand tokens", () => {
     expect(editorial).toContain("aspect-[16/7]");
     expect(editorial).toContain("lg:aspect-[4/5]");
     expect(source).not.toMatch(/min-h-\[(?:100|90|95)(?:dvh|svh|vh)\]|min-h-screen/);
+    // One hero is a viewport tall on purpose: Home's, over its pinned scene,
+    // at the product owner's instruction of 2026-12-11. It is the viewport
+    // less the header, it is the only one, and no page hero may follow it.
+    expect(source.match(/min-h-\[calc\(100[a-z]*vh[^\]]*\)\]/g)).toEqual([
+      "min-h-[calc(100svh-7.5rem)]",
+    ]);
+    expect(source).toMatch(/onScene\s*\?\s*"flex min-h-\[calc\(100svh-7\.5rem\)\] items-center"/);
     expect(editorial).not.toMatch(/<Reveal|<Stagger|<motion\.|opacity-0|useEffect/);
     const markup = renderToStaticMarkup(
       createElement(PublicHero, {
@@ -811,9 +862,21 @@ describe("design-pass graphics and section primitives", () => {
         // instead -- still the hero's own element, never the page's.
         const end = block.search(/<section\b|<\/LifeSupplyLayout>/);
         const open = end === -1 ? block : block.slice(0, end);
-        expect(open, `${name}: a hero without a backdrop`).toContain("media={");
+        // Home's backdrop is the pinned scene behind the whole page
+        // (2026-12-11): its hero declares the scene ground instead of a
+        // media layer, and the page is wrapped in the scene.
+        if (name === "home") {
+          expect(open, "home: a hero without its scene").toContain('ground="scene"');
+          expect(page, "home: no scene behind the page").toContain("<HomeParallax");
+        } else {
+          expect(open, `${name}: a hero without a backdrop`).toContain("media={");
+        }
       }
     }
+    // The scene's plates resolve through their registry, never a path literal.
+    const scene = stripComments(read(`${PUBLIC_DIR}/home-parallax.tsx`));
+    expect(scene).toContain("HOME_SCENE[layer]");
+    expect(scene).not.toMatch(/["'`]\/lsh\//);
     const backdrop = stripComments(read(`${PUBLIC_DIR}/graphic-backdrop.tsx`));
     expect(backdrop).toContain("getGraphic(graphic)");
     expect(backdrop).toContain('aria-hidden="true"');
@@ -1811,9 +1874,11 @@ describe("Stage 2 registries and navigation", () => {
       "homepage.publicMetrics.map",
       "<BrandGrid compact",
       "homepage.audiences.items.map",
-      "homepage.direction",
+      // The section headings, not the first mention: the section index at
+      // the top of the component names every eyebrow (2026-12-11).
+      "homepage.direction.title",
       "about.developing.items.map",
-      "homepage.closing",
+      "homepage.closing.title",
     ];
     for (const [index, block] of sequence.entries()) {
       expect(home, block).toContain(block);
@@ -2267,10 +2332,10 @@ describe("restructure of 2026-09-08: sections, redirects, leadership, and Pharma
     // the homepage with the operating-base section.
     expect(page).toContain('media={<GraphicBackdrop graphic="aboutMedtech" position="62% 50%" />}');
     // Home retains its original registered hero photograph, not a separate
-    // editorial still life; the removed warehouse/history section stays gone.
-    expect(home).toContain(
-      'media={<HeroBackdrop band="data" prominence="full" position="72% 50%" />}',
-    );
+    // editorial still life, now as the pinned scene behind the page
+    // (2026-12-11); the removed warehouse/history section stays gone.
+    expect(home).toContain("<HomeParallax");
+    expect(home).toContain('ground="scene"');
     expect(home).not.toContain('treatment="editorial"');
     expect(home).not.toContain("<OperatingBaseBand");
     // The owner restored bounded desktop photo depth; the image remains

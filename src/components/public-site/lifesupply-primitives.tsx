@@ -102,6 +102,8 @@ export function PublicHero({
   status,
   aside,
   treatment = "default",
+  ground = "ink",
+  footer,
 }: {
   eyebrow: string;
   title: string;
@@ -130,7 +132,18 @@ export function PublicHero({
   aside?: React.ReactNode;
   /** Editorial media occupies its own column, never behind the text. */
   treatment?: "default" | "editorial";
+  /**
+   * `scene` leaves the hero's own ground transparent and makes it nearly a
+   * viewport tall (the viewport less the 7.5rem header), for the homepage, whose photograph is a pinned scene
+   * behind the whole page rather than a layer inside the hero (product
+   * owner, 2026-12-11). The left-heavy scrim is kept, so the copy has the
+   * same contrast it had over the photograph.
+   */
+  ground?: "ink" | "scene";
+  /** A small control set at the foot of the hero, such as the motion switch. */
+  footer?: React.ReactNode;
 }) {
+  const onScene = ground === "scene";
   const isHome = size === "home";
   if (treatment === "editorial") {
     return (
@@ -166,9 +179,16 @@ export function PublicHero({
   return (
     <section
       data-public-hero
-      className={`relative overflow-hidden bg-[var(--lsh-ink)] px-5 text-white lg:px-8 ${
-        isHome ? "pb-16 pt-12 lg:pb-20 lg:pt-16" : "py-10 sm:py-14 lg:py-20"
-      } ${media ? "flex items-center lg:min-h-[28rem]" : ""}`}
+      data-hero-ground={onScene ? "scene" : undefined}
+      className={`relative overflow-hidden px-5 text-white lg:px-8 ${
+        onScene ? "bg-transparent" : "bg-[var(--lsh-ink)]"
+      } ${isHome ? "pb-16 pt-12 lg:pb-20 lg:pt-16" : "py-10 sm:py-14 lg:py-20"} ${
+        onScene
+          ? "flex min-h-[calc(100svh-7.5rem)] items-center"
+          : media
+            ? "flex items-center lg:min-h-[28rem]"
+            : ""
+      }`}
     >
       {media}
       {/*
@@ -180,11 +200,16 @@ export function PublicHero({
        */}
       <div
         className={`absolute inset-0 ${
-          media
-            ? scrim === "light"
-              ? "[background-image:linear-gradient(105deg,rgba(0,0,0,0.88)_0%,rgba(0,0,0,0.62)_45%,rgba(0,0,0,0.3)_100%)]"
-              : "[background-image:linear-gradient(105deg,rgba(0,0,0,0.92)_0%,rgba(0,0,0,0.8)_45%,rgba(0,0,0,0.55)_100%)]"
-            : "bg-[var(--lsh-charcoal)]"
+          onScene
+            ? // Over the pinned scene the copy can sit anywhere across a narrow
+              // screen, so the scrim there is even and dense; from 1024px the
+              // copy keeps to the left and the right side opens to the scene.
+              "[background-image:linear-gradient(180deg,rgba(0,0,0,0.88)_0%,rgba(0,0,0,0.88)_84%,rgba(0,0,0,0.6)_100%)] lg:[background-image:linear-gradient(105deg,rgba(0,0,0,0.9)_0%,rgba(0,0,0,0.82)_45%,rgba(0,0,0,0.3)_100%)]"
+            : media
+              ? scrim === "light"
+                ? "[background-image:linear-gradient(105deg,rgba(0,0,0,0.88)_0%,rgba(0,0,0,0.62)_45%,rgba(0,0,0,0.3)_100%)]"
+                : "[background-image:linear-gradient(105deg,rgba(0,0,0,0.92)_0%,rgba(0,0,0,0.8)_45%,rgba(0,0,0,0.55)_100%)]"
+              : "bg-[var(--lsh-charcoal)]"
         }`}
         aria-hidden="true"
       />
@@ -260,6 +285,9 @@ export function PublicHero({
           ) : null}
         </div>
       </div>
+      {footer ? (
+        <div className="absolute bottom-3 right-5 z-10 lg:bottom-5 lg:right-8">{footer}</div>
+      ) : null}
     </section>
   );
 }
