@@ -195,3 +195,5 @@ Product owner's instruction: improve the homepage hero image and rebuild the hom
 
 **For the owner to confirm.** The figure is a newly rendered face, not the stock model's own photograph. Her white zip jacket with a stand collar can read as healthcare wear, as it did in the original. The image model requested cannot be confirmed (S-189). The hero is a full first view, and four short stretches of open scene separate the sections.
 
+**Merged and live (December 12, 2026 UTC).** PR #337 squash-merged as `907b906` at 04:12 UTC after the re-review returned GO: 0 of 426 measured text lines below AA (37 before the fixes; main had 2 of 420), nothing in any browser storage after toggling, both re-exported plates clean. The Vercel production deployment for that commit succeeded; both production aliases serve the scene with its three plates and the unchanged h1, and the three plates return from the image optimizer as WebP. A follow-up loads all three plates eagerly (the reviewer traced a local-server stall to the two that were lazy) and gives the section index one backing instead of one per link.
+
