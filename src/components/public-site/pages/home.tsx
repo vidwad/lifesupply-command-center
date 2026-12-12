@@ -27,7 +27,7 @@ const DEVELOPING_ROUTES = {
 
 /** A stretch of the scene with nothing over it, between two sections. */
 function SceneWindow() {
-  return <div aria-hidden="true" data-scene-window className="h-[18svh] lg:h-[32svh]" />;
+  return <div aria-hidden="true" data-scene-window className="h-[14svh] lg:h-[24svh]" />;
 }
 
 /**

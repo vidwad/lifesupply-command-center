@@ -42,7 +42,6 @@ import { HOME_SCENE, type HomeSceneLayerKey } from "@/lib/public-site/home-scene
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const FINE_POINTER_QUERY = "(hover: hover) and (pointer: fine)";
-const STORAGE_KEY = "lsh-home-motion";
 
 function subscribeReducedMotion(onChange: () => void) {
   const query = window.matchMedia(REDUCED_MOTION_QUERY);
@@ -60,29 +59,19 @@ function usePrefersStill() {
 }
 
 /*
- * The visitor's switch, kept outside React so every reader sees one value:
- * in memory for this visit, and in storage (where there is any) for the next.
+ * The visitor's switch, kept outside React so every reader sees one value.
+ * It lasts for the visit only and is written nowhere: the privacy page says
+ * the site stores nothing a control can write, and this keeps that true.
  */
-let wantedThisVisit: boolean | null = null;
+let wantedThisVisit = true;
 const wantedListeners = new Set<() => void>();
 
 function readWanted() {
-  if (wantedThisVisit !== null) return wantedThisVisit;
-  try {
-    return window.localStorage.getItem(STORAGE_KEY) !== "off";
-  } catch {
-    // Storage can be unavailable; the default stands.
-    return true;
-  }
+  return wantedThisVisit;
 }
 
 function writeWanted(next: boolean) {
   wantedThisVisit = next;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, next ? "on" : "off");
-  } catch {
-    // Nothing to remember it in; the switch still works for this visit.
-  }
   for (const listener of wantedListeners) listener();
 }
 
@@ -187,9 +176,6 @@ function ScenePlate({
     <motion.div
       aria-hidden="true"
       data-scene-layer={layer}
-      // The far plate is the registered hero photograph's own interior, so
-      // it keeps the marker the hero backdrop has carried since 2026-09-12.
-      {...(layer === "far" ? { "data-hero-band": "data" } : {})}
       style={active ? { scale, x, y, opacity } : undefined}
       className={`absolute inset-[-6%] ${plate.blend === "screen" ? "mix-blend-screen" : ""} ${
         active ? "will-change-transform" : ""
@@ -287,7 +273,7 @@ export function HomeParallax({
           <span className="lsh-home-scene-grade absolute inset-0" />
           <motion.span
             className="absolute inset-0 bg-black"
-            style={active ? { opacity: veil } : { opacity: 0.12 }}
+            style={active ? { opacity: veil } : { opacity: 0.2 }}
           />
           {active ? (
             <motion.span
@@ -317,7 +303,7 @@ export function SceneMotionToggle({ className = "" }: { className?: string }) {
       onClick={toggle}
       aria-pressed={wanted}
       data-scene-toggle
-      className={`lsh-display inline-flex min-h-11 items-center gap-2.5 text-[11px] text-white/70 transition-colors hover:text-white ${className}`.trim()}
+      className={`lsh-display inline-flex min-h-11 items-center gap-2.5 bg-black/80 px-3.5 text-xs text-white transition-colors hover:bg-black ${className}`.trim()}
     >
       <span aria-hidden="true" className="flex h-3 w-3 items-center justify-center gap-[3px]">
         {wanted ? (
@@ -329,7 +315,9 @@ export function SceneMotionToggle({ className = "" }: { className?: string }) {
           <span className="h-0 w-0 border-y-[6px] border-l-[10px] border-y-transparent border-l-current" />
         )}
       </span>
-      Background motion {wanted ? "on" : "off"}
+      {/* The pressed state carries on and off; the name itself does not change. */}
+      Background motion
+      <span aria-hidden="true">{wanted ? "on" : "off"}</span>
     </button>
   );
 }
@@ -354,24 +342,37 @@ export function SceneRail({ items }: { items: readonly SceneRailItem[] }) {
       .map((item) => document.getElementById(item.id))
       .filter((element): element is HTMLElement => element !== null);
     if (sections.length === 0) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
-        if (visible) setCurrent(visible.target.id);
-      },
-      { rootMargin: "-40% 0px -50% 0px", threshold: [0, 0.01, 0.5, 1] },
-    );
-    for (const section of sections) observer.observe(section);
-    return () => observer.disconnect();
+    let frame = 0;
+    // The current section is the last one whose top has passed the middle of
+    // the viewport; at the foot of the page it is the last section, which is
+    // too short ever to reach the middle.
+    const measure = () => {
+      frame = 0;
+      const atFoot =
+        window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 2;
+      let next = sections[0]!;
+      for (const section of sections)
+        if (section.getBoundingClientRect().top <= window.innerHeight * 0.5) next = section;
+      setCurrent(atFoot ? sections[sections.length - 1]!.id : next.id);
+    };
+    const onScroll = () => {
+      if (frame === 0) frame = window.requestAnimationFrame(measure);
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    onScroll();
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+      if (frame !== 0) window.cancelAnimationFrame(frame);
+    };
   }, [items]);
 
   return (
     <nav
       aria-label="On this page"
       data-scene-rail
-      className="pointer-events-none sticky top-0 z-20 -mt-[100svh] hidden h-[100svh] items-center justify-end pr-7 min-[1600px]:flex"
+      className="pointer-events-none sticky top-0 z-20 -mt-[100svh] hidden h-[100svh] items-center justify-end pr-6 min-[1720px]:flex"
     >
       <ol className="pointer-events-auto flex flex-col gap-1">
         {items.map((item, index) => {
@@ -381,25 +382,25 @@ export function SceneRail({ items }: { items: readonly SceneRailItem[] }) {
               <a
                 href={`#${item.id}`}
                 aria-current={isCurrent ? "location" : undefined}
-                className="group flex min-h-11 items-center justify-end gap-3"
+                className="group flex min-h-11 items-center justify-end gap-3 bg-black/75 px-3"
               >
                 <span
                   className={`lsh-display text-[11px] transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none ${
-                    isCurrent ? "text-white opacity-100" : "text-white/80 opacity-0"
+                    isCurrent ? "text-white opacity-100" : "text-white opacity-0"
                   }`}
                 >
                   {item.label}
                 </span>
                 <span
                   aria-hidden="true"
-                  className={`lsh-display text-[11px] tabular-nums ${isCurrent ? "text-white" : "text-white/55"}`}
+                  className={`lsh-display text-[11px] tabular-nums ${isCurrent ? "text-white" : "text-white/85"}`}
                 >
                   {String(index + 1).padStart(2, "0")}
                 </span>
                 <span
                   aria-hidden="true"
                   className={`h-px transition-all duration-300 motion-reduce:transition-none ${
-                    isCurrent ? "w-10 bg-[var(--lsh-red-on-ink)]" : "w-5 bg-white/40"
+                    isCurrent ? "w-10 bg-[var(--lsh-red-on-ink)]" : "w-5 bg-white/60"
                   }`}
                 />
               </a>

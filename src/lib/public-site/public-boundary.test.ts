@@ -520,7 +520,15 @@ describe("brand tokens", () => {
       'data-scene-layer="mid"',
       'data-scene-layer="near"',
     ]);
-    expect(stage).toMatch(/data-scene-layer="far" data-hero-band="data"/);
+    // The plates are generated from the hero photograph, not the photograph
+    // itself, so none carries the legacy band's marker.
+    expect(stage).not.toContain("data-hero-band");
+    // The stage's own ground is black: the screen-blended plates need it.
+    expect(stage).toMatch(/data-home-parallax[^>]*class="[^"]*bg-\[var\(--lsh-ink\)\]/);
+    // The switch lasts for the visit and stores nothing, as the privacy page
+    // states of every control on the site.
+    const scene = stripComments(read(`${PUBLIC_DIR}/home-parallax.tsx`));
+    expect(scene).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
     expect(stage.match(/<img\b[^>]*alt=""/g)).toHaveLength(3);
     expect(stage).toContain('data-scene-motion="off"');
     expect(stage).not.toMatch(/data-scene-layer="[a-z]+"[^>]*style=/);
@@ -592,6 +600,13 @@ describe("brand tokens", () => {
     expect(editorial).toContain("aspect-[16/7]");
     expect(editorial).toContain("lg:aspect-[4/5]");
     expect(source).not.toMatch(/min-h-\[(?:100|90|95)(?:dvh|svh|vh)\]|min-h-screen/);
+    // One hero is a viewport tall on purpose: Home's, over its pinned scene,
+    // at the product owner's instruction of 2026-12-11. It is the viewport
+    // less the header, it is the only one, and no page hero may follow it.
+    expect(source.match(/min-h-\[calc\(100[a-z]*vh[^\]]*\)\]/g)).toEqual([
+      "min-h-[calc(100svh-7.5rem)]",
+    ]);
+    expect(source).toMatch(/onScene\s*\?\s*"flex min-h-\[calc\(100svh-7\.5rem\)\] items-center"/);
     expect(editorial).not.toMatch(/<Reveal|<Stagger|<motion\.|opacity-0|useEffect/);
     const markup = renderToStaticMarkup(
       createElement(PublicHero, {

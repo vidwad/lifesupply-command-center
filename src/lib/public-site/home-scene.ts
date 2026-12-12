@@ -14,8 +14,9 @@
  *
  * All three are decorative. The scene is hidden from assistive technology,
  * carries no copy, and is never evidence of a LifeSupply premises, system,
- * employee or customer: the figure is a re-rendering of the stock model in
- * the original photograph.
+ * employee or customer: the figure is a newly rendered face after the stock
+ * model in the original photograph, in the same plain zip jacket, with no
+ * medical item on her.
  */
 export interface HomeSceneLayer {
   src: string;

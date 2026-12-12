@@ -288,37 +288,27 @@
     opacity: 0.6;
   }
 
-  /* A section drawn as a sheet of dark glass over the scene. */
+  /*
+   * A section drawn as a dark sheet over the scene. The sheets are dense on
+   * purpose: the red used for labels on dark (--lsh-red-on-ink) needs a
+   * ground no lighter than about rgb(34, 34, 34) to hold 4.5:1, and at 0.9 a
+   * pure-white pixel of the scene behind it comes through as rgb(33, 33, 33).
+   * The scene is seen in the hero and in the open stretches between
+   * sections; under copy it is a faint presence, not a picture. No backdrop
+   * blur: it cost several frames on machines without a GPU and added light.
+   */
   .lsh-scene-sheet {
-    background-color: rgba(8, 8, 8, 0.72);
+    background-color: rgba(8, 8, 8, 0.9);
   }
 
   /* Long copy and photographs: a denser sheet, so nothing behind competes. */
   .lsh-scene-sheet-deep {
-    background-color: rgba(8, 8, 8, 0.86);
+    background-color: rgba(8, 8, 8, 0.93);
   }
 
-  /* A section with no sheet: only a scrim, densest where its copy starts. */
+  /* A section between two sheets: the same density, on pure black. */
   .lsh-scene-open {
-    background-image: linear-gradient(
-      100deg,
-      rgba(0, 0, 0, 0.86) 0%,
-      rgba(0, 0, 0, 0.76) 55%,
-      rgba(0, 0, 0, 0.68) 100%
-    );
-  }
-
-  @media (min-width: 1024px) {
-    @supports (backdrop-filter: blur(1px)) {
-      .lsh-scene-sheet {
-        background-color: rgba(8, 8, 8, 0.6);
-        backdrop-filter: blur(14px) saturate(1.1);
-      }
-
-      .lsh-scene-sheet-deep {
-        background-color: rgba(8, 8, 8, 0.8);
-      }
-    }
+    background-color: rgba(0, 0, 0, 0.9);
   }
 
   .lsh-proof-item {
