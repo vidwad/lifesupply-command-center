@@ -10,7 +10,8 @@
  *
  * This module derives the same four fields from the orders already in the
  * database, under the shared sale rule: cancelled, refunded, declined and
- * fully refunded orders do not count. One grouped UPDATE handles a store (or
+ * fully refunded orders do not count, nor do orders retired because the
+ * store no longer has them (DAT-01q). One grouped UPDATE handles a store (or
  * every store), touching only the customers whose figures actually change
  * so `updatedAt` stays meaningful. The order sync runs it at the end of
  * every walk; `pnpm customers:recompute` runs it by hand.
@@ -46,6 +47,7 @@ export function recomputeCustomerLifetimeMetricsSql(storeId?: string): Prisma.Sq
         MAX(o."orderDate") AS last_order_at
       FROM orders o
       WHERE o."customerId" IS NOT NULL
+        AND o."deletedAt" IS NULL
         AND o.status NOT IN (${literalList(NON_SALE_ORDER_STATUSES)})
         AND o."paymentStatus" NOT IN (${literalList(NON_SALE_PAYMENT_STATUSES)})
         ${orderStoreClause}

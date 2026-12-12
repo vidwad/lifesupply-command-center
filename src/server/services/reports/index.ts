@@ -9,6 +9,7 @@ import {
   consolidatedSummaryWhere,
   pickConsolidated,
 } from "@/server/services/financials/consolidated";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import { getCommercialPack, type CommercialPack, type PackTimezone } from "./commercial-pack";
 
@@ -155,6 +156,7 @@ async function buildSnapshotForPeriod(args: { periodId: string; divisionCode?: s
 
   // ---- operations counts within the period (across all stores in the division for now)
   const orderWhere: Prisma.OrderWhereInput = {
+    ...LIVE_ORDER_WHERE,
     orderDate: { gte: period.startDate, lte: period.endDate },
     ...(division.code !== "CONS" ? { divisionId: division.id } : {}),
   };

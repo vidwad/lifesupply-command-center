@@ -22,6 +22,7 @@
 import type { Prisma } from "@prisma/client";
 
 import { prisma } from "@/server/db/client";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import {
   grossMargin,
@@ -59,8 +60,8 @@ export function lastNDays(days: number, now: Date): SalesRange {
  * isolation.
  */
 function orderFilter(range: SalesRange, scope: SalesScope = {}): Prisma.OrderWhereInput {
-  // Order has no soft-delete column; the order and payment statuses are the
-  // only exclusion axes, and they come from the shared sale rule.
+  // The shared sale rule: the order and payment statuses, and since DAT-01q
+  // the retirement mark (REVENUE_ORDER_WHERE carries `deletedAt: null`).
   const where: Prisma.OrderWhereInput = {
     orderDate: { gte: range.from, lt: range.to },
     ...REVENUE_ORDER_WHERE,
@@ -521,7 +522,8 @@ export const MIN_LINE_ITEM_COVERAGE = 0.8;
  * confident-looking number from three line items; this is the one that says so.
  */
 export async function getSalesDataReadiness(scope: SalesScope = {}): Promise<SalesDataReadiness> {
-  const orderScope: Prisma.OrderWhereInput = {};
+  // Coverage is of the orders that exist: retired ones (DAT-01q) are out.
+  const orderScope: Prisma.OrderWhereInput = { ...LIVE_ORDER_WHERE };
   if (scope.storeId) orderScope.storeId = scope.storeId;
   if (scope.divisionId) orderScope.divisionId = scope.divisionId;
 

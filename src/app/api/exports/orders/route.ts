@@ -4,6 +4,7 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { PERMISSIONS } from "@/lib/permissions";
 import { csvResponse, toCsv } from "@/server/services/exports/csv";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 import { requirePermission } from "@/server/permissions";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +21,9 @@ export async function GET(req: Request) {
   // The app shell's Division selector, carried by the Orders page (2026-11-03).
   const divisionId = searchParams.get("division")?.trim() || undefined;
 
+  // The same rows as the Orders list: retired orders (DAT-01q) are not exported.
   const where: Prisma.OrderWhereInput = {
+    ...LIVE_ORDER_WHERE,
     ...(status ? { status } : {}),
     ...(exceptionsOnly ? { exceptionStatus: { not: "none" } } : {}),
     ...(divisionId ? { divisionId } : {}),

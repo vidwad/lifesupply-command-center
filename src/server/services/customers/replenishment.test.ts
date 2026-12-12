@@ -179,7 +179,9 @@ describe("query shape", () => {
     const query = purchaseRowsSql({ storeId: "store-1", since, limit: REPLENISHMENT_ROW_LIMIT });
     const text = flat(query.text);
     expect(text).toContain(`WHERE o."storeId" = $1 AND o."orderDate" >= $2`);
-    expect(text).toContain(`AND o."customerId" IS NOT NULL AND i."productId" IS NOT NULL`);
+    expect(text).toContain(
+      `AND o."customerId" IS NOT NULL AND o."deletedAt" IS NULL AND i."productId" IS NOT NULL`,
+    );
     // Seed rows never count (release review of PR #300).
     expect(text).toContain(`AND COALESCE(o."sourceSystem", '') <> 'seed'`);
     expect(text).toContain(`o.status NOT IN ('cancelled', 'refunded')`);

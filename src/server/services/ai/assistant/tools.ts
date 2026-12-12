@@ -23,7 +23,7 @@ import { filterDashboardForAi } from "@/server/services/ai";
 import { getDashboardData } from "@/server/services/dashboard";
 import { listExceptions } from "@/server/services/exceptions";
 import { countOrders, getOrderById, listOrders } from "@/server/services/orders";
-import { SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
+import { LIVE_ORDER_WHERE, SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 import { listPricingCompetitors } from "@/server/services/pricing";
 import { getDataQualityScorecard } from "@/server/services/data-quality/scorecard";
 import { getStoreLifecycleCohorts } from "@/server/services/marketing/cohorts";
@@ -467,6 +467,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
           lastOrderAt: true,
           store: { select: { name: true } },
           orders: {
+            where: LIVE_ORDER_WHERE,
             orderBy: { orderDate: "desc" },
             take: 20,
             select: {
@@ -937,7 +938,8 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         (tables[row.table_name] ??= []).push(`${row.column_name} ${row.data_type}`);
       }
       return {
-        note: "Column names are camelCase and must be double-quoted in SQL. Sales exclude orders with status cancelled or refunded and payment failed or refunded.",
+        note: 'Column names are camelCase and must be double-quoted in SQL. Sales exclude orders with status cancelled or refunded and payment failed or refunded. Orders with "deletedAt" set were retired because the store no longer has them: every order figure, sales or otherwise, excludes them (add o."deletedAt" IS NULL to any query over orders or order_items).',
+
         tables,
       };
     },

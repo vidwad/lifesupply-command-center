@@ -12,6 +12,7 @@ import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { requireFeature } from "@/server/services/feature-flags";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import {
   buildItems,
@@ -68,7 +69,9 @@ export async function selectTopProducts(args: {
   targetCount: number;
 }): Promise<CandidateItem[]> {
   const lines = await prisma.orderItem.findMany({
-    where: { order: { storeId: args.storeId, orderDate: { gte: args.since } } },
+    where: {
+      order: { ...LIVE_ORDER_WHERE, storeId: args.storeId, orderDate: { gte: args.since } },
+    },
     // Newest first so the first costed line encountered per bucket IS the most
     // recent one. Without this ordering the "most recent unit cost" fallback
     // took whatever row the database happened to return.

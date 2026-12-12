@@ -387,6 +387,7 @@ export async function loadProductSalesSeries(): Promise<ProductSalesSeries> {
     FROM "order_items" oi
     JOIN "orders" o ON o."id" = oi."orderId"
     WHERE oi."productId" IS NOT NULL
+      AND o."deletedAt" IS NULL
       AND o."status" NOT IN ('cancelled', 'refunded')
     GROUP BY 1, 2
     ORDER BY 1, 2

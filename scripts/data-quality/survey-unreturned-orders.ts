@@ -17,22 +17,20 @@
 // Relative imports (not `@/`) so plain tsx resolves them, as the other scripts.
 import { prisma } from "../../src/server/db/client";
 import {
-  BC_BASE,
-  resolveStoreCredentials,
-} from "../../src/server/integrations/bigcommerce/store-credentials";
-import {
   classifyReading,
-  copyKey,
-  copyKeys,
   excessLine,
   formatSurvey,
   lifetimeOrderExcess,
-  readingFromResponse,
   summarise,
-  type Candidate,
   type StoreReading,
   type SurveyedCandidate,
 } from "../../src/server/services/data-quality/unreturned-orders";
+import {
+  latestFullOrderWalk,
+  selectUnreturnedCandidates,
+  storeOrderReader,
+  type StoreOrderReader,
+} from "../../src/server/services/data-quality/unreturned-orders-reads";
 
 export type Options = { storeId: string | null; storeRead: boolean; limit: number | null };
 
@@ -66,108 +64,35 @@ export function parseArgs(argv: string[]): Options | { error: string } {
   return options;
 }
 
-async function readOrder(
-  storeHash: string,
-  apiToken: string,
-  sourceId: string,
-): Promise<StoreReading> {
-  const url = `${BC_BASE}/stores/${encodeURIComponent(storeHash)}/v2/orders/${encodeURIComponent(sourceId)}`;
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    let res: Response;
-    try {
-      res = await fetch(url, {
-        method: "GET",
-        headers: { "X-Auth-Token": apiToken, Accept: "application/json" },
-        cache: "no-store",
-        signal: AbortSignal.timeout(30_000),
-      });
-    } catch {
-      return readingFromResponse("network", "");
-    }
-    if (res.status === 429 && attempt === 0) {
-      const waitMs = Number(res.headers.get("X-Rate-Limit-Time-Reset-Ms") ?? "5000");
-      await new Promise((r) => setTimeout(r, Math.min(Math.max(waitMs, 1000), 30_000)));
-      continue;
-    }
-    return readingFromResponse(res.status, await res.text());
-  }
-  return { kind: "failed", status: 429 };
-}
-
 async function surveyStore(
   store: { id: string; name: string },
   otherStoreIds: readonly string[],
   options: Options,
 ): Promise<string[]> {
-  const walk = await prisma.integrationSyncLog.findFirst({
-    where: {
-      syncType: "orders.full",
-      status: "success",
-      integrationConnection: { integrationType: "bigcommerce", storeId: store.id },
-    },
-    orderBy: { startedAt: "desc" },
-    select: { startedAt: true },
-  });
+  const walk = await latestFullOrderWalk(store.id);
   if (!walk) return [`${store.name}: no successful full orders walk on record; nothing to survey.`];
 
-  const rows = await prisma.order.findMany({
-    where: { storeId: store.id, sourceSystem: "bigcommerce", updatedAt: { lt: walk.startedAt } },
-    orderBy: { orderDate: "asc" },
-    take: options.limit ?? undefined,
-    select: {
-      id: true,
-      sourceId: true,
-      orderDate: true,
-      grandTotal: true,
-      status: true,
-      paymentStatus: true,
-      customerId: true,
-    },
+  // Live rows only: an order already retired (DAT-01q) is not a candidate.
+  const candidates = await selectUnreturnedCandidates({
+    storeId: store.id,
+    walkStartedAt: walk.startedAt,
+    otherStoreIds,
+    limit: options.limit,
   });
-  const ids = rows.map((r) => r.sourceId).filter((s): s is string => Boolean(s));
-  // One equality lookup per other store, so each is served by the
-  // store-scoped unique key rather than a whole-table scan.
-  const others: { sourceId: string | null; orderDate: Date; grandTotal: { toString(): string } }[] =
-    [];
-  for (const otherId of ids.length ? otherStoreIds : []) {
-    others.push(
-      ...(await prisma.order.findMany({
-        where: { storeId: otherId, sourceSystem: "bigcommerce", sourceId: { in: ids } },
-        select: { sourceId: true, orderDate: true, grandTotal: true },
-      })),
-    );
-  }
-  const copies = copyKeys(others.map((o) => ({ ...o, grandTotal: o.grandTotal.toString() })));
 
-  const candidates: Candidate[] = rows
-    .filter((r) => r.sourceId)
-    .map((r) => ({
-      id: r.id,
-      sourceId: r.sourceId as string,
-      orderDate: r.orderDate,
-      status: r.status,
-      paymentStatus: r.paymentStatus,
-      customerLinked: r.customerId !== null,
-      copyOfOtherStore: copies.has(
-        copyKey(r.sourceId as string, r.orderDate, r.grandTotal.toString()),
-      ),
-    }));
-
-  let credentials: { storeHash: string; apiToken: string } | null = null;
+  let read: StoreOrderReader | null = null;
   const lines: string[] = [];
   if (options.storeRead && candidates.length > 0) {
-    const outcome = await resolveStoreCredentials(store.id);
-    if (outcome.ok) credentials = outcome.credentials;
+    const reader = await storeOrderReader(store.id);
+    if (reader.ok) read = reader.read;
     else
-      lines.push(
-        `${store.name}: store not read (${outcome.reason}); every answer is "unreadable".`,
-      );
+      lines.push(`${store.name}: store not read (${reader.reason}); every answer is "unreadable".`);
   }
 
   const surveyed: SurveyedCandidate[] = [];
   for (const candidate of candidates) {
-    const reading: StoreReading = credentials
-      ? await readOrder(credentials.storeHash, credentials.apiToken, candidate.sourceId)
+    const reading: StoreReading = read
+      ? await read(candidate.sourceId)
       : { kind: "failed", status: "network" };
     surveyed.push({ ...candidate, answer: classifyReading(reading, candidate.orderDate) });
   }

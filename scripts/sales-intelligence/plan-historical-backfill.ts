@@ -17,6 +17,8 @@
  */
 import { PrismaClient } from "@prisma/client";
 
+import { LIVE_ORDER_WHERE } from "../../src/server/services/orders/sale-rule";
+
 const prisma = new PrismaClient();
 
 /** BigCommerce line items are fetched per order: /v2/orders/{id}/products. */
@@ -53,7 +55,8 @@ async function buildGaps(storeFilter?: string): Promise<Gap[]> {
 
   const gaps: Gap[] = [];
   for (const store of stores) {
-    const where = { storeId: store.id };
+    // Live orders only: a retired order (DAT-01q) is not in the store to backfill.
+    const where = { storeId: store.id, ...LIVE_ORDER_WHERE };
     const [orders, ordersWithItems, oldest, newest, oldestWithItems] = await Promise.all([
       prisma.order.count({ where }),
       prisma.order.count({ where: { ...where, items: { some: {} } } }),
@@ -124,7 +127,9 @@ async function main(): Promise<void> {
   }
 
   // ---- 2. Attribution quality ------------------------------------------
-  const itemWhere = storeFilter ? { order: { storeId: storeFilter } } : {};
+  const itemWhere = {
+    order: storeFilter ? { storeId: storeFilter, ...LIVE_ORDER_WHERE } : LIVE_ORDER_WHERE,
+  };
   const [items, withProduct, withVariant, withCost] = await Promise.all([
     prisma.orderItem.count({ where: itemWhere }),
     prisma.orderItem.count({ where: { ...itemWhere, productId: { not: null } } }),

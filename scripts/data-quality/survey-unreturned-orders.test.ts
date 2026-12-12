@@ -26,6 +26,7 @@ describe("read-only canary", () => {
     const files = [
       join(__dirname, "survey-unreturned-orders.ts"),
       join(__dirname, "../../src/server/services/data-quality/unreturned-orders.ts"),
+      join(__dirname, "../../src/server/services/data-quality/unreturned-orders-reads.ts"),
     ];
     for (const file of files) {
       const source = readFileSync(file, "utf8");
@@ -38,7 +39,7 @@ describe("read-only canary", () => {
       const imports = [...source.matchAll(/from\s+"([^"]+)"/g)].map((m) => m[1]);
       for (const spec of imports) {
         expect(spec).toMatch(
-          /(db\/client|store-credentials|data-quality\/unreturned-orders|orders\/sale-rule)$/,
+          /(db\/client|store-credentials|unreturned-orders|unreturned-orders-reads|orders\/sale-rule)$/,
         );
       }
     }

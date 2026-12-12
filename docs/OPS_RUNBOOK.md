@@ -299,6 +299,56 @@ totals and dashboard figures for up to a minute and thirty minutes
 respectively, so a screen read straight after the run can still show the old
 figures; do not re-run on that evidence.
 
+**Retiring orders the store no longer has (DAT-01q, December 11, 2026; owner
+decision DAT-POL-9):** an order sync only ever upserts, so an order deleted in
+BigCommerce stays here and keeps counting in lifetime figures (docs/42 §8). The
+migration `20261211180000_order_deleted_at` adds `Order.deletedAt`;
+`pnpm orders:retire-unreturned` sets it, through
+`src/server/services/orders/order-retirement.ts` only. Run it as a one-off job
+after the migration is live on web and worker, dry run first:
+
+```
+pnpm orders:retire-unreturned
+pnpm orders:retire-unreturned --actor-email <you> --apply --i-understand-this-writes-to-production
+```
+
+What it does and does not do:
+- Candidates are the store's live BigCommerce orders last written before its
+  latest successful full orders walk began (the `pnpm orders:survey-unreturned`
+  selection). It refuses a store whose walk has failed records, no recorded
+  count, or more than a fifth of the live orders absent.
+- Before believing any 404, it asks the store for its newest order the walk
+  wrote (a positive control). Unless the store returns it with the stored
+  creation time, the whole store is refused and the output says why: a
+  wrong store hash or endpoint would otherwise answer 404 for every id.
+- It asks the store for each candidate by id, one at a time, and retires an
+  order only when its own store answers 404 now. Archived, incomplete, still
+  listed, a different order under the same id, or an unreadable answer: never.
+- At the write it re-checks that the row is live and unchanged since the walk,
+  so an order a sync touched meanwhile is left live.
+- The row, its items, shipments and customer link are kept. It leaves every
+  list, count, sale figure, reconciliation and the scorecard; its own page
+  still opens with a "Removed from store" notice. If the store ever returns
+  the order, the next order sync clears the mark.
+- With `--apply` it recomputes the lifetime figures of the customers linked
+  to a retired order, store by store, through the shared recompute. It writes
+  one `order.retired_from_store` audit row per order (up to 100, then one
+  summary row) and one `orders.retirement_run` row with the counts.
+- Output is counts only: per store, by the store's answer and by the sale
+  rule. `--store <storeId>` and `--limit <n>` narrow a run.
+- Each order's audit row is written as soon as it is retired. If the run
+  fails partway, the summary row and the customer recompute still run for
+  the orders already retired, and the error is then reported. Those rows are
+  no longer candidates, so a re-run picks up only the rest.
+- By design it counts the open exceptions that name a retired order and
+  leaves them open, so they stay in the exceptions queue until a person
+  closes them.
+
+Afterwards, re-run the reconciliation per store: lifetime orders should match
+the store, within any orders created or deleted since the walk. The web
+process's shared figures catch up within their cache times (up to thirty
+minutes for the dashboard).
+
 **Store-scoped keys (DAT-01j, December 10, 2026):** BigCommerce ids are
 unique only within a store, and LifeSupply.ca and WellmartMedical.com reuse
 them. Until DAT-01j, customers, categories, products and orders were keyed by

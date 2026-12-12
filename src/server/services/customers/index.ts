@@ -3,6 +3,7 @@ import type { CustomerType, Prisma } from "@prisma/client";
 import { createKeyedTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
 import { logger } from "@/server/logger";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 export type ListCustomersFilters = {
   customerType?: CustomerType;
@@ -352,6 +353,8 @@ export async function getCustomerById(id: string) {
         },
       },
       orders: {
+        // Live orders only: a retired one (DAT-01q) is no longer in the store.
+        where: LIVE_ORDER_WHERE,
         orderBy: { orderDate: "desc" },
         take: 10,
         select: {

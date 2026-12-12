@@ -196,6 +196,7 @@ export function purchaseRowsSql(args: { storeId: string; since: Date; limit: num
         WHERE o."storeId" = ${args.storeId}
           AND o."orderDate" >= ${args.since}
           AND o."customerId" IS NOT NULL
+          AND o."deletedAt" IS NULL
           AND i."productId" IS NOT NULL
           AND COALESCE(o."sourceSystem", '') <> 'seed'
           AND o.status NOT IN (${literalList(NON_SALE_ORDER_STATUSES)})

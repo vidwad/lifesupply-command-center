@@ -4,6 +4,8 @@ import { createTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
 import { logger } from "@/server/logger";
 
+import { LIVE_ORDER_WHERE } from "./sale-rule";
+
 /** Exception states that still need someone's attention. */
 export const OPEN_EXCEPTION_STATUSES = [
   "flagged",
@@ -28,7 +30,9 @@ const countCache = createTtlCache<number>(OPEN_EXCEPTION_COUNT_TTL_MS, {
 
 export function countOpenExceptions(): Promise<number> {
   return countCache.get(() =>
-    prisma.order.count({ where: { exceptionStatus: { in: [...OPEN_EXCEPTION_STATUSES] } } }),
+    prisma.order.count({
+      where: { ...LIVE_ORDER_WHERE, exceptionStatus: { in: [...OPEN_EXCEPTION_STATUSES] } },
+    }),
   );
 }
 

@@ -16,6 +16,7 @@
 import { prisma } from "@/server/db/client";
 import { writeAudit } from "@/server/audit";
 import { createOrTouchException } from "@/server/services/exceptions";
+import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import { delaySeverity, evaluateOrderDelay } from "./delay-rules";
 
@@ -56,7 +57,8 @@ export async function sweepDelayedOrders(args?: {
   const actor = args?.triggeredById ? { id: args.triggeredById } : undefined;
 
   const orders = await prisma.order.findMany({
-    where: { status: { in: SWEEP_STATUSES as unknown as never } },
+    // Retired orders (DAT-01q) are not swept: the store no longer has them.
+    where: { ...LIVE_ORDER_WHERE, status: { in: SWEEP_STATUSES as unknown as never } },
     select: {
       id: true,
       orderNumber: true,

@@ -969,6 +969,12 @@ model Order {
   metadata             Json?
   createdAt            DateTime               @default(now())
   updatedAt            DateTime               @updatedAt
+  /// Set when the store no longer has the order (DAT-01q, December 11, 2026):
+  /// absent from a complete full walk and answered 404 by a single-order read.
+  /// The row, its items, shipments and customer link are kept; it leaves every
+  /// list, count and figure. Written only by services/orders/order-retirement.ts;
+  /// the order sync clears it if the store ever returns the order again.
+  deletedAt            DateTime?
 
   store          Store           @relation(fields: [storeId], references: [id], onDelete: Restrict)
   division       Division?       @relation(fields: [divisionId], references: [id], onDelete: SetNull)

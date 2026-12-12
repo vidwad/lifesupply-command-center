@@ -49,6 +49,16 @@ describe("mapBcOrderToUpsert", () => {
     }
   });
 
+  it("reinstates a retired order the store returns again, and creates live orders", () => {
+    const { create, update } = mapBcOrderToUpsert(baseBc, {
+      storeId: "store-1",
+      divisionId: null,
+      customerId: null,
+    });
+    expect(update).toHaveProperty("deletedAt", null);
+    expect(create).not.toHaveProperty("deletedAt");
+  });
+
   it("omits CC-owned fields from the update payload", () => {
     const { update } = mapBcOrderToUpsert(baseBc, {
       storeId: "s1",

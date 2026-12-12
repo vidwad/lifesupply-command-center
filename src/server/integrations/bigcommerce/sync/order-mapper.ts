@@ -261,6 +261,10 @@ export function mapBcOrderToUpsert(
       // CC-owned fields intentionally OMITTED — Prisma preserves them.
       ...bcOwned,
       metadata,
+      // The store returned the order, so it has it: an order retired because
+      // the store once answered 404 is live again (DAT-01q). The same rule as
+      // a product the catalogue walk returns (product-mapper.ts).
+      deletedAt: null,
     },
   };
 }

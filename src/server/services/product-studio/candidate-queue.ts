@@ -186,6 +186,7 @@ export function demandSql(storeId: string, since: Date, limit = DEMAND_POOL_LIMI
       JOIN orders o ON o.id = i."orderId"
       WHERE o."storeId" = ${storeId}
         AND o."orderDate" >= ${since}
+        AND o."deletedAt" IS NULL
         AND ${SALE}
         AND COALESCE(o."sourceSystem", '') <> 'seed'
         AND i."productId" IS NOT NULL

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { AlertTriangle, ArrowLeft, ClipboardList, MessageSquare } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ClipboardList, MessageSquare, ShieldAlert } from "lucide-react";
 
 import { DataTable, TBody, TD, TH, THead, TR } from "@/components/data/DataTable";
 import {
@@ -41,6 +41,9 @@ export default async function OrderDetailPage({ params }: Props) {
   if (!order) notFound();
 
   const tasks = await getRelatedTasks(order.id);
+  // Retired (DAT-01q): the store no longer has this order. The page still
+  // opens, like a removed product's, so history and links keep working.
+  const removed = order.deletedAt;
   const canUpdate = userHasPermission(user, PERMISSIONS.ORDERS_UPDATE);
   const canResolveException = userHasPermission(user, PERMISSIONS.ORDERS_MANAGE_EXCEPTIONS);
   const exceptionOpen =
@@ -80,6 +83,7 @@ export default async function OrderDetailPage({ params }: Props) {
             { label: "Fulfillment", value: order.fulfillmentStatus },
             { label: "Exception", value: order.exceptionStatus },
             { label: "Total", value: formatCurrency(order.grandTotal) },
+            ...(removed ? [{ label: "Removed from store", value: formatDate(removed) }] : []),
           ],
         }}
       />
@@ -93,6 +97,7 @@ export default async function OrderDetailPage({ params }: Props) {
         }
         actions={
           <div className="flex flex-wrap gap-2">
+            {removed ? <Badge variant="destructive">Removed from store</Badge> : null}
             <OrderStatusBadge status={order.status} />
             <PaymentStatusBadge status={order.paymentStatus} />
             <FulfillmentStatusBadge status={order.fulfillmentStatus} />
@@ -111,6 +116,22 @@ export default async function OrderDetailPage({ params }: Props) {
           </div>
         }
       />
+
+      {removed ? (
+        <div className="mx-4 mt-4 flex gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-4 text-sm text-destructive md:mx-6">
+          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-medium">{order.store.name} no longer has this order.</p>
+            <p className="mt-1">
+              The store answered that no order with this number exists; the Command Center noticed
+              on {formatDate(removed)}. Its line items, shipments and customer link are kept here.
+              It no longer appears in the orders list and counts in no sales, customer lifetime or
+              reconciliation figure. If the store ever returns it again, the next order sync
+              restores it.
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-6 p-4 md:p-6 lg:grid-cols-3">
         {/* Main column */}
@@ -144,7 +165,7 @@ export default async function OrderDetailPage({ params }: Props) {
             </Card>
           )}
 
-          {canUpdate && (
+          {canUpdate && !removed && (
             <Card>
               <CardHeader className="pb-3">
                 <CardTitle className="text-base">Update order status</CardTitle>

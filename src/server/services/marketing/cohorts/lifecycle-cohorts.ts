@@ -376,6 +376,7 @@ export function cohortCustomersSql(args: {
       WHERE o."storeId" = ${args.storeId}
         AND o."orderDate" >= ${args.since}
         AND o."customerId" IS NOT NULL
+        AND o."deletedAt" IS NULL
         AND COALESCE(o."sourceSystem", '') <> 'seed'
         AND o.status NOT IN (${literalList(NON_SALE_ORDER_STATUSES)})
         AND o."paymentStatus" NOT IN (${literalList(NON_SALE_PAYMENT_STATUSES)})

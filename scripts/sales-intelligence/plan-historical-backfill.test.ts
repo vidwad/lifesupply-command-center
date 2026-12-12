@@ -74,8 +74,12 @@ describe("the planner calls nothing external", () => {
     // output names syncOrderItemsForOrder() when recommending it as the
     // backfill source, and describing a thing is not calling it.
     const imports = code.match(/^import .*$/gm) ?? [];
-    expect(imports).toHaveLength(1);
+    expect(imports).toHaveLength(2);
     expect(imports[0]).toBe('import { PrismaClient } from "@prisma/client";');
+    // The shared live-order filter (DAT-01q): a pure constant, no client.
+    expect(imports[1]).toBe(
+      'import { LIVE_ORDER_WHERE } from "../../src/server/services/orders/sale-rule";',
+    );
     for (const path of ["integrations/bigcommerce", "services/sync", "bigcommerce-dispatch"]) {
       expect(code, path).not.toMatch(new RegExp(`from ["'][^"']*${path}`));
     }

@@ -162,6 +162,7 @@ export function orderMonthSql(since: Date): Prisma.Sql {
         o.metadata -> 'bcRaw' ->> 'status_id' AS bc_status
       FROM orders o
       WHERE o."orderDate" >= ${since}
+        AND o."deletedAt" IS NULL
       OFFSET 0
     ) x
     GROUP BY 1, 2
@@ -180,6 +181,7 @@ export function lineMonthSql(since: Date): Prisma.Sql {
     FROM order_items i
     JOIN orders o ON o.id = i."orderId"
     WHERE o."orderDate" >= ${since}
+      AND o."deletedAt" IS NULL
       AND ${saleCondition()}
     GROUP BY 1, 2
   `;
@@ -211,6 +213,7 @@ export function backlogSql(): Prisma.Sql {
      AND c."deletedAt" IS NULL
     WHERE o."customerId" IS NULL
       AND o."sourceSystem" = 'bigcommerce'
+      AND o."deletedAt" IS NULL
     GROUP BY 1
   `;
 }
