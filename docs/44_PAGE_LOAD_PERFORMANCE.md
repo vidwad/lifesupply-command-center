@@ -206,7 +206,7 @@ Production `EXPLAIN (ANALYZE, BUFFERS)`, cold, after the migration and the retir
 | Default orders list, 50 newest | not measured | 0.15 ms, backward scan of `orders_orderDate_idx` with a residual filter |
 | Count of order items joined to live orders (sales readiness) | not measured | 24.7 s: nested loop over 96,922 orders, because the planner estimates 484 live rows |
 
-The list keeps its index. The counts lose their index-only scans, but those scans already fetched most rows from the heap because the visibility map is stale (the `VACUUM` item below), so they cost about 1.4 times as much. The join is the real regression: the new column has no statistics until the table is analysed, so the planner treats `"deletedAt" IS NULL` as selective. Running `ANALYZE orders` (statistics only, no vacuum) or the next autoanalyze (`n_mod_since_analyze` 8,351 of about 9,800 needed on December 12) corrects the estimate; re-measure the join afterwards.
+The list keeps its index. The counts lose their index-only scans, but those scans already fetched most rows from the heap because the visibility map is stale (the `VACUUM` item below), so they cost about 2.2 times (all orders) and 1.4 times (active statuses) as much. The join is the real regression: the new column has no statistics until the table is analysed, so the planner treats `"deletedAt" IS NULL` as selective. Running `ANALYZE orders` (statistics only, no vacuum) or the next autoanalyze (`n_mod_since_analyze` 8,351 of about 9,700 needed on December 12) corrects the estimate; re-measure the join afterwards.
 
 ## 6. Open items
 
