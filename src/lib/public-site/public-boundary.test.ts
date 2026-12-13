@@ -732,6 +732,9 @@ describe("document structure", () => {
     expect(code).toContain("${NAV_RULE} group-hover/label:after:w-full");
     expect(code).toMatch(/`group\/label lsh-display /);
     expect(code.match(/\$\{NAV_RULE\}/g)).toHaveLength(3);
+    // In the mobile panel the label stays put when tapped, so its line
+    // extends only where the device can hover.
+    expect(code).toContain("${NAV_RULE} [@media(hover:hover)]:hover:after:w-full");
   });
 
   it("carries no Investor information button in the header or the panel (product owner, 2026-09-09)", () => {

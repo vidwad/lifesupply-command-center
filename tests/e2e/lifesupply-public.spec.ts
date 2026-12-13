@@ -861,6 +861,16 @@ test.describe("LifeSupply public site", () => {
     expect(await lineBottom(word)).toBe(await lineBottom(link));
     // Hovering still opens the menu, as before.
     await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    // On a Solutions page the word carries the short bar a current link
+    // carries: About shows it here, Solutions on one of its own pages.
+    await page.mouse.move(700, 600);
+    const current = nav.getByRole("link", { name: "About", exact: true });
+    await expect.poll(async () => (await rule(current)).width, { timeout: 5000 }).toBe(20);
+    await page.goto("/clinic-solutions");
+    await page.mouse.move(700, 600);
+    await expect.poll(async () => (await rule(word)).width, { timeout: 5000 }).toBe(20);
+    expect((await rule(current)).width).toBe(0);
   });
 
   test("opens the Solutions menu from the keyboard, with four entries and no page of its own", async ({
@@ -963,6 +973,28 @@ test.describe("LifeSupply public site", () => {
     // rows all read the same way (product owner, 2026-09-11).
     await expect(panel.getByRole("button", { name: "Solutions", exact: true })).toBeVisible();
     await expect(panel.getByRole("link", { name: "Solutions", exact: true })).toHaveCount(0);
+    // The label has the red line the other labels have, drawn out only by a
+    // hover. A touch screen leaves a tapped button "hovered", and this one
+    // stays on the page, so here a tap must not leave the line under it.
+    const solutionsLabel = panel.getByRole("button", { name: "Solutions", exact: true });
+    const lineOf = () =>
+      solutionsLabel.evaluate((el) => {
+        const line = getComputedStyle(el, "::after");
+        return `${line.width} ${line.height} ${line.backgroundColor}`;
+      });
+    const aboutLine = await panel
+      .getByRole("link", { name: "About", exact: true })
+      .evaluate((el) => {
+        const line = getComputedStyle(el, "::after");
+        return `${line.height} ${line.backgroundColor}`;
+      });
+    expect(await lineOf()).toBe(`0px ${aboutLine}`);
+    await solutionsLabel.click();
+    await expect(solutionsLabel).toHaveAttribute("aria-expanded", "true");
+    await page.waitForTimeout(500);
+    expect(await lineOf()).toBe(`0px ${aboutLine}`);
+    await solutionsLabel.click();
+    await expect(solutionsLabel).toHaveAttribute("aria-expanded", "false");
     const chevrons = panel.locator('button[aria-label^="Expand"], button[aria-label^="Collapse"]');
     // One per group that has children: Solutions, and Investors, whose menu
     // is Investor Info and Company News since 2026-09-13. About lost its only

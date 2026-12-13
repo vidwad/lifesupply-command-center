@@ -537,7 +537,10 @@ export function LifeSupplyLayout({ children }: { children: React.ReactNode }) {
                      * goes nowhere. It is styled as the other labels are, and
                      * it keeps the same bordered chevron beside it, so every
                      * row in the panel reads the same way (product owner,
-                     * 2026-09-11).
+                     * 2026-09-11). The line extends only where the device
+                     * can hover: a touch screen keeps a tapped button
+                     * "hovered", and this one stays on the page when tapped,
+                     * so the line would otherwise be left under it.
                      */}
                     {group.href === null ? (
                       <button
@@ -545,7 +548,7 @@ export function LifeSupplyLayout({ children }: { children: React.ReactNode }) {
                         onClick={() => toggleGroup(group.key)}
                         aria-expanded={expandedGroup === group.key}
                         aria-controls={`lsh-mobile-group-${group.key}`}
-                        className={`lsh-display relative inline-flex min-h-11 w-fit items-center py-2 text-left text-sm text-white/85 transition-colors after:w-0 hover:text-white ${NAV_RULE} hover:after:w-full`}
+                        className={`lsh-display relative inline-flex min-h-11 w-fit items-center py-2 text-left text-sm text-white/85 transition-colors after:w-0 hover:text-white ${NAV_RULE} [@media(hover:hover)]:hover:after:w-full`}
                       >
                         {group.label}
                       </button>
