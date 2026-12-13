@@ -799,6 +799,80 @@ test.describe("LifeSupply public site", () => {
     await expect(solutions).toBeVisible();
     expect(await solutions.locator("a").count()).toBeGreaterThan(0);
   });
+  test("draws the same red line under Solutions on hover as under the other menu items", async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, "desktop navigation only");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/about-us");
+    const nav = page.getByRole("navigation", { name: "Primary navigation" });
+    const rule = (target: ReturnType<typeof nav.locator>) =>
+      target.evaluate((el) => {
+        const line = getComputedStyle(el, "::after");
+        const box = el.getBoundingClientRect();
+        return {
+          width: Math.round(parseFloat(line.width)),
+          label: Math.round(box.width),
+          height: line.height,
+          colour: line.backgroundColor,
+          bottom: line.bottom,
+        };
+      });
+    // A link, for comparison: no line at rest, the full word on hover.
+    const link = nav.getByRole("link", { name: "Contact", exact: true });
+    expect((await rule(link)).width).toBe(0);
+    await link.hover();
+    // The line takes a third of a second to arrive, so wait for it to stop.
+    const settled = async (target: ReturnType<typeof nav.locator>) => {
+      await expect
+        .poll(
+          async () => {
+            const now = await rule(target);
+            return now.label - now.width;
+          },
+          { timeout: 5000 },
+        )
+        .toBe(0);
+      return rule(target);
+    };
+    const onLink = await settled(link);
+    expect(onLink.width).toBeGreaterThan(40);
+
+    // Solutions is a button with no page of its own. Its word gets the same
+    // line: none at rest, the width of the word on hover, the same weight,
+    // colour and place, and not under the chevron.
+    const trigger = nav.getByRole("button", { name: /Solutions menu$/ });
+    const word = trigger.locator("[data-nav-label]");
+    await page.mouse.move(700, 600);
+    await expect.poll(async () => (await rule(word)).width, { timeout: 5000 }).toBe(0);
+    await trigger.hover();
+    const onWord = await settled(word);
+    expect(onWord.width).toBeGreaterThan(40);
+    expect(onWord.height).toBe(onLink.height);
+    expect(onWord.colour).toBe(onLink.colour);
+    expect(onWord.bottom).toBe(onLink.bottom);
+    expect(onWord.label).toBeLessThan(
+      Math.round(await trigger.evaluate((el) => el.getBoundingClientRect().width)),
+    );
+    // The two lines sit at the same height in the header.
+    const lineBottom = (target: ReturnType<typeof nav.locator>) =>
+      target.evaluate((el) => Math.round(el.getBoundingClientRect().bottom));
+    expect(await lineBottom(word)).toBe(await lineBottom(link));
+    // Hovering still opens the menu, as before.
+    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+
+    // On a Solutions page the word carries the short bar a current link
+    // carries: About shows it here, Solutions on one of its own pages.
+    await page.mouse.move(700, 600);
+    const current = nav.getByRole("link", { name: "About", exact: true });
+    await expect.poll(async () => (await rule(current)).width, { timeout: 5000 }).toBe(20);
+    await page.goto("/clinic-solutions");
+    await page.mouse.move(700, 600);
+    await expect.poll(async () => (await rule(word)).width, { timeout: 5000 }).toBe(20);
+    expect((await rule(current)).width).toBe(0);
+  });
+
   test("opens the Solutions menu from the keyboard, with four entries and no page of its own", async ({
     page,
     isMobile,
@@ -899,6 +973,28 @@ test.describe("LifeSupply public site", () => {
     // rows all read the same way (product owner, 2026-09-11).
     await expect(panel.getByRole("button", { name: "Solutions", exact: true })).toBeVisible();
     await expect(panel.getByRole("link", { name: "Solutions", exact: true })).toHaveCount(0);
+    // The label has the red line the other labels have, drawn out only by a
+    // hover. A touch screen leaves a tapped button "hovered", and this one
+    // stays on the page, so here a tap must not leave the line under it.
+    const solutionsLabel = panel.getByRole("button", { name: "Solutions", exact: true });
+    const lineOf = () =>
+      solutionsLabel.evaluate((el) => {
+        const line = getComputedStyle(el, "::after");
+        return `${line.width} ${line.height} ${line.backgroundColor}`;
+      });
+    const aboutLine = await panel
+      .getByRole("link", { name: "About", exact: true })
+      .evaluate((el) => {
+        const line = getComputedStyle(el, "::after");
+        return `${line.height} ${line.backgroundColor}`;
+      });
+    expect(await lineOf()).toBe(`0px ${aboutLine}`);
+    await solutionsLabel.click();
+    await expect(solutionsLabel).toHaveAttribute("aria-expanded", "true");
+    await page.waitForTimeout(500);
+    expect(await lineOf()).toBe(`0px ${aboutLine}`);
+    await solutionsLabel.click();
+    await expect(solutionsLabel).toHaveAttribute("aria-expanded", "false");
     const chevrons = panel.locator('button[aria-label^="Expand"], button[aria-label^="Collapse"]');
     // One per group that has children: Solutions, and Investors, whose menu
     // is Investor Info and Company News since 2026-09-13. About lost its only
