@@ -726,6 +726,12 @@ describe("document structure", () => {
     // Active: a short bar under the first letters; inactive: none.
     expect(code).toContain('"text-white after:w-5"');
     expect(code).toContain('"text-white/85 after:w-0 hover:text-white"');
+    // Solutions is a button, having no page, and carries the same rule under
+    // its word: on the desktop from a hover anywhere on the button, and in
+    // the mobile panel on the label itself (product owner, 2026-12-13).
+    expect(code).toContain("${NAV_RULE} group-hover/label:after:w-full");
+    expect(code).toMatch(/`group\/label lsh-display /);
+    expect(code.match(/\$\{NAV_RULE\}/g)).toHaveLength(3);
   });
 
   it("carries no Investor information button in the header or the panel (product owner, 2026-09-09)", () => {

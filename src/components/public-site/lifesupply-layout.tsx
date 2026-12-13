@@ -34,6 +34,15 @@ function isActiveRoute(pathname: string | null, href: string) {
   return strip(pathname ?? "") === strip(href);
 }
 
+/*
+ * The red rule under a navigation label: a bar that widens across the label
+ * on hover, with no motion under reduced motion. The links use it, and so
+ * does the Solutions label, which is a button because it has no page of its
+ * own (product owner, 2026-12-13: it was the one item without the line).
+ */
+const NAV_RULE =
+  "after:absolute after:bottom-0 after:left-0 after:h-0.5 after:bg-[var(--lsh-brand-red)] after:transition-[width] after:duration-300 motion-reduce:after:transition-none";
+
 /**
  * A navigation link with the LLD interaction: the active page carries a
  * short red bar under the first few letters rather than a rule across the
@@ -81,7 +90,7 @@ function NavItem({
   const active = !neverCurrent && (forceActive || (!external && isActiveRoute(pathname, href)));
   const classes =
     variant === "inline" || variant === "primary"
-      ? `lsh-display relative inline-flex min-h-11 min-w-11 w-fit items-center gap-1 py-2 text-sm transition-colors after:absolute after:bottom-0 after:left-0 after:h-0.5 after:bg-[var(--lsh-brand-red)] after:transition-[width] after:duration-300 hover:after:w-full motion-reduce:after:transition-none ${
+      ? `lsh-display relative inline-flex min-h-11 min-w-11 w-fit items-center gap-1 py-2 text-sm transition-colors ${NAV_RULE} hover:after:w-full ${
           active ? "text-white after:w-5" : "text-white/85 after:w-0 hover:text-white"
         } ${className}`.trim()
       : variant === "utility"
@@ -253,13 +262,24 @@ function NavGroupMenu({ group }: { group: NavGroup }) {
         aria-label={`${open ? "Close" : "Open"} ${group.label} menu`}
         className={
           group.href === null
-            ? `lsh-display inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap text-sm transition-colors ${
+            ? `group/label lsh-display inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap text-sm transition-colors ${
                 childActive ? "text-white" : "text-white/85 hover:text-white"
               }`
             : "grid h-11 w-11 place-items-center text-white/85 transition-colors hover:text-white"
         }
       >
-        {group.href === null ? group.label : null}
+        {group.href === null ? (
+          // The rule sits under the word, as it does under a link, and not
+          // under the chevron; hovering any part of the button extends it.
+          <span
+            data-nav-label
+            className={`relative inline-flex min-h-11 items-center py-2 ${NAV_RULE} group-hover/label:after:w-full ${
+              childActive ? "after:w-5" : "after:w-0"
+            }`}
+          >
+            {group.label}
+          </span>
+        ) : null}
         <ChevronDown
           size={13}
           aria-hidden="true"
@@ -525,7 +545,7 @@ export function LifeSupplyLayout({ children }: { children: React.ReactNode }) {
                         onClick={() => toggleGroup(group.key)}
                         aria-expanded={expandedGroup === group.key}
                         aria-controls={`lsh-mobile-group-${group.key}`}
-                        className="lsh-display inline-flex min-h-11 items-center text-left text-sm text-white/85 transition-colors hover:text-white"
+                        className={`lsh-display relative inline-flex min-h-11 w-fit items-center py-2 text-left text-sm text-white/85 transition-colors after:w-0 hover:text-white ${NAV_RULE} hover:after:w-full`}
                       >
                         {group.label}
                       </button>
