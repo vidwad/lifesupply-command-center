@@ -242,8 +242,9 @@ function ScenePlate({
       className="absolute inset-[-6%]"
     >
       <motion.div
-        // Keyed on who is writing: when script stops (the visitor's switch),
-        // the element is made afresh, so nothing script last wrote stays on it.
+        // Keyed on who is writing: when script stops (the system asks for
+        // reduced motion), the element is made afresh, so nothing script last
+        // wrote stays on it.
         key={active && driver === "script" ? "scripted" : "plain"}
         aria-hidden="true"
         data-scene-layer={layer}

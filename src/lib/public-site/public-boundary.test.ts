@@ -532,8 +532,8 @@ describe("brand tokens", () => {
     expect(scene).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
     expect(scene).not.toMatch(/Background motion|aria-pressed|SceneMotionToggle/);
     expect(scene).toMatch(/prefers-reduced-motion: reduce/);
-    expect(hero).not.toMatch(/<button\b/);
-    expect(stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`))).not.toMatch(/SceneMotionToggle/);
+    // The home hero is handed nothing but its copy and its two actions.
+    expect(source).not.toMatch(/SceneMotionToggle|footer=/);
     // The wheel is eased by a library fetched only when it will be used, so
     // the server render and a phone never carry it; the server render says
     // the wheel is the browser's own. The library stores nothing either,
