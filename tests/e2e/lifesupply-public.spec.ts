@@ -398,7 +398,7 @@ test.describe("LifeSupply public site", () => {
     expect(Math.abs(stillAfter - stillBefore)).toBeLessThan(0.5);
   });
 
-  test("moves the three plates of the home scene at different rates, and stops on request", async ({
+  test("moves the three plates of the home scene at different rates, with no control of its own", async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -441,11 +441,15 @@ test.describe("LifeSupply public site", () => {
       await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
     ).toBeLessThanOrEqual(0);
 
+    // The page offers no switch for the scene (product owner, 2026-12-13):
+    // it moves for everyone whose system has not asked for reduced motion,
+    // and the hero holds no button at all.
     await page.evaluate(() => window.scrollTo(0, 0));
-    const toggle = page.getByRole("button", { name: /Background motion/ });
-    await expect(toggle).toHaveAttribute("aria-pressed", "true");
-    await toggle.click();
-    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByRole("button", { name: /Background motion/ })).toHaveCount(0);
+    await expect(page.locator("[data-public-hero] button")).toHaveCount(0);
+    // The system setting is still followed, at once, if it changes while
+    // the page is open: the plates go back to rest, and move again after.
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(root).toHaveAttribute("data-scene-motion", "off");
     for (const layer of ["far", "mid", "near"])
       expect(
@@ -453,17 +457,33 @@ test.describe("LifeSupply public site", () => {
           .locator(`[data-scene-layer="${layer}"]`)
           .evaluate((el) => getComputedStyle(el).transform),
       ).toBe("none");
-    // The switch is in view on arrival, and its name does not change with
-    // its state: the pressed state carries on and off.
-    await expect(toggle).toBeInViewport();
-    await expect(toggle).toHaveAccessibleName("Background motion");
-    // The choice lasts for the visit and is written nowhere: the privacy
-    // page says no control stores anything, and a reload starts afresh.
+    // Nothing is stored by any of it, as the privacy page says.
     expect(await page.evaluate(() => window.localStorage.length)).toBe(0);
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0);
-    await page.reload();
-    await expect(page.locator("[data-home-parallax]")).toHaveAttribute("data-scene-motion", "on");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await expect(root).toHaveAttribute("data-scene-motion", "on");
   });
+
+  for (const size of [
+    { name: "a phone", width: 390, height: 844 },
+    { name: "a tablet", width: 820, height: 1180 },
+    { name: "a desktop", width: 1440, height: 900 },
+  ])
+    test(`moves the home scene on ${size.name}`, async ({ page }) => {
+      await page.setViewportSize({ width: size.width, height: size.height });
+      await page.goto("/");
+      const root = page.locator("[data-home-parallax]");
+      await expect(root).toHaveAttribute("data-scene-motion", "on");
+      await expect(page.getByRole("button", { name: /Background motion/ })).toHaveCount(0);
+      const scaleOf = (layer: string) =>
+        page
+          .locator(`[data-scene-layer="${layer}"]`)
+          .evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.5));
+      await expect
+        .poll(async () => (await scaleOf("near")) - (await scaleOf("far")), { timeout: 8000 })
+        .toBeGreaterThan(0.05);
+    });
 
   test("eases the mouse wheel on the home page where there is a mouse, and only there", async ({
     page,
@@ -598,13 +618,13 @@ test.describe("LifeSupply public site", () => {
       3,
     );
 
-    // Switching the scene off hands the wheel back to the browser.
+    // When the system asks for reduced motion the scene goes still and the
+    // wheel goes back to the browser; when it stops asking, both return.
     await page.evaluate(() => window.scrollTo(0, 0));
-    const toggle = page.getByRole("button", { name: /Background motion/ });
-    await toggle.click();
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(root).toHaveAttribute("data-scene-wheel", "native");
     await expect(html).not.toHaveClass(/lenis/);
-    await toggle.click();
+    await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect(html).toHaveClass(/(^|\s)lenis(\s|$)/);
 
     // Leaving the home page takes the easing down with it: no other page
@@ -647,11 +667,10 @@ test.describe("LifeSupply public site", () => {
     await expect
       .poll(async () => (await scaleOf("mid")) - (await scaleOf("far")), { timeout: 8000 })
       .toBeGreaterThan(0.05);
-    // Switched off part-way down the page, nothing script last wrote stays
-    // behind: every plate is back in place at full strength, and the veil
-    // and glow hold their still values.
-    const toggle = page.getByRole("button", { name: /Background motion/ });
-    await toggle.evaluate((el) => (el as HTMLButtonElement).click());
+    // If the system asks for reduced motion part-way down the page, nothing
+    // script last wrote stays behind: every plate is back in place at full
+    // strength, and the veil and glow hold their still values.
+    await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(root).toHaveAttribute("data-scene-motion", "off");
     for (const layer of ["far", "mid", "near"]) {
       const plate = page.locator(`[data-scene-layer="${layer}"]`);
@@ -705,8 +724,8 @@ test.describe("LifeSupply public site", () => {
     await expect(image).toHaveCount(1);
     expect(await image.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
     expect(await image.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
-    // The scene's three plates hold still, and the switch is not offered:
-    // the system preference has already made the choice.
+    // The scene's three plates hold still: the system preference is the
+    // one thing that stops them, and the page has no switch of its own.
     await expect(page.locator("[data-home-parallax]")).toHaveAttribute("data-scene-motion", "off");
     for (const layer of ["far", "mid", "near"])
       expect(

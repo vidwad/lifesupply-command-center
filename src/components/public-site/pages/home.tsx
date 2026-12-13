@@ -4,7 +4,6 @@ import { ActionLink } from "@/components/public-site/action-link";
 import { BrandGrid } from "@/components/public-site/brand-grid";
 import {
   HomeParallax,
-  SceneMotionToggle,
   SceneRail,
   type SceneRailItem,
 } from "@/components/public-site/home-parallax";
@@ -68,7 +67,6 @@ export function LifeSupplyHome() {
                 </ActionLink>
               </>
             }
-            footer={<SceneMotionToggle />}
           />
         </div>
 

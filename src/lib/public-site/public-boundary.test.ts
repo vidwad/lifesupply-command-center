@@ -525,10 +525,15 @@ describe("brand tokens", () => {
     expect(stage).not.toContain("data-hero-band");
     // The stage's own ground is black: the screen-blended plates need it.
     expect(stage).toMatch(/data-home-parallax[^>]*class="[^"]*bg-\[var\(--lsh-ink\)\]/);
-    // The switch lasts for the visit and stores nothing, as the privacy page
-    // states of every control on the site.
+    // The scene stores nothing, as the privacy page states of the site, and
+    // offers no switch of its own (product owner, 2026-12-13): it moves on
+    // every size of screen unless the system asks for reduced motion.
     const scene = stripComments(read(`${PUBLIC_DIR}/home-parallax.tsx`));
     expect(scene).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
+    expect(scene).not.toMatch(/Background motion|aria-pressed|SceneMotionToggle/);
+    expect(scene).toMatch(/prefers-reduced-motion: reduce/);
+    expect(hero).not.toMatch(/<button\b/);
+    expect(stripComments(read(`${PUBLIC_DIR}/pages/home.tsx`))).not.toMatch(/SceneMotionToggle/);
     // The wheel is eased by a library fetched only when it will be used, so
     // the server render and a phone never carry it; the server render says
     // the wheel is the browser's own. The library stores nothing either,

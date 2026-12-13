@@ -313,8 +313,7 @@
    * that home-scene.ts records, on the compositor and in step with the
    * page. Script applies the same figures where this is not supported
    * (data-scene-driver="script"), and nothing moves at all when the scene is
-   * still (data-scene-motion="off"): reduced motion, no JavaScript, or the
-   * visitor's own switch.
+   * still (data-scene-motion="off"): reduced motion or no JavaScript.
    */
   @supports (animation-timeline: view()) {
     .lsh-home-parallax {
