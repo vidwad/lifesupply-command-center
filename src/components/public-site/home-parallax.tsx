@@ -11,16 +11,7 @@ import {
   useTransform,
   type MotionValue,
 } from "motion/react";
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import {
   HOME_SCENE,
@@ -54,9 +45,11 @@ import {
  *
  * Nothing here is content. The stage is hidden from assistive technology and
  * takes no pointer events; every word on the page is ordinary HTML above it.
- * The server render, the first client render, a visitor who prefers reduced
- * motion and a visitor who turns the motion off all get the same three
- * plates stacked still, with no transform on them at all.
+ * The server render, the first client render and a visitor whose system asks
+ * for reduced motion all get the same three plates stacked still, with no
+ * transform on them at all. Everyone else gets the moving scene, on every
+ * size of screen: the page offers no control of its own for it (product
+ * owner, 2026-12-13).
  */
 
 const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
@@ -93,7 +86,7 @@ const WHEEL_EASE = 0.11;
 /**
  * Eases wheel scrolling while `enabled`, and says whether it is doing so.
  * The library is fetched only then, so a phone never downloads it, and it is
- * taken down again when the scene is switched off or the page is left. If
+ * taken down again when the scene goes still or the page is left. If
  * it cannot be fetched the wheel simply stays the browser's own.
  *
  * Only the wheel is eased. A glide lasts most of a second and rewrites the
@@ -153,47 +146,6 @@ function usePrefersStill() {
     () => true,
   );
 }
-
-/*
- * The visitor's switch, kept outside React so every reader sees one value.
- * It lasts for the visit only and is written nowhere: the privacy page says
- * the site stores nothing a control can write, and this keeps that true.
- */
-let wantedThisVisit = true;
-const wantedListeners = new Set<() => void>();
-
-function readWanted() {
-  return wantedThisVisit;
-}
-
-function writeWanted(next: boolean) {
-  wantedThisVisit = next;
-  for (const listener of wantedListeners) listener();
-}
-
-function subscribeWanted(onChange: () => void) {
-  wantedListeners.add(onChange);
-  return () => {
-    wantedListeners.delete(onChange);
-  };
-}
-
-interface SceneMotion {
-  /** The visitor's own switch; the system preference is applied on top of it. */
-  wanted: boolean;
-  /** Whether the plates are actually moving. */
-  active: boolean;
-  /** False when the system preference already holds the scene still. */
-  available: boolean;
-  toggle: () => void;
-}
-
-const SceneMotionContext = createContext<SceneMotion>({
-  wanted: true,
-  active: false,
-  available: false,
-  toggle: () => {},
-});
 
 const STOPS = [...HOME_SCENE_STOPS];
 
@@ -290,8 +242,9 @@ function ScenePlate({
       className="absolute inset-[-6%]"
     >
       <motion.div
-        // Keyed on who is writing: when script stops (the visitor's switch),
-        // the element is made afresh, so nothing script last wrote stays on it.
+        // Keyed on who is writing: when script stops (the system asks for
+        // reduced motion), the element is made afresh, so nothing script last
+        // wrote stays on it.
         key={active && driver === "script" ? "scripted" : "plain"}
         aria-hidden="true"
         data-scene-layer={layer}
@@ -348,17 +301,9 @@ export function HomeParallax({
   rail?: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const prefersStill = usePrefersStill();
-  const wanted = useSyncExternalStore(subscribeWanted, readWanted, () => true);
-  const toggle = useCallback(() => writeWanted(!readWanted()), []);
-
-  const active = wanted && !prefersStill;
+  const active = !usePrefersStill();
   const driver = useSceneDriver();
   const scripted = active && driver === "script";
-  const context = useMemo<SceneMotion>(
-    () => ({ wanted, active, available: !prefersStill, toggle }),
-    [wanted, active, prefersStill, toggle],
-  );
 
   const finePointer = useFinePointer();
   const easedWheel = useEasedWheel(active && finePointer);
@@ -390,92 +335,58 @@ export function HomeParallax({
   const glow = useTransform(progress, [0, 0.5, 1], [0.55, 0.9, 0.7]);
 
   return (
-    <SceneMotionContext.Provider value={context}>
-      <div
-        ref={ref}
-        data-home-parallax
-        data-scene-motion={active ? "on" : "off"}
-        data-scene-driver={driver}
-        data-scene-wheel={easedWheel ? "eased" : "native"}
-        className="lsh-home-parallax relative isolate bg-[var(--lsh-ink)] text-white"
-      >
-        {scripted ? <ScriptedProgress target={ref} into={progress} eased={easedWheel} /> : null}
-        <div
-          aria-hidden="true"
-          data-home-scene
-          // The largest viewport height, not the smallest: on a phone the
-          // address bar slides away as the page scrolls, and a stage sized
-          // for the bar's presence would leave a strip uncovered below it.
-          className="pointer-events-none sticky top-0 z-0 h-[100lvh] overflow-hidden"
-        >
-          {(["far", "mid", "near"] as const).map((layer) => (
-            <ScenePlate
-              key={layer}
-              layer={layer}
-              progress={progress}
-              pointerX={pointerX}
-              pointerY={pointerY}
-              active={active}
-              driver={driver}
-            />
-          ))}
-          <motion.span
-            key={scripted ? "glow-scripted" : "glow-plain"}
-            data-scene-glow
-            className="lsh-home-scene-glow absolute inset-0"
-            style={scripted ? { opacity: glow } : undefined}
-          />
-          <span className="lsh-home-scene-grade absolute inset-0" />
-          <motion.span
-            key={scripted ? "veil-scripted" : "veil-plain"}
-            data-scene-veil
-            className="lsh-home-scene-veil absolute inset-0 bg-black"
-            style={scripted ? { opacity: veil } : undefined}
-          />
-          {active ? (
-            <motion.span
-              data-scene-progress
-              className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-[var(--lsh-brand-red)]"
-              style={scripted ? { scaleX: progress } : undefined}
-            />
-          ) : null}
-        </div>
-        {rail}
-        <div className="relative z-10 -mt-[100lvh]">{children}</div>
-      </div>
-    </SceneMotionContext.Provider>
-  );
-}
-
-/**
- * The visitor's own switch for the scene, in the manner of a pause control.
- * It is not offered when the system preference already holds the scene still.
- */
-export function SceneMotionToggle({ className = "" }: { className?: string }) {
-  const { wanted, available, toggle } = useContext(SceneMotionContext);
-  if (!available) return null;
-  return (
-    <button
-      type="button"
-      onClick={toggle}
-      aria-pressed={wanted}
-      data-scene-toggle
-      className={`lsh-display inline-flex min-h-11 items-center gap-2.5 bg-black/80 px-3.5 text-xs text-white transition-colors hover:bg-black ${className}`.trim()}
+    <div
+      ref={ref}
+      data-home-parallax
+      data-scene-motion={active ? "on" : "off"}
+      data-scene-driver={driver}
+      data-scene-wheel={easedWheel ? "eased" : "native"}
+      className="lsh-home-parallax relative isolate bg-[var(--lsh-ink)] text-white"
     >
-      <span aria-hidden="true" className="flex h-3 w-3 items-center justify-center gap-[3px]">
-        {wanted ? (
-          <>
-            <span className="h-3 w-[3px] bg-current" />
-            <span className="h-3 w-[3px] bg-current" />
-          </>
-        ) : (
-          <span className="h-0 w-0 border-y-[6px] border-l-[10px] border-y-transparent border-l-current" />
-        )}
-      </span>
-      {/* The pressed state carries on and off; the name itself does not change. */}
-      Background motion
-      <span aria-hidden="true">{wanted ? "on" : "off"}</span>
-    </button>
+      {scripted ? <ScriptedProgress target={ref} into={progress} eased={easedWheel} /> : null}
+      <div
+        aria-hidden="true"
+        data-home-scene
+        // The largest viewport height, not the smallest: on a phone the
+        // address bar slides away as the page scrolls, and a stage sized
+        // for the bar's presence would leave a strip uncovered below it.
+        className="pointer-events-none sticky top-0 z-0 h-[100lvh] overflow-hidden"
+      >
+        {(["far", "mid", "near"] as const).map((layer) => (
+          <ScenePlate
+            key={layer}
+            layer={layer}
+            progress={progress}
+            pointerX={pointerX}
+            pointerY={pointerY}
+            active={active}
+            driver={driver}
+          />
+        ))}
+        <motion.span
+          key={scripted ? "glow-scripted" : "glow-plain"}
+          data-scene-glow
+          className="lsh-home-scene-glow absolute inset-0"
+          style={scripted ? { opacity: glow } : undefined}
+        />
+        <span className="lsh-home-scene-grade absolute inset-0" />
+        <motion.span
+          key={scripted ? "veil-scripted" : "veil-plain"}
+          data-scene-veil
+          className="lsh-home-scene-veil absolute inset-0 bg-black"
+          style={scripted ? { opacity: veil } : undefined}
+        />
+        {active ? (
+          <motion.span
+            data-scene-progress
+            className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-[var(--lsh-brand-red)]"
+            style={scripted ? { scaleX: progress } : undefined}
+          />
+        ) : null}
+      </div>
+      {rail}
+      <div className="relative z-10 -mt-[100lvh]">{children}</div>
+    </div>
   );
 }
 

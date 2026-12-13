@@ -103,7 +103,6 @@ export function PublicHero({
   aside,
   treatment = "default",
   ground = "ink",
-  footer,
 }: {
   eyebrow: string;
   title: string;
@@ -140,8 +139,6 @@ export function PublicHero({
    * same contrast it had over the photograph.
    */
   ground?: "ink" | "scene";
-  /** A small control set at the foot of the hero, such as the motion switch. */
-  footer?: React.ReactNode;
 }) {
   const onScene = ground === "scene";
   const isHome = size === "home";
@@ -302,9 +299,6 @@ export function PublicHero({
           ) : null}
         </div>
       </div>
-      {footer ? (
-        <div className="absolute bottom-3 right-5 z-10 lg:bottom-5 lg:right-8">{footer}</div>
-      ) : null}
     </section>
   );
 }
