@@ -526,12 +526,34 @@ describe("brand tokens", () => {
     // The stage's own ground is black: the screen-blended plates need it.
     expect(stage).toMatch(/data-home-parallax[^>]*class="[^"]*bg-\[var\(--lsh-ink\)\]/);
     // The scene stores nothing, as the privacy page states of the site, and
-    // offers no switch of its own (product owner, 2026-12-13): it moves on
-    // every size of screen unless the system asks for reduced motion.
+    // offers no switch of its own (product owner, 2026-12-13). Nor does it
+    // read the system's motion setting (product owner, 2026-12-15): it is on
+    // for every visitor, and nothing in the component can say otherwise.
     const scene = stripComments(read(`${PUBLIC_DIR}/home-parallax.tsx`));
     expect(scene).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
     expect(scene).not.toMatch(/Background motion|aria-pressed|SceneMotionToggle/);
-    expect(scene).toMatch(/prefers-reduced-motion: reduce/);
+    expect(scene).not.toMatch(/useReducedMotion|PrefersStill|\bactive\b/);
+    // The system setting is read once, for the eased wheel alone: that
+    // changes how the page scrolls, and stands down when asked.
+    expect(scene.match(/useNativeWheelAsked\(\)/g)).toHaveLength(2);
+    expect(scene).toContain("useEasedWheel(finePointer && !nativeWheelAsked)");
+    expect(scene.match(/nativeWheelAsked/g)).toHaveLength(2);
+    expect(scene).toContain('data-scene-motion="on"');
+    expect(scene).not.toMatch(/data-scene-motion=\{|"off"/);
+    // The stylesheet's reduced-motion block clears every animation in the
+    // shell with an important rule, so the scene's own rules and the home
+    // hero's entrance are important too, on more specific selectors, and
+    // survive it. The accessibility page states the exception.
+    const sheet = read("src/styles/globals.css");
+    for (const name of ["far", "mid", "near", "veil", "glow", "progress"])
+      expect(sheet).toContain(`animation-name: lsh-scene-${name} !important;`);
+    expect(sheet).toContain("animation-timeline: --lsh-scene !important;");
+    expect(sheet).toMatch(
+      /\.lsh-home-parallax \[data-public-hero\] \.lsh-enter \{\s*animation: lsh-enter-rise [^;]+ both !important;/,
+    );
+    expect(read("src/lib/public-site/content/policies.ts")).toMatch(
+      /reduced motion, with one exception: the homepage's moving background/,
+    );
     // The home hero is handed nothing but its copy and its two actions.
     expect(source).not.toMatch(/SceneMotionToggle|footer=/);
     // The wheel is eased by a library fetched only when it will be used, so
@@ -549,9 +571,12 @@ describe("brand tokens", () => {
     expect(stage.match(/<img\b[^>]*alt=""/g)).toHaveLength(3);
     // None of the three is lazy: all are in the first view.
     expect(stage).not.toMatch(/<img\b[^>]*loading="lazy"/);
-    expect(stage).toContain('data-scene-motion="off"');
+    // The server's HTML already says the scene is on, and leaves the plates
+    // to the stylesheet: script writes nothing on them until it is needed.
+    expect(stage).toContain('data-scene-motion="on"');
     expect(stage).not.toMatch(/data-scene-layer="[a-z]+"[^>]*style=/);
-    expect(stage).not.toContain("data-scene-progress");
+    // The progress line is drawn at no length until something drives it.
+    expect(stage).toMatch(/data-scene-progress[^>]*class="[^"]*\bscale-x-0\b/);
     expect(stage.indexOf("data-home-scene")).toBeLessThan(stage.indexOf("<p>page</p>"));
   });
 

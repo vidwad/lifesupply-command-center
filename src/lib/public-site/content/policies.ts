@@ -153,7 +153,7 @@ export const policies = {
           "A skip link is the first keyboard stop on every page and lands on the main content.",
           "Every page has one main heading and a logical heading order.",
           "Menus open and close from the keyboard, with Escape to close, and the mobile menu lists every destination without needing a hover.",
-          "Animation, the homepage footage, and scrolling effects are switched off when a visitor's system asks for reduced motion; the footage shows a still image instead.",
+          "Animation and scrolling effects are switched off when a visitor's system asks for reduced motion, with one exception: the homepage's moving background and the opening of its first screen stay on for every visitor.",
           "Keyboard focus is visible, including on red surfaces, and text is real text rather than images of text.",
           "Links say where they go, and links that leave the site are marked.",
         ],

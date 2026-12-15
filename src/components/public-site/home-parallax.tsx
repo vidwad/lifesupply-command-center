@@ -45,20 +45,39 @@ import {
  *
  * Nothing here is content. The stage is hidden from assistive technology and
  * takes no pointer events; every word on the page is ordinary HTML above it.
- * The server render, the first client render and a visitor whose system asks
- * for reduced motion all get the same three plates stacked still, with no
- * transform on them at all. Everyone else gets the moving scene, on every
- * size of screen: the page offers no control of its own for it (product
- * owner, 2026-12-13).
+ *
+ * The scene moves for every visitor, on every size of screen. The page
+ * offers no control for it (product owner, 2026-12-13) and it does not read
+ * the system's motion setting (product owner, 2026-12-15): nothing here
+ * turns it off. The server's HTML already says the scene is on, so where the
+ * stylesheet drives the plates they move before script loads, and without
+ * it. The accessibility page names the scene as the exception it is.
+ *
+ * The eased wheel is not part of that. It changes how the page itself
+ * scrolls, so it still stands down when the system asks for reduced motion,
+ * which is also the one way a visitor has of turning it off.
  */
 
-const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 const FINE_POINTER_QUERY = "(hover: hover) and (pointer: fine)";
+const REDUCED_MOTION_QUERY = "(prefers-reduced-motion: reduce)";
 
 function subscribeReducedMotion(onChange: () => void) {
   const query = window.matchMedia(REDUCED_MOTION_QUERY);
   query.addEventListener("change", onChange);
   return () => query.removeEventListener("change", onChange);
+}
+
+/**
+ * Whether the wheel should be left to the browser. Read for the eased wheel
+ * only: the plates never consult it. True on the server and before
+ * hydration, so the library is never fetched ahead of the answer.
+ */
+function useNativeWheelAsked() {
+  return useSyncExternalStore(
+    subscribeReducedMotion,
+    () => window.matchMedia(REDUCED_MOTION_QUERY).matches,
+    () => true,
+  );
 }
 
 function subscribeFinePointer(onChange: () => void) {
@@ -86,8 +105,8 @@ const WHEEL_EASE = 0.11;
 /**
  * Eases wheel scrolling while `enabled`, and says whether it is doing so.
  * The library is fetched only then, so a phone never downloads it, and it is
- * taken down again when the scene goes still or the page is left. If
- * it cannot be fetched the wheel simply stays the browser's own.
+ * taken down again when the system asks for reduced motion or the page is
+ * left. If it cannot be fetched the wheel simply stays the browser's own.
  *
  * Only the wheel is eased. A glide lasts most of a second and rewrites the
  * page's position on every frame, so left alone it would undo anything else
@@ -136,15 +155,6 @@ function useEasedWheel(enabled: boolean) {
     };
   }, [enabled]);
   return running;
-}
-
-/** True on the server and before hydration, so the first paint is the still one. */
-function usePrefersStill() {
-  return useSyncExternalStore(
-    subscribeReducedMotion,
-    () => window.matchMedia(REDUCED_MOTION_QUERY).matches,
-    () => true,
-  );
 }
 
 const STOPS = [...HOME_SCENE_STOPS];
@@ -208,14 +218,12 @@ function ScenePlate({
   progress,
   pointerX,
   pointerY,
-  active,
   driver,
 }: {
   layer: HomeSceneLayerKey;
   progress: MotionValue<number>;
   pointerX: MotionValue<number>;
   pointerY: MotionValue<number>;
-  active: boolean;
   driver: "css" | "script";
 }) {
   const plate = HOME_SCENE[layer];
@@ -238,18 +246,17 @@ function ScenePlate({
     <motion.div
       aria-hidden="true"
       data-scene-nudge={layer}
-      style={active ? { x: nudgeX, y: nudgeY } : undefined}
+      style={{ x: nudgeX, y: nudgeY }}
       className="absolute inset-[-6%]"
     >
       <motion.div
-        // Keyed on who is writing: when script stops (the system asks for
-        // reduced motion), the element is made afresh, so nothing script last
-        // wrote stays on it.
-        key={active && driver === "script" ? "scripted" : "plain"}
+        // Keyed on who is writing: the element script moves is made for it,
+        // once the browser is known to need script.
+        key={driver === "script" ? "scripted" : "plain"}
         aria-hidden="true"
         data-scene-layer={layer}
-        style={active && driver === "script" ? { scale, x, y, opacity } : undefined}
-        className={`absolute inset-0 ${active ? "will-change-transform" : ""}`}
+        style={driver === "script" ? { scale, x, y, opacity } : undefined}
+        className="absolute inset-0 will-change-transform"
       >
         {plate.kind === "base" ? (
           <Image
@@ -301,12 +308,12 @@ export function HomeParallax({
   rail?: React.ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const active = !usePrefersStill();
   const driver = useSceneDriver();
-  const scripted = active && driver === "script";
+  const scripted = driver === "script";
 
   const finePointer = useFinePointer();
-  const easedWheel = useEasedWheel(active && finePointer);
+  const nativeWheelAsked = useNativeWheelAsked();
+  const easedWheel = useEasedWheel(finePointer && !nativeWheelAsked);
 
   // Written only while script moves the plates (ScriptedProgress).
   const progress = useMotionValue(0);
@@ -317,7 +324,7 @@ export function HomeParallax({
   const pointerY = useSpring(rawY, { stiffness: 60, damping: 18 });
 
   useEffect(() => {
-    if (!active || !finePointer) {
+    if (!finePointer) {
       rawX.set(0);
       rawY.set(0);
       return;
@@ -328,7 +335,7 @@ export function HomeParallax({
     };
     window.addEventListener("pointermove", onMove, { passive: true });
     return () => window.removeEventListener("pointermove", onMove);
-  }, [active, finePointer, rawX, rawY]);
+  }, [finePointer, rawX, rawY]);
 
   // The scene dims a little as the page descends, so long copy stays easy.
   const veil = useTransform(progress, [0, 0.2, 1], [0, 0.12, 0.28]);
@@ -338,7 +345,9 @@ export function HomeParallax({
     <div
       ref={ref}
       data-home-parallax
-      data-scene-motion={active ? "on" : "off"}
+      // Always "on": written into the server's HTML, so the stylesheet can
+      // move the plates from the first paint.
+      data-scene-motion="on"
       data-scene-driver={driver}
       data-scene-wheel={easedWheel ? "eased" : "native"}
       className="lsh-home-parallax relative isolate bg-[var(--lsh-ink)] text-white"
@@ -359,7 +368,6 @@ export function HomeParallax({
             progress={progress}
             pointerX={pointerX}
             pointerY={pointerY}
-            active={active}
             driver={driver}
           />
         ))}
@@ -376,13 +384,16 @@ export function HomeParallax({
           className="lsh-home-scene-veil absolute inset-0 bg-black"
           style={scripted ? { opacity: veil } : undefined}
         />
-        {active ? (
-          <motion.span
-            data-scene-progress
-            className="absolute inset-x-0 bottom-0 h-0.5 origin-left bg-[var(--lsh-brand-red)]"
-            style={scripted ? { scaleX: progress } : undefined}
-          />
-        ) : null}
+        {/*
+         * Drawn at no length until the stylesheet or script gives it one,
+         * so a browser with neither shows no red line across the stage.
+         */}
+        <motion.span
+          key={scripted ? "progress-scripted" : "progress-plain"}
+          data-scene-progress
+          className="absolute inset-x-0 bottom-0 h-0.5 origin-left scale-x-0 bg-[var(--lsh-brand-red)]"
+          style={scripted ? { scaleX: progress } : undefined}
+        />
       </div>
       {rail}
       <div className="relative z-10 -mt-[100lvh]">{children}</div>

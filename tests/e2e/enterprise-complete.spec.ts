@@ -14,7 +14,7 @@ function verticalOffset(transform: string): number {
 }
 
 test.describe("Complete enterprise frontend", () => {
-  test("all 14 public pages are still under reduced motion, including before hydration", async ({
+  test("all 14 public pages are still under reduced motion, the home hero's entrance apart, including before hydration", async ({
     browser,
     baseURL,
   }) => {
@@ -47,13 +47,22 @@ test.describe("Complete enterprise frontend", () => {
             }).length,
         );
         expect(moving, `${route.path}, JavaScript ${javaScriptEnabled}`).toBe(0);
-        const heroAnimations = await page
-          .locator("[data-public-hero] .lsh-enter, .lsh-accent-rule")
-          .evaluateAll((elements) =>
-            elements.map((element) => getComputedStyle(element).animationName),
-          );
+        const animationNames = (selector: string) =>
+          page
+            .locator(selector)
+            .evaluateAll((elements) =>
+              elements.map((element) => getComputedStyle(element).animationName),
+            );
+        // The homepage's hero keeps its entrance for every visitor (product
+        // owner, 2026-12-15); every other page's hero collapses it.
+        const entrance = await animationNames("[data-public-hero] .lsh-enter");
+        expect(entrance.length, route.path).toBeGreaterThan(0);
         expect(
-          heroAnimations.every((animation) => animation === "none"),
+          entrance.every((name) => name === (route.path === "/" ? "lsh-enter-rise" : "none")),
+          route.path,
+        ).toBe(true);
+        expect(
+          (await animationNames(".lsh-accent-rule")).every((name) => name === "none"),
           route.path,
         ).toBe(true);
         expect(
