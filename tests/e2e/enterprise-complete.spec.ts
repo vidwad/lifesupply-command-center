@@ -14,7 +14,7 @@ function verticalOffset(transform: string): number {
 }
 
 test.describe("Complete enterprise frontend", () => {
-  test("all 14 public pages are still under reduced motion, including before hydration", async ({
+  test("all 14 public pages are still under reduced motion, the home scene and hero apart, including before hydration", async ({
     browser,
     baseURL,
   }) => {
@@ -47,13 +47,38 @@ test.describe("Complete enterprise frontend", () => {
             }).length,
         );
         expect(moving, `${route.path}, JavaScript ${javaScriptEnabled}`).toBe(0);
-        const heroAnimations = await page
-          .locator("[data-public-hero] .lsh-enter, .lsh-accent-rule")
+        const animationNames = (selector: string) =>
+          page
+            .locator(selector)
+            .evaluateAll((elements) =>
+              elements.map((element) => getComputedStyle(element).animationName),
+            );
+        // The homepage's hero keeps its entrance for every visitor (product
+        // owner, 2026-12-15); every other page's hero collapses it.
+        const entrance = await animationNames("[data-public-hero] .lsh-enter");
+        expect(entrance.length, route.path).toBeGreaterThan(0);
+        expect(
+          entrance.every((name) => name === (route.path === "/" ? "lsh-enter-rise" : "none")),
+          route.path,
+        ).toBe(true);
+        // The same for the red rule at the hero's foot. No page has a red
+        // rule anywhere else today, so the last check below reads an empty
+        // list: it is there for the day one is added.
+        const heroRule = await animationNames("[data-public-hero] > .lsh-accent-rule");
+        expect(
+          heroRule.every((name) => name === (route.path === "/" ? "lsh-accent-arrive" : "none")),
+          route.path,
+        ).toBe(true);
+        if (route.path === "/") expect(heroRule).toHaveLength(1);
+        const otherRules = await page
+          .locator(".lsh-accent-rule")
           .evaluateAll((elements) =>
-            elements.map((element) => getComputedStyle(element).animationName),
+            elements
+              .filter((element) => !element.parentElement?.hasAttribute("data-public-hero"))
+              .map((element) => getComputedStyle(element).animationName),
           );
         expect(
-          heroAnimations.every((animation) => animation === "none"),
+          otherRules.every((name) => name === "none"),
           route.path,
         ).toBe(true);
         expect(

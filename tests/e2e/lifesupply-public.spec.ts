@@ -441,28 +441,112 @@ test.describe("LifeSupply public site", () => {
       await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
     ).toBeLessThanOrEqual(0);
 
-    // The page offers no switch for the scene (product owner, 2026-12-13):
-    // it moves for everyone whose system has not asked for reduced motion,
+    // The page offers no switch for the scene (product owner, 2026-12-13)
     // and the hero holds no button at all.
     await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page.getByRole("button", { name: /Background motion/ })).toHaveCount(0);
     await expect(page.locator("[data-public-hero] button")).toHaveCount(0);
-    // The system setting is still followed, at once, if it changes while
-    // the page is open: the plates go back to rest, and move again after.
+    // Nor does the system's motion setting stop it (product owner,
+    // 2026-12-15): asked for reduced motion while the page is open, the
+    // plates keep their animation and still separate as the page moves.
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(root).toHaveAttribute("data-scene-motion", "off");
+    await expect(root).toHaveAttribute("data-scene-motion", "on");
     for (const layer of ["far", "mid", "near"])
       expect(
         await page
           .locator(`[data-scene-layer="${layer}"]`)
-          .evaluate((el) => getComputedStyle(el).transform),
-      ).toBe("none");
+          .evaluate((el) => getComputedStyle(el).animationName),
+      ).toBe(`lsh-scene-${layer}`);
+    await expect.poll(() => scaleOf("near"), { timeout: 8000 }).toBeLessThan(1.01);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.5));
+    await expect
+      .poll(async () => (await scaleOf("near")) - (await scaleOf("far")), { timeout: 8000 })
+      .toBeGreaterThan(0.05);
     // Nothing is stored by any of it, as the privacy page says.
     expect(await page.evaluate(() => window.localStorage.length)).toBe(0);
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect(root).toHaveAttribute("data-scene-motion", "on");
   });
+
+  // The scene and the hero's entrance are on for every visitor (product
+  // owner, 2026-12-15): a system that asks for reduced motion from the start
+  // gets them too, and so does a browser that never runs the page's script,
+  // because the server's HTML already says the scene is on.
+  for (const javaScriptEnabled of [true, false])
+    test(`moves the home scene and plays the hero's entrance under reduced motion, ${
+      javaScriptEnabled ? "with" : "without"
+    } JavaScript`, async ({ browser, baseURL }) => {
+      const context = await browser.newContext({
+        baseURL,
+        javaScriptEnabled,
+        reducedMotion: "reduce",
+        viewport: { width: 1440, height: 900 },
+      });
+      const page = await context.newPage();
+      await page.goto("/");
+      const root = page.locator("[data-home-parallax]");
+      await expect(root).toHaveAttribute("data-scene-motion", "on");
+      const entrance = await page
+        .locator("[data-public-hero] .lsh-enter")
+        .evaluateAll((elements) =>
+          elements.map((element) => getComputedStyle(element).animationName),
+        );
+      expect(entrance.length).toBeGreaterThanOrEqual(4);
+      expect(entrance.every((name) => name === "lsh-enter-rise")).toBe(true);
+      // The entrance moves the copy and never hides it.
+      await expect(page.locator("[data-public-hero] h1")).toBeVisible();
+      for (const layer of ["far", "mid", "near"])
+        expect(
+          await page
+            .locator(`[data-scene-layer="${layer}"]`)
+            .evaluate((el) => getComputedStyle(el).animationName),
+        ).toBe(`lsh-scene-${layer}`);
+      const scaleOf = (layer: string) =>
+        page
+          .locator(`[data-scene-layer="${layer}"]`)
+          .evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+      const lineOf = () =>
+        page
+          .locator("[data-scene-progress]")
+          .evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+      // At the top the plates are at rest and the progress line has no length.
+      expect(await scaleOf("near")).toBeLessThan(1.01);
+      expect(await lineOf()).toBeLessThan(0.01);
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.5));
+      await expect
+        .poll(async () => (await scaleOf("near")) - (await scaleOf("mid")), { timeout: 8000 })
+        .toBeGreaterThan(0.01);
+      await expect
+        .poll(async () => (await scaleOf("mid")) - (await scaleOf("far")), { timeout: 8000 })
+        .toBeGreaterThan(0.05);
+      expect(await lineOf()).toBeGreaterThan(0.2);
+      // The red rule at the hero's foot draws out as well.
+      expect(
+        await page
+          .locator("[data-public-hero] > .lsh-accent-rule")
+          .evaluate((el) => getComputedStyle(el).animationName),
+      ).toBe("lsh-accent-arrive");
+      if (javaScriptEnabled) {
+        // The eased wheel is the one thing that still stands down when
+        // asked. Read after script has had time to start it, had it been
+        // going to: the page has scrolled and a second has passed.
+        await page.waitForTimeout(1000);
+        await expect(root).toHaveAttribute("data-scene-wheel", "native");
+        await expect(page.locator("html")).not.toHaveClass(/lenis/);
+        expect(await page.evaluate(() => "lenisVersion" in window)).toBe(false);
+      }
+      // Every other page's hero still collapses its entrance.
+      await page.goto("/about-us");
+      const elsewhere = await page
+        .locator("[data-public-hero] .lsh-enter")
+        .evaluateAll((elements) =>
+          elements.map((element) => getComputedStyle(element).animationName),
+        );
+      expect(elsewhere.length).toBeGreaterThan(0);
+      expect(elsewhere.every((name) => name === "none")).toBe(true);
+      await context.close();
+    });
 
   for (const size of [
     { name: "a phone", width: 390, height: 844 },
@@ -618,12 +702,14 @@ test.describe("LifeSupply public site", () => {
       3,
     );
 
-    // When the system asks for reduced motion the scene goes still and the
-    // wheel goes back to the browser; when it stops asking, both return.
+    // When the system asks for reduced motion the wheel goes back to the
+    // browser, and returns when it stops asking. It is the only part of the
+    // scene that follows the setting: the plates stay on throughout.
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(root).toHaveAttribute("data-scene-wheel", "native");
     await expect(html).not.toHaveClass(/lenis/);
+    await expect(root).toHaveAttribute("data-scene-motion", "on");
     await page.emulateMedia({ reducedMotion: "no-preference" });
     await expect(html).toHaveClass(/(^|\s)lenis(\s|$)/);
 
@@ -667,23 +753,19 @@ test.describe("LifeSupply public site", () => {
     await expect
       .poll(async () => (await scaleOf("mid")) - (await scaleOf("far")), { timeout: 8000 })
       .toBeGreaterThan(0.05);
-    // If the system asks for reduced motion part-way down the page, nothing
-    // script last wrote stays behind: every plate is back in place at full
-    // strength, and the veil and glow hold their still values.
+    // If the system asks for reduced motion part-way down the page, script
+    // goes on moving the plates (product owner, 2026-12-15): they stay where
+    // the page has brought them, and follow it back to rest at the top.
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await expect(root).toHaveAttribute("data-scene-motion", "off");
-    for (const layer of ["far", "mid", "near"]) {
-      const plate = page.locator(`[data-scene-layer="${layer}"]`);
-      expect(await plate.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
-      expect(await plate.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
-      expect(await plate.getAttribute("style")).toBeNull();
-    }
-    expect(
-      await page.locator("[data-scene-veil]").evaluate((el) => getComputedStyle(el).opacity),
-    ).toBe("0.2");
-    expect(
-      await page.locator("[data-scene-glow]").evaluate((el) => getComputedStyle(el).opacity),
-    ).toBe("0.6");
+    await expect(root).toHaveAttribute("data-scene-motion", "on");
+    await expect(root).toHaveAttribute("data-scene-driver", "script");
+    expect((await scaleOf("near")) - (await scaleOf("far"))).toBeGreaterThan(0.05);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect.poll(() => scaleOf("near"), { timeout: 8000 }).toBeLessThan(1.01);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.5));
+    await expect
+      .poll(async () => (await scaleOf("near")) - (await scaleOf("far")), { timeout: 8000 })
+      .toBeGreaterThan(0.05);
   });
 
   test("keeps the home scene inside the viewport at phone width", async ({ page }) => {
@@ -712,36 +794,37 @@ test.describe("LifeSupply public site", () => {
     ).toBe("rgba(0, 0, 0, 0.9)");
   });
 
-  test("keeps the dark hero photograph and content static under reduced motion", async ({
+  test("keeps the home scene on and the sections readable under reduced motion", async ({
     page,
   }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.goto("/");
     await expect(page.locator("video")).toHaveCount(0);
-    // The hero is a still photograph for everyone since 2026-09-12, so there
-    // is nothing left here for reduced motion to turn off.
+    // The photograph itself carries no animation; the plate that holds it
+    // does, for every visitor (product owner, 2026-12-15).
     const image = page.locator('[data-scene-layer="far"] img');
     await expect(image).toHaveCount(1);
     expect(await image.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
     expect(await image.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
-    // The scene's three plates hold still: the system preference is the
-    // one thing that stops them, and the page has no switch of its own.
-    await expect(page.locator("[data-home-parallax]")).toHaveAttribute("data-scene-motion", "off");
-    for (const layer of ["far", "mid", "near"])
-      expect(
-        await page
-          .locator(`[data-scene-layer="${layer}"]`)
-          .evaluate((el) => getComputedStyle(el).transform),
-      ).toBe("none");
+    await expect(page.locator("[data-home-parallax]")).toHaveAttribute("data-scene-motion", "on");
+    // The attribute is in the server's HTML, so by itself it proves little:
+    // the plate is read moving, by whichever of the two drives it here.
+    const farScale = () =>
+      page
+        .locator('[data-scene-layer="far"]')
+        .evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.5));
+    await expect.poll(farScale, { timeout: 8000 }).toBeGreaterThan(1.05);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page.getByRole("button", { name: /Background motion/ })).toHaveCount(0);
-    // Nor is the wheel eased: scrolling is the browser's own.
+    // The wheel is not eased: scrolling is the browser's own when asked.
     await expect(page.locator("[data-home-parallax]")).toHaveAttribute(
       "data-scene-wheel",
       "native",
     );
     await expect(page.locator("html")).not.toHaveClass(/lenis/);
     expect(await page.evaluate(() => "lenisVersion" in window)).toBe(false);
-    // Reveal animations collapse too: a section far below the fold is fully
+    // The sections' reveals still collapse: a section far below the fold is fully
     // opaque without scrolling to it. The nearest ancestor carrying an inline
     // style is the motion wrapper; with reduced motion there is none.
     const heading = page.getByRole("heading", { name: homepage.closing.title });

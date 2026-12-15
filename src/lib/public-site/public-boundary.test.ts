@@ -475,7 +475,7 @@ describe("brand tokens", () => {
     expect(declarations(".lsh-action")).toContain("min-height: 44px");
   });
 
-  it("draws Home as one dark scene: three still plates on the server, the copy readable over them", () => {
+  it("draws Home as one dark scene: three plates the server leaves to the stylesheet, the copy readable over them", () => {
     // Product owner, 2026-12-11: the registered hero photograph, improved and
     // held in three depth plates, stays pinned behind the whole page. The
     // hero keeps its copy, its dark treatment and its left-heavy scrim.
@@ -510,7 +510,8 @@ describe("brand tokens", () => {
 
     // The stage as the server sends it: decorative, three plates back to
     // front, the interior keeping the hero-band marker, and no transform or
-    // opacity written on any of them, so the first paint is the still one.
+    // opacity written on any of them: the stylesheet moves them, or script
+    // once it has loaded where the stylesheet cannot.
     const stage = renderToStaticMarkup(
       createElement(HomeParallax, null, createElement("p", null, "page")),
     );
@@ -526,12 +527,58 @@ describe("brand tokens", () => {
     // The stage's own ground is black: the screen-blended plates need it.
     expect(stage).toMatch(/data-home-parallax[^>]*class="[^"]*bg-\[var\(--lsh-ink\)\]/);
     // The scene stores nothing, as the privacy page states of the site, and
-    // offers no switch of its own (product owner, 2026-12-13): it moves on
-    // every size of screen unless the system asks for reduced motion.
+    // offers no switch of its own (product owner, 2026-12-13). Nor does it
+    // read the system's motion setting (product owner, 2026-12-15): it is on
+    // for every visitor, and nothing in the component can say otherwise.
     const scene = stripComments(read(`${PUBLIC_DIR}/home-parallax.tsx`));
     expect(scene).not.toMatch(/localStorage|sessionStorage|document\.cookie|indexedDB/);
     expect(scene).not.toMatch(/Background motion|aria-pressed|SceneMotionToggle/);
-    expect(scene).toMatch(/prefers-reduced-motion: reduce/);
+    expect(scene).not.toMatch(/useReducedMotion|PrefersStill|\bactive\b/);
+    // The system setting is read once, for the eased wheel alone: that
+    // changes how the page scrolls, and stands down when asked.
+    expect(scene.match(/useNativeWheelAsked\(\)/g)).toHaveLength(2);
+    expect(scene).toContain("useEasedWheel(finePointer && !nativeWheelAsked)");
+    expect(scene.match(/nativeWheelAsked/g)).toHaveLength(2);
+    // The query itself is named three times: where it is defined, and in
+    // the two halves of the wheel's hook. A fourth would be another reader.
+    expect(scene.match(/REDUCED_MOTION_QUERY/g)).toHaveLength(3);
+    expect(scene.match(/prefers-reduced-motion/g)).toHaveLength(1);
+    expect(scene).toContain('data-scene-motion="on"');
+    expect(scene).not.toMatch(/data-scene-motion=\{|"off"/);
+    // The stylesheet's reduced-motion block clears every animation in the
+    // shell with an important rule, so the scene's own rules and the home
+    // hero's entrance are important too, on more specific selectors, and
+    // survive it. The accessibility page states the exception.
+    const sheet = read("src/styles/globals.css");
+    for (const name of ["far", "mid", "near", "veil", "glow", "progress"])
+      expect(sheet).toContain(`animation-name: lsh-scene-${name} !important;`);
+    // Each of these matters on its own: without its flag the reduced-motion
+    // block resets it, and the scene starts part-way through at the top of
+    // the page, or the hero's copy arrives all at once.
+    for (const declaration of [
+      "animation-duration: auto !important;",
+      "animation-timing-function: linear !important;",
+      "animation-fill-mode: both !important;",
+      "animation-timeline: --lsh-scene !important;",
+      "animation-range: contain 0% contain 100% !important;",
+    ])
+      expect(sheet).toContain(declaration);
+    expect(sheet).toMatch(
+      /\.lsh-home-parallax \[data-public-hero\] \.lsh-enter \{\s*animation: lsh-enter-rise [^;]+ both !important;\s*animation-delay: var\(--lsh-enter-delay, 0s\) !important;\s*\}/,
+    );
+    // The red rule at the foot of the home hero draws out for everyone too.
+    expect(sheet).toMatch(
+      /\.lsh-home-parallax \[data-public-hero\] > \.lsh-accent-rule \{\s*transform-origin: left center;\s*animation: lsh-accent-arrive [^;]+ both !important;\s*\}/,
+    );
+    const policiesSource = read("src/lib/public-site/content/policies.ts");
+    // The accessibility page carries the date its wording last changed, as
+    // the terms page says the policy pages do.
+    expect(policiesSource).toMatch(
+      /const ACCESSIBILITY_EFFECTIVE = "December 15, 2026";[\s\S]*accessibility: \{[\s\S]{0,600}effective: ACCESSIBILITY_EFFECTIVE,/,
+    );
+    expect(policiesSource).toMatch(
+      /reduced motion, with one exception: the homepage's moving background/,
+    );
     // The home hero is handed nothing but its copy and its two actions.
     expect(source).not.toMatch(/SceneMotionToggle|footer=/);
     // The wheel is eased by a library fetched only when it will be used, so
@@ -549,9 +596,12 @@ describe("brand tokens", () => {
     expect(stage.match(/<img\b[^>]*alt=""/g)).toHaveLength(3);
     // None of the three is lazy: all are in the first view.
     expect(stage).not.toMatch(/<img\b[^>]*loading="lazy"/);
-    expect(stage).toContain('data-scene-motion="off"');
+    // The server's HTML already says the scene is on, and leaves the plates
+    // to the stylesheet: script writes nothing on them until it is needed.
+    expect(stage).toContain('data-scene-motion="on"');
     expect(stage).not.toMatch(/data-scene-layer="[a-z]+"[^>]*style=/);
-    expect(stage).not.toContain("data-scene-progress");
+    // The progress line is drawn at no length until something drives it.
+    expect(stage).toMatch(/data-scene-progress[^>]*class="[^"]*\bscale-x-0\b/);
     expect(stage.indexOf("data-home-scene")).toBeLessThan(stage.indexOf("<p>page</p>"));
   });
 

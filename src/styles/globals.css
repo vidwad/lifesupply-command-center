@@ -312,8 +312,14 @@
    * covers the viewport (the `contain` range) each plate runs the camera
    * that home-scene.ts records, on the compositor and in step with the
    * page. Script applies the same figures where this is not supported
-   * (data-scene-driver="script"), and nothing moves at all when the scene is
-   * still (data-scene-motion="off"): reduced motion or no JavaScript.
+   * (data-scene-driver="script").
+   *
+   * The scene is on for every visitor (product owner, 2026-12-15): the
+   * server writes data-scene-motion="on", so these rules apply from the first
+   * paint and without JavaScript. Each declaration is marked important
+   * because the reduced-motion block at the foot of this sheet clears every
+   * animation in the shell with an important rule of its own, and the scene
+   * is the stated exception to it; these selectors are the more specific.
    */
   @supports (animation-timeline: view()) {
     .lsh-home-parallax {
@@ -322,35 +328,35 @@
 
     .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"]
       :is([data-scene-layer], [data-scene-veil], [data-scene-glow], [data-scene-progress]) {
-      animation-duration: auto;
-      animation-timing-function: linear;
-      animation-fill-mode: both;
-      animation-timeline: --lsh-scene;
-      animation-range: contain 0% contain 100%;
+      animation-duration: auto !important;
+      animation-timing-function: linear !important;
+      animation-fill-mode: both !important;
+      animation-timeline: --lsh-scene !important;
+      animation-range: contain 0% contain 100% !important;
     }
 
     .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-layer="far"] {
-      animation-name: lsh-scene-far;
+      animation-name: lsh-scene-far !important;
     }
 
     .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-layer="mid"] {
-      animation-name: lsh-scene-mid;
+      animation-name: lsh-scene-mid !important;
     }
 
     .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-layer="near"] {
-      animation-name: lsh-scene-near;
+      animation-name: lsh-scene-near !important;
     }
 
     .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-veil] {
-      animation-name: lsh-scene-veil;
+      animation-name: lsh-scene-veil !important;
     }
 
     .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-glow] {
-      animation-name: lsh-scene-glow;
+      animation-name: lsh-scene-glow !important;
     }
 
     .lsh-home-parallax[data-scene-motion="on"][data-scene-driver="css"] [data-scene-progress] {
-      animation-name: lsh-scene-progress;
+      animation-name: lsh-scene-progress !important;
     }
   }
 
@@ -1182,6 +1188,25 @@
     .lsh-enter {
       animation: none;
     }
+  }
+
+  /*
+   * The homepage's hero keeps its entrance for every visitor, whatever the
+   * system's motion setting (product owner, 2026-12-15): the copy's short
+   * rise, and the red rule at the hero's foot drawing out to its length.
+   * Marked important for the same reason as the scene's rules above: the
+   * reduced-motion block at the foot of this sheet clears every animation
+   * in the shell. Every other page's hero still collapses, and so does
+   * every red rule outside the home hero.
+   */
+  .lsh-home-parallax [data-public-hero] .lsh-enter {
+    animation: lsh-enter-rise 0.42s cubic-bezier(0.23, 1, 0.32, 1) both !important;
+    animation-delay: var(--lsh-enter-delay, 0s) !important;
+  }
+
+  .lsh-home-parallax [data-public-hero] > .lsh-accent-rule {
+    transform-origin: left center;
+    animation: lsh-accent-arrive 0.55s cubic-bezier(0.23, 1, 0.32, 1) both !important;
   }
 
   /*

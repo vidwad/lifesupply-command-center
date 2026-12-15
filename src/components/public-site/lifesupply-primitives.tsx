@@ -234,7 +234,9 @@ export function PublicHero({
            * frame. `lsh-enter` slides them up by a few pixels in CSS and never
            * touches opacity, so nothing here waits for JavaScript, an
            * observer or an animation to finish before it can be read. The
-           * staggered delays are decoration and collapse under reduced motion.
+           * staggered delays are decoration and collapse under reduced motion
+           * on every page but the homepage, whose hero keeps its entrance
+           * for every visitor (globals.css; product owner, 2026-12-15).
            */}
           <div className="lsh-enter">
             {onScene ? (
