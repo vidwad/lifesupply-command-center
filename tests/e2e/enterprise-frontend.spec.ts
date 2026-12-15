@@ -42,7 +42,8 @@ test.describe("Enterprise frontend slice 1", () => {
     const page = await context.newPage();
     await page.goto("/");
     // Home's photograph is the pinned scene behind the page since 2026-12-11;
-    // without JavaScript its three plates are stacked still.
+    // without JavaScript its three plates are all there, moved by the
+    // stylesheet where the browser can.
     await expect(page.locator('[data-home-scene] [data-scene-layer="far"] img')).toBeVisible();
     await expect(page.locator("[data-home-scene] [data-scene-layer] img")).toHaveCount(3);
     await expect(page.locator("[data-public-hero] h1")).toBeVisible();

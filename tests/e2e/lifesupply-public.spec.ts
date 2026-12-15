@@ -521,9 +521,21 @@ test.describe("LifeSupply public site", () => {
         .poll(async () => (await scaleOf("mid")) - (await scaleOf("far")), { timeout: 8000 })
         .toBeGreaterThan(0.05);
       expect(await lineOf()).toBeGreaterThan(0.2);
-      // The eased wheel is the one thing that still stands down when asked.
-      await expect(root).toHaveAttribute("data-scene-wheel", "native");
-      await expect(page.locator("html")).not.toHaveClass(/lenis/);
+      // The red rule at the hero's foot draws out as well.
+      expect(
+        await page
+          .locator("[data-public-hero] > .lsh-accent-rule")
+          .evaluate((el) => getComputedStyle(el).animationName),
+      ).toBe("lsh-accent-arrive");
+      if (javaScriptEnabled) {
+        // The eased wheel is the one thing that still stands down when
+        // asked. Read after script has had time to start it, had it been
+        // going to: the page has scrolled and a second has passed.
+        await page.waitForTimeout(1000);
+        await expect(root).toHaveAttribute("data-scene-wheel", "native");
+        await expect(page.locator("html")).not.toHaveClass(/lenis/);
+        expect(await page.evaluate(() => "lenisVersion" in window)).toBe(false);
+      }
       // Every other page's hero still collapses its entrance.
       await page.goto("/about-us");
       const elsewhere = await page
@@ -795,6 +807,15 @@ test.describe("LifeSupply public site", () => {
     expect(await image.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
     expect(await image.evaluate((el) => getComputedStyle(el).transform)).toBe("none");
     await expect(page.locator("[data-home-parallax]")).toHaveAttribute("data-scene-motion", "on");
+    // The attribute is in the server's HTML, so by itself it proves little:
+    // the plate is read moving, by whichever of the two drives it here.
+    const farScale = () =>
+      page
+        .locator('[data-scene-layer="far"]')
+        .evaluate((el) => new DOMMatrixReadOnly(getComputedStyle(el).transform).a);
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight * 0.5));
+    await expect.poll(farScale, { timeout: 8000 }).toBeGreaterThan(1.05);
+    await page.evaluate(() => window.scrollTo(0, 0));
     await expect(page.getByRole("button", { name: /Background motion/ })).toHaveCount(0);
     // The wheel is not eased: scrolling is the browser's own when asked.
     await expect(page.locator("[data-home-parallax]")).toHaveAttribute(

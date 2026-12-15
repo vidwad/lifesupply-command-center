@@ -14,7 +14,7 @@ function verticalOffset(transform: string): number {
 }
 
 test.describe("Complete enterprise frontend", () => {
-  test("all 14 public pages are still under reduced motion, the home hero's entrance apart, including before hydration", async ({
+  test("all 14 public pages are still under reduced motion, the home scene and hero apart, including before hydration", async ({
     browser,
     baseURL,
   }) => {
@@ -61,8 +61,23 @@ test.describe("Complete enterprise frontend", () => {
           entrance.every((name) => name === (route.path === "/" ? "lsh-enter-rise" : "none")),
           route.path,
         ).toBe(true);
+        // The same for the red rule at the hero's foot; a red rule anywhere
+        // else is still, on the homepage too.
+        const heroRule = await animationNames("[data-public-hero] > .lsh-accent-rule");
         expect(
-          (await animationNames(".lsh-accent-rule")).every((name) => name === "none"),
+          heroRule.every((name) => name === (route.path === "/" ? "lsh-accent-arrive" : "none")),
+          route.path,
+        ).toBe(true);
+        if (route.path === "/") expect(heroRule).toHaveLength(1);
+        const otherRules = await page
+          .locator(".lsh-accent-rule")
+          .evaluateAll((elements) =>
+            elements
+              .filter((element) => !element.parentElement?.hasAttribute("data-public-hero"))
+              .map((element) => getComputedStyle(element).animationName),
+          );
+        expect(
+          otherRules.every((name) => name === "none"),
           route.path,
         ).toBe(true);
         expect(

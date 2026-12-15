@@ -475,7 +475,7 @@ describe("brand tokens", () => {
     expect(declarations(".lsh-action")).toContain("min-height: 44px");
   });
 
-  it("draws Home as one dark scene: three still plates on the server, the copy readable over them", () => {
+  it("draws Home as one dark scene: three plates the server leaves to the stylesheet, the copy readable over them", () => {
     // Product owner, 2026-12-11: the registered hero photograph, improved and
     // held in three depth plates, stays pinned behind the whole page. The
     // hero keeps its copy, its dark treatment and its left-heavy scrim.
@@ -510,7 +510,8 @@ describe("brand tokens", () => {
 
     // The stage as the server sends it: decorative, three plates back to
     // front, the interior keeping the hero-band marker, and no transform or
-    // opacity written on any of them, so the first paint is the still one.
+    // opacity written on any of them: the stylesheet moves them, or script
+    // once it has loaded where the stylesheet cannot.
     const stage = renderToStaticMarkup(
       createElement(HomeParallax, null, createElement("p", null, "page")),
     );
@@ -538,6 +539,10 @@ describe("brand tokens", () => {
     expect(scene.match(/useNativeWheelAsked\(\)/g)).toHaveLength(2);
     expect(scene).toContain("useEasedWheel(finePointer && !nativeWheelAsked)");
     expect(scene.match(/nativeWheelAsked/g)).toHaveLength(2);
+    // The query itself is named three times: where it is defined, and in
+    // the two halves of the wheel's hook. A fourth would be another reader.
+    expect(scene.match(/REDUCED_MOTION_QUERY/g)).toHaveLength(3);
+    expect(scene.match(/prefers-reduced-motion/g)).toHaveLength(1);
     expect(scene).toContain('data-scene-motion="on"');
     expect(scene).not.toMatch(/data-scene-motion=\{|"off"/);
     // The stylesheet's reduced-motion block clears every animation in the
@@ -547,11 +552,31 @@ describe("brand tokens", () => {
     const sheet = read("src/styles/globals.css");
     for (const name of ["far", "mid", "near", "veil", "glow", "progress"])
       expect(sheet).toContain(`animation-name: lsh-scene-${name} !important;`);
-    expect(sheet).toContain("animation-timeline: --lsh-scene !important;");
+    // Each of these matters on its own: without its flag the reduced-motion
+    // block resets it, and the scene starts part-way through at the top of
+    // the page, or the hero's copy arrives all at once.
+    for (const declaration of [
+      "animation-duration: auto !important;",
+      "animation-timing-function: linear !important;",
+      "animation-fill-mode: both !important;",
+      "animation-timeline: --lsh-scene !important;",
+      "animation-range: contain 0% contain 100% !important;",
+    ])
+      expect(sheet).toContain(declaration);
     expect(sheet).toMatch(
-      /\.lsh-home-parallax \[data-public-hero\] \.lsh-enter \{\s*animation: lsh-enter-rise [^;]+ both !important;/,
+      /\.lsh-home-parallax \[data-public-hero\] \.lsh-enter \{\s*animation: lsh-enter-rise [^;]+ both !important;\s*animation-delay: var\(--lsh-enter-delay, 0s\) !important;\s*\}/,
     );
-    expect(read("src/lib/public-site/content/policies.ts")).toMatch(
+    // The red rule at the foot of the home hero draws out for everyone too.
+    expect(sheet).toMatch(
+      /\.lsh-home-parallax \[data-public-hero\] > \.lsh-accent-rule \{\s*transform-origin: left center;\s*animation: lsh-accent-arrive [^;]+ both !important;\s*\}/,
+    );
+    const policiesSource = read("src/lib/public-site/content/policies.ts");
+    // The accessibility page carries the date its wording last changed, as
+    // the terms page says the policy pages do.
+    expect(policiesSource).toMatch(
+      /const ACCESSIBILITY_EFFECTIVE = "December 15, 2026";[\s\S]*accessibility: \{[\s\S]{0,600}effective: ACCESSIBILITY_EFFECTIVE,/,
+    );
+    expect(policiesSource).toMatch(
       /reduced motion, with one exception: the homepage's moving background/,
     );
     // The home hero is handed nothing but its copy and its two actions.

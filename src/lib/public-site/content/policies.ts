@@ -34,6 +34,8 @@ export interface Policy {
 }
 
 const EFFECTIVE = "September 9, 2026";
+/** The accessibility page's own date: its wording last changed on this day. */
+const ACCESSIBILITY_EFFECTIVE = "December 15, 2026";
 
 export const policies = {
   privacy: {
@@ -144,7 +146,7 @@ export const policies = {
     title: "How this site is built to be used by everyone.",
     intro:
       "LifeSupply intends the public site to be usable with a keyboard, a screen reader, and reduced-motion settings. This page states what is in place today and how to ask for help.",
-    effective: EFFECTIVE,
+    effective: ACCESSIBILITY_EFFECTIVE,
     sections: [
       {
         title: "What is in place",
