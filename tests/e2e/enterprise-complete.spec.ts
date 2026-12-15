@@ -61,8 +61,9 @@ test.describe("Complete enterprise frontend", () => {
           entrance.every((name) => name === (route.path === "/" ? "lsh-enter-rise" : "none")),
           route.path,
         ).toBe(true);
-        // The same for the red rule at the hero's foot; a red rule anywhere
-        // else is still, on the homepage too.
+        // The same for the red rule at the hero's foot. No page has a red
+        // rule anywhere else today, so the last check below reads an empty
+        // list: it is there for the day one is added.
         const heroRule = await animationNames("[data-public-hero] > .lsh-accent-rule");
         expect(
           heroRule.every((name) => name === (route.path === "/" ? "lsh-accent-arrive" : "none")),
