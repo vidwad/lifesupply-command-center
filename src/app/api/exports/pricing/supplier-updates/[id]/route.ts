@@ -10,6 +10,7 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { writeAudit } from "@/server/audit";
 import { requirePermission } from "@/server/permissions";
 import { csvResponse, toCsv } from "@/server/services/exports/csv";
+import { sheetDetailEntries } from "@/server/services/pricing/supplier-price-update/cost-plus";
 import {
   exportSupplierPriceUpdateItems,
   getSupplierPriceUpdate,
@@ -17,6 +18,12 @@ import {
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
+
+/** A new product's whole sheet line in one cell: "Heading: value | Heading: value". */
+const sheetDetailsText = (value: unknown): string | null => {
+  const entries = sheetDetailEntries(value);
+  return entries.length ? entries.map(([key, text]) => `${key}: ${text}`).join(" | ") : null;
+};
 
 const money = (value: unknown): string => (value == null ? "" : Number(value).toFixed(2));
 
@@ -74,6 +81,11 @@ export async function GET(
       { key: "stock", label: "stock", get: (r) => r.stockLevel ?? "" },
       { key: "units_sold_90d", label: "units_sold_90d", get: (r) => r.unitsSold90d ?? "" },
       { key: "needs_images", label: "needs_images", get: (r) => (r.needsImages ? "yes" : "") },
+      {
+        key: "supplier_sheet_details",
+        label: "supplier_sheet_details",
+        get: (r) => plainText(sheetDetailsText(r.sheetDetails)),
+      },
       { key: "status", label: "status", get: (r) => r.status },
       { key: "reason", label: "reason", get: (r) => r.reason ?? "" },
       { key: "product_id", label: "product_id", get: (r) => r.productId ?? "" },

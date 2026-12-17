@@ -32,7 +32,48 @@ export type SheetRow = {
   manufacturer: string | null;
   category: string | null;
   upc: string | null;
+  /**
+   * Every cell of the line that has a heading and a value, by heading, as
+   * written. A product the store does not have yet is added from this, so no
+   * column the supplier sent is lost: the ones this reader has no name for
+   * (a suggested retail price, a tax marker, a size) are kept here.
+   */
+  details: Record<string, string>;
 };
+
+/** The most text one line's details may hold; values past it are cut. */
+export const MAX_DETAILS_CHARS = 1_200;
+
+/** A heading for each column: the heading as written, numbered when repeated. */
+function detailKeys(headers: readonly string[]): (string | null)[] {
+  const seen = new Map<string, number>();
+  return headers.map((header) => {
+    const name = header.trim();
+    if (!name) return null;
+    const count = (seen.get(name.toLowerCase()) ?? 0) + 1;
+    seen.set(name.toLowerCase(), count);
+    return count === 1 ? name : `${name} (${count})`;
+  });
+}
+
+function rowDetails(
+  row: readonly string[],
+  keys: readonly (string | null)[],
+): Record<string, string> {
+  const details: Record<string, string> = {};
+  let used = 0;
+  for (let index = 0; index < keys.length && used < MAX_DETAILS_CHARS; index += 1) {
+    const key = keys[index];
+    const value = cell(row, index);
+    if (!key || !value) continue;
+    const room = MAX_DETAILS_CHARS - used - key.length;
+    if (room <= 0) break;
+    const kept = value.length > room ? value.slice(0, room) : value;
+    details[key] = kept;
+    used += key.length + kept.length;
+  }
+  return details;
+}
 
 export type SheetReadResult = {
   rows: SheetRow[];
@@ -248,6 +289,7 @@ export function readPriceSheet(
   const headerAt = (index: number): string | null =>
     index === -1 ? null : (headers[index] ?? null);
 
+  const keys = detailKeys(headers);
   const rows: SheetRow[] = [];
   for (let index = headerIndex + 1; index < grid.length; index += 1) {
     const row = grid[index] ?? [];
@@ -269,6 +311,7 @@ export function readPriceSheet(
       manufacturer: cell(row, manufacturerIndex) || null,
       category: cell(row, categoryIndex) || null,
       upc: cell(row, upcIndex) || null,
+      details: rowDetails(row, keys),
     });
   }
 

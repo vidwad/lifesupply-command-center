@@ -189,6 +189,15 @@ Approval covers every ready line across the three tabs, and the approval panel s
 
 A matched listing with no image, or whose marker says it has none, is flagged. A new-product line is not flagged: it has no listing and so no photos by definition, and its images belong to the stage that creates it. For the flagged listings the draft has a "Listings without photos" filter and a column in the export. Sending those to Product Studio as projects is not wired: it would start image work that costs money, so it waits for the owner's word.
 
+### 7.6.1 New products carry everything; existing listings carry a price
+
+The owner's rule (December 17, 2026): for a SKU being added, all the information the supplier gives for that product is copied; for a SKU the store already has, only the new price is updated.
+
+- **A new product** keeps every headed cell of its sheet line, by heading and as written (`sheetDetails`): the columns this reader has a name for and the ones it does not, such as a suggested retail price, a tax marker or a size. They are stored as an ordered list of heading and value pairs, so the sheet's column order is kept. One line's details are bounded at 1,200 characters. The review page shows them under "Everything on the supplier's line", and the export carries them in one column. Whatever later creates the listing is to be built from this record, so nothing the supplier sent is dropped on the way.
+- **A listing the store already has** carries a proposed regular price and nothing else to change. Its line shows the store's own name, not the sheet's, and stores no sheet details; a test fails if that changes. The sheet's name, category, barcode and the rest are never proposed for an existing listing.
+
+Stage 1 writes neither to a store nor to the product tables, so this is what the draft holds; §7.8 binds the store writes to the same rule.
+
 ### 7.7 What this stage does not do
 
 - It does not create a product, hide a listing or change a price in a store. "To add" and "To archive" are recorded decisions.
@@ -203,9 +212,9 @@ A matched listing with no image, or whose marker says it has none, is flagged. A
 
 Stage 2 (§5) now has three parts, each a store write that does not exist today and each the owner's to switch on:
 
-1. **Prices:** set the regular price on approved price lines, and nothing else on the listing.
+1. **Prices:** set the regular price on approved price lines, and nothing else on the listing: not its name, description, category, barcode, images, stock or sale price (§7.6.1).
 2. **Archive:** hide approved off-list listings and stop them being bought. Never delete; keep the address.
-3. **New products:** create approved new products as hidden drafts through Product Studio, with content and images, published only on approval.
+3. **New products:** create approved new products as hidden drafts through Product Studio, from the whole sheet line kept on the draft (§7.6.1), with content and images, published only on approval.
 
 ### 7.9 Verification record for this stage
 

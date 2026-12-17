@@ -218,6 +218,8 @@ export type MatchedRow = {
   manufacturer?: string | null;
   category?: string | null;
   upc?: string | null;
+  /** Every headed cell of the sheet line, by heading. */
+  details?: Record<string, string> | null;
   /** Catalogue rows in this store carrying the SKU. */
   matches: readonly CatalogueMatch[];
   /** The cost this supplier's last approved list recorded for the SKU. */
@@ -254,6 +256,13 @@ export type ProposedItem = {
   manufacturer: string | null;
   category: string | null;
   upc: string | null;
+  /**
+   * Every headed cell of the sheet line, kept only for a product the store
+   * does not have. A line for a listing the store has carries a price and
+   * nothing else to change: its name, description and the rest stay the
+   * store's.
+   */
+  sheetDetails: Record<string, string> | null;
   supplierTag: string | null;
   stockLevel: number | null;
   unitsSold90d: number | null;
@@ -272,6 +281,24 @@ const positive = (value: number | null | undefined): value is number =>
  * heavy-item fee (owner decision, December 17, 2026). A fee that is absent,
  * zero or negative adds nothing.
  */
+/**
+ * The stored details of a sheet line as heading and value pairs, in the
+ * sheet's column order. They are stored as a list of pairs, not an object:
+ * the database's JSON type does not keep an object's key order. Anything
+ * that is not such a list gives none.
+ */
+export function sheetDetailEntries(value: unknown): [string, string][] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (entry): entry is [string, string] =>
+      Array.isArray(entry) &&
+      entry.length === 2 &&
+      typeof entry[0] === "string" &&
+      typeof entry[1] === "string" &&
+      entry[1] !== "",
+  );
+}
+
 export function landedCost(cost: number, heavyFee: number | null | undefined): number {
   return (toCents(cost) + (positive(heavyFee) ? toCents(heavyFee) : 0)) / 100;
 }
@@ -403,6 +430,7 @@ export function proposeItems(
       manufacturer: row.manufacturer?.trim() || null,
       category: row.category?.trim() || null,
       upc: row.upc?.trim() || null,
+      sheetDetails: null,
       supplierTag: match?.supplierTag?.trim() || null,
       stockLevel: match?.stockLevel ?? null,
       unitsSold90d: null,
@@ -431,6 +459,7 @@ export function proposeItems(
       return {
         ...base,
         kind: "new_product",
+        sheetDetails: row.details && Object.keys(row.details).length > 0 ? row.details : null,
         proposedPrice: proposed,
         status: "needs_review",
         reason: "new_on_supplier_list",
@@ -525,6 +554,7 @@ export function listingsMissingFromSheet(
       manufacturer: null,
       category: null,
       upc: null,
+      sheetDetails: null,
       supplierTag: listing.supplierTag?.trim() || null,
       stockLevel: listing.stockLevel ?? null,
       unitsSold90d: sold,

@@ -23,12 +23,13 @@ import {
   parseReviewThreshold,
   parseRoundingMode,
   proposeItems,
+  sheetDetailEntries,
   summariseProposal,
   type CatalogueMatch,
   type MatchedRow,
 } from "./cost-plus";
 import { loadSheetGrid, withSheetSlot } from "./load-sheet";
-import { parseMoney, PriceSheetError, readPriceSheet } from "./price-sheet";
+import { MAX_DETAILS_CHARS, parseMoney, PriceSheetError, readPriceSheet } from "./price-sheet";
 import {
   columnIndex,
   crc32,
@@ -337,6 +338,128 @@ describe("the heavy-item fee", () => {
   it("blocks a fee too large to be a fee", () => {
     const [item] = proposeItems([row({ heavyFee: 51119882803 })], settings);
     expect(item).toMatchObject({ status: "blocked", reason: "cost_out_of_range", heavyFee: null });
+  });
+});
+
+describe("a new product keeps its whole sheet line; an existing listing only a price", () => {
+  const grid = [
+    [
+      "Manufacturer",
+      "Category",
+      "ItemNo",
+      "Item",
+      "UPC",
+      "SRP",
+      "Price",
+      "HeavyFee",
+      "Taxable",
+      "",
+      "Size",
+    ],
+    [
+      "Acme",
+      "Mobility",
+      "N-1",
+      "Folding cane",
+      "0123456789012",
+      "39.99",
+      "10.00",
+      "",
+      "Y",
+      "stray",
+      "Large",
+    ],
+    ["Acme", "Mobility", "E-1", "Walker", "0123456789013", "99.99", "40.00", "5.00", "N", "", ""],
+  ];
+
+  it("reads every headed cell of a line, by heading, including columns it has no name for", () => {
+    const sheet = readPriceSheet(grid);
+    expect(sheet.rows[0]!.details).toEqual({
+      Manufacturer: "Acme",
+      Category: "Mobility",
+      ItemNo: "N-1",
+      Item: "Folding cane",
+      UPC: "0123456789012",
+      SRP: "39.99",
+      Price: "10.00",
+      Taxable: "Y",
+      Size: "Large",
+    });
+    // An empty cell and a cell under no heading are not details.
+    expect(Object.keys(sheet.rows[1]!.details)).not.toContain("Size");
+    expect(JSON.stringify(sheet.rows[0]!.details)).not.toContain("stray");
+  });
+
+  it("numbers a repeated heading and bounds one line's details", () => {
+    const repeated = readPriceSheet([
+      ["SKU", "Cost", "Note", "Note"],
+      ["A-1", "10.00", "first", "second"],
+    ]);
+    expect(repeated.rows[0]!.details).toMatchObject({ Note: "first", "Note (2)": "second" });
+    const long = "x".repeat(200);
+    const headers = ["SKU", "Cost", ...Array.from({ length: 30 }, (_, i) => `Column ${i}`)];
+    const wide = readPriceSheet([
+      headers,
+      ["A-1", "10.00", ...Array.from({ length: 30 }, () => long)],
+    ]);
+    const size = Object.entries(wide.rows[0]!.details).reduce(
+      (n, [k, v]) => n + k.length + v.length,
+      0,
+    );
+    expect(size).toBeLessThanOrEqual(MAX_DETAILS_CHARS);
+  });
+
+  it("carries the details on a new product and on nothing else", () => {
+    const sheet = readPriceSheet(grid);
+    const existing: CatalogueMatch = {
+      productId: "p1",
+      productVariantId: "v1",
+      sku: "E-1",
+      productName: "The store's own name for the walker",
+      regularPrice: 80,
+      salePrice: null,
+    };
+    const match = (found: CatalogueMatch[]): MatchedRow[] =>
+      sheet.rows.map((line) => ({ ...line, matches: line.sku === "E-1" ? found : [] }));
+    const matched = match([existing]);
+    const items = proposeItems(matched, { ...settings, fullCatalogue: true });
+    const added = items.find((item) => item.sku === "N-1")!;
+    const priced = items.find((item) => item.sku === "E-1")!;
+    expect(added.kind).toBe("new_product");
+    expect(added.sheetDetails).toMatchObject({ SRP: "39.99", Taxable: "Y", Size: "Large" });
+    // The listing the store has keeps the store's name and carries no details:
+    // the only thing proposed for it is a price.
+    expect(priced.kind).toBe("price_update");
+    expect(priced.sheetDetails).toBeNull();
+    expect(priced.productName).toBe("The store's own name for the walker");
+    // Without the full-catalogue tick an unmatched line is blocked, not a new product.
+    const blocked = proposeItems(match([]), settings);
+    expect(blocked.every((item) => item.sheetDetails === null)).toBe(true);
+  });
+
+  it("stores the details only for a new product", () => {
+    const source = readFileSync(join(__dirname, "service.ts"), "utf8");
+    expect(source).toMatch(/item\.kind === "new_product" && item\.sheetDetails/);
+    // Stored as ordered pairs: the database does not keep an object's key order.
+    expect(source).toContain("Object.entries(item.sheetDetails)");
+    expect(source.match(/sheetDetails/g)!.length).toBe(3);
+  });
+
+  it("reads stored details back as pairs and ignores anything else", () => {
+    expect(
+      sheetDetailEntries([
+        ["Manufacturer", "Acme"],
+        ["SRP", "39.99"],
+        ["Empty", ""],
+        ["Odd", 4],
+        "x",
+      ]),
+    ).toEqual([
+      ["Manufacturer", "Acme"],
+      ["SRP", "39.99"],
+    ]);
+    for (const value of [null, undefined, "text", 3, ["a"], { SRP: "39.99" }])
+      expect(sheetDetailEntries(value)).toEqual([]);
   });
 });
 

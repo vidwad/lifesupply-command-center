@@ -185,6 +185,7 @@ export function matchRows(
     manufacturer: row.manufacturer,
     category: row.category,
     upc: row.upc,
+    details: row.details,
     matches: catalogue.get(skuKey(row.sku)) ?? [],
     previousCost: previousCosts.get(skuKey(row.sku)) ?? null,
   }));
@@ -227,6 +228,10 @@ function itemRow(
     manufacturer: item.manufacturer,
     category: item.category,
     upc: item.upc,
+    // Only a product the store does not have keeps the rest of its sheet line.
+    ...(item.kind === "new_product" && item.sheetDetails
+      ? { sheetDetails: Object.entries(item.sheetDetails) }
+      : {}),
     supplierTag: item.supplierTag,
     stockLevel: item.stockLevel,
     unitsSold90d: item.unitsSold90d,

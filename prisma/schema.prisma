@@ -3024,6 +3024,11 @@ model SupplierPriceUpdateItem {
   manufacturer          String?
   category              String?
   upc                   String?
+  /// Every headed cell of the supplier's sheet line, as [heading, value] pairs
+  /// in the sheet's column order, for a product
+  /// the store does not have: what a new listing would be created from. Null
+  /// for a listing the store has, where only the price is proposed.
+  sheetDetails          Json?
   /// The listing's supplier marker at build time.
   supplierTag           String?
   /// Stock on hand and units sold in the ninety days before the build, for a
