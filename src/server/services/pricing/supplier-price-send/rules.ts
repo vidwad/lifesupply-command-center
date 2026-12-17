@@ -33,6 +33,32 @@ export const BATCH_TIME_BUDGET_MS = 60_000;
 /** How long a batch holds an update against a second batch. */
 export const SEND_LEASE_MS = 150_000;
 
+/**
+ * How a write ended when it is not known whether the store took the price:
+ * no answer, an error from the store's side, or an answer that did not
+ * repeat the price. Such a line is read again before anything else, and its
+ * row can be put back if the price turns out to be there.
+ */
+export const UNKNOWN_OUTCOME_REASONS = [
+  "no_answer_from_store",
+  "store_error",
+  "store_did_not_confirm_price",
+] as const;
+
+/**
+ * Rejections in a row after which a batch stops. One listing the store will
+ * not price is that listing's problem; three running is more likely the
+ * request itself, and a batch must not mark a whole list refused over it.
+ */
+export const MAX_CONSECUTIVE_REJECTIONS = 3;
+
+/**
+ * Statuses the store answers when it will not take a price for one listing.
+ * Anything else that is not a success is about the request, the access or
+ * the pace, or leaves the outcome unknown, and stops the batch.
+ */
+export const LISTING_REJECTION_STATUSES: readonly number[] = [400, 404, 409, 422];
+
 export function parseBatchSize(raw: unknown): number {
   const size = Number(typeof raw === "string" ? raw.trim() : raw);
   return (BATCH_SIZES as readonly number[]).includes(size) ? size : BATCH_SIZES[0];

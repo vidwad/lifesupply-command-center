@@ -36,6 +36,8 @@ const NOTE_LABELS: Record<string, string> = {
   listing_not_found_in_store: "The store no longer has this listing",
   read_failed: "The store could not be read",
   write_failed: "The store would not take the price",
+  store_error: "The store had an error, so it is not known whether the price was taken",
+  did_not_land: "An earlier attempt was found not to have reached the store",
   store_rejected_price: "The store rejected this price for this listing",
   no_answer_from_store: "The store did not answer, so it is not known whether the price was taken",
   confirmed_on_retry: "An earlier attempt was found to have landed",
@@ -187,7 +189,7 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
         <CardHeader>
           <CardTitle>Lines left for a person</CardTitle>
           <CardDescription>
-            Skipped, refused and failed lines, up to 200. A failed line is tried again by the next
+            Skipped, refused and failed lines, up to 200. A failed line is tried again by a later
             batch; skipped and refused lines are not.
           </CardDescription>
         </CardHeader>
@@ -238,8 +240,9 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
           <CardTitle>Latest attempts</CardTitle>
           <CardDescription>
             The fifty most recent attempts to write a price, whatever their outcome. An attempt
-            marked failed for want of an answer may still have reached the store: the next batch
-            reads that listing first and corrects the record.
+            marked failed for want of a clear answer may still have reached the store: the next
+            batch reads that listing before anything else and corrects the record, and such a price
+            can be put back in the meantime.
           </CardDescription>
         </CardHeader>
         <CardContent>
