@@ -28,7 +28,10 @@ import { PricingValidationError } from "../validation";
 import {
   knownMarkersForSupplier,
   listingsMissingFromSheet,
+  DraftDetailsLimitError,
+  newDetailsBudget,
   proposeItems,
+  storedSheetDetails,
   summariseProposal,
   tagMatchesMarkers,
   type CatalogueMatch,
@@ -185,6 +188,7 @@ export function matchRows(
     manufacturer: row.manufacturer,
     category: row.category,
     upc: row.upc,
+    details: row.details,
     matches: catalogue.get(skuKey(row.sku)) ?? [],
     previousCost: previousCosts.get(skuKey(row.sku)) ?? null,
   }));
@@ -227,6 +231,8 @@ function itemRow(
     manufacturer: item.manufacturer,
     category: item.category,
     upc: item.upc,
+    // Only a product the store does not have keeps the rest of its sheet line.
+    ...(storedSheetDetails(item) ? { sheetDetails: storedSheetDetails(item)! } : {}),
     supplierTag: item.supplierTag,
     stockLevel: item.stockLevel,
     unitsSold90d: item.unitsSold90d,
@@ -288,19 +294,29 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
     listings: number;
   }[] = [];
   const sheetSkus = new Set(args.sheet.rows.map((row) => skuKey(row.sku)).filter(Boolean));
+  const detailsBudget = newDetailsBudget();
   for (const target of args.targets) {
     const catalogue = await loadStoreCatalogue(target.storeId);
     const previousCosts = await loadPreviousCosts({
       storeId: target.storeId,
       supplierId: args.supplierId,
     });
-    const items = proposeItems(matchRows(args.sheet.rows, catalogue.bySku, previousCosts), {
-      multiplier: target.multiplier,
-      rounding: args.rounding,
-      reviewThresholdPct: args.reviewThresholdPct,
-      fullCatalogue,
-      supplierMarkers: markers,
-    });
+    let items: ProposedItem[];
+    try {
+      items = proposeItems(matchRows(args.sheet.rows, catalogue.bySku, previousCosts), {
+        multiplier: target.multiplier,
+        rounding: args.rounding,
+        reviewThresholdPct: args.reviewThresholdPct,
+        fullCatalogue,
+        supplierMarkers: markers,
+        // One count for the whole upload: refused the moment it is passed,
+        // before the rest of the sheet's details are built.
+        detailsBudget,
+      });
+    } catch (error) {
+      if (error instanceof DraftDetailsLimitError) throw new PricingValidationError(error.message);
+      throw error;
+    }
 
     let markedListings = 0;
     if (fullCatalogue) {
@@ -520,12 +536,39 @@ export async function listSupplierPriceUpdateItems(args: {
   return { items, matching, page, pages: Math.max(1, Math.ceil(matching / ITEMS_PAGE_SIZE)) };
 }
 
-/** Every line of one update, for the export. */
-export async function exportSupplierPriceUpdateItems(updateId: string) {
+/** Lines the export reads at a time. */
+export const EXPORT_PAGE_SIZE = 2_000;
+
+/**
+ * One page of an update's lines for the export, after the line given. The
+ * export never holds a whole draft: fifty thousand lines read at once took
+ * the web process past its memory (measured in review), with or without the
+ * new products' details.
+ */
+export async function exportSupplierPriceUpdateItemsPage(
+  updateId: string,
+  after: { uploadRow: number; id: string } | null,
+) {
   return prisma.supplierPriceUpdateItem.findMany({
-    where: { supplierPriceUpdateId: updateId },
-    orderBy: [{ kind: "asc" }, { uploadRow: "asc" }, { sku: "asc" }, { id: "asc" }],
+    where: {
+      supplierPriceUpdateId: updateId,
+      ...(after
+        ? {
+            OR: [
+              { uploadRow: { gt: after.uploadRow } },
+              { uploadRow: after.uploadRow, id: { gt: after.id } },
+            ],
+          }
+        : {}),
+    },
+    orderBy: [{ uploadRow: "asc" }, { id: "asc" }],
+    take: EXPORT_PAGE_SIZE,
   });
+}
+
+/** How many lines an update holds, for the export's audit entry. */
+export async function countSupplierPriceUpdateItems(updateId: string): Promise<number> {
+  return prisma.supplierPriceUpdateItem.count({ where: { supplierPriceUpdateId: updateId } });
 }
 
 export type ItemDecision = "include" | "exclude" | "restore";

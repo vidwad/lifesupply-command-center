@@ -12,6 +12,7 @@ import {
   ITEM_KINDS,
   REASON_LABELS,
   ROUNDING_LABELS,
+  sheetDetailEntries,
   type ItemKind,
   type ItemStatus,
   type RoundingMode,
@@ -546,6 +547,23 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                               <div className="text-xs text-muted-foreground">
                                 {[item.manufacturer, item.category].filter(Boolean).join(" · ")}
                               </div>
+                            ) : null}
+                            {sheetDetailEntries(item.sheetDetails).length > 0 ? (
+                              <details className="mt-1 text-xs text-muted-foreground">
+                                <summary className="cursor-pointer">
+                                  Everything on the supplier&apos;s line
+                                </summary>
+                                <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+                                  {sheetDetailEntries(item.sheetDetails).map(
+                                    ([key, text], index) => (
+                                      <div key={index} className="contents">
+                                        <dt className="font-medium">{key}</dt>
+                                        <dd className="break-words">{text}</dd>
+                                      </div>
+                                    ),
+                                  )}
+                                </dl>
+                              </details>
                             ) : null}
                             {item.needsImages ? (
                               <div className="mt-1 inline-flex items-center gap-1 text-xs text-muted-foreground">

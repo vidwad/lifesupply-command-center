@@ -218,6 +218,8 @@ export type MatchedRow = {
   manufacturer?: string | null;
   category?: string | null;
   upc?: string | null;
+  /** Every headed cell of the sheet line, by heading. */
+  details?: (() => readonly (readonly [string, string])[]) | null;
   /** Catalogue rows in this store carrying the SKU. */
   matches: readonly CatalogueMatch[];
   /** The cost this supplier's last approved list recorded for the SKU. */
@@ -254,6 +256,13 @@ export type ProposedItem = {
   manufacturer: string | null;
   category: string | null;
   upc: string | null;
+  /**
+   * Every headed cell of the sheet line, kept only for a product the store
+   * does not have. A line for a listing the store has carries a price and
+   * nothing else to change: its name, description and the rest stay the
+   * store's.
+   */
+  sheetDetails: readonly (readonly [string, string])[] | null;
   supplierTag: string | null;
   stockLevel: number | null;
   unitsSold90d: number | null;
@@ -266,6 +275,77 @@ const skuKey = (sku: string | null): string => (sku ?? "").trim().toLowerCase();
 
 const positive = (value: number | null | undefined): value is number =>
   value != null && Number.isFinite(value) && value > 0;
+
+/**
+ * The stored details of a sheet line as heading and value pairs, in the
+ * sheet's column order. They are stored as a list of pairs, not an object:
+ * the database's JSON type does not keep an object's key order. Anything
+ * that is not such a list gives none.
+ */
+export function sheetDetailEntries(value: unknown): [string, string][] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (entry): entry is [string, string] =>
+      Array.isArray(entry) &&
+      entry.length === 2 &&
+      typeof entry[0] === "string" &&
+      typeof entry[1] === "string" &&
+      entry[1] !== "",
+  );
+}
+
+/**
+ * What a line stores of its sheet row: the pairs for a product the store
+ * does not have, and nothing for any other line. A listing the store has is
+ * proposed a price and nothing else (owner rule, docs/46 §7.6.1).
+ */
+export function storedSheetDetails(item: {
+  kind: ItemKind;
+  sheetDetails: readonly (readonly [string, string])[] | null;
+}): [string, string][] | null {
+  if (item.kind !== "new_product" || !item.sheetDetails || item.sheetDetails.length === 0) {
+    return null;
+  }
+  return item.sheetDetails.map(([heading, value]) => [heading, value]);
+}
+
+/**
+ * The most one upload may hold of new products' details, over every store it
+ * is for: so many pairs and so much text. The export pages through a draft
+ * and streams it, so these do not protect the export; they bound what one
+ * upload costs the web process while it is built and the small database in
+ * the one transaction that stores it. A real catalogue of fifteen thousand
+ * lines and eleven columns is about 170,000 pairs and three million
+ * characters, if every line of it were new.
+ */
+export const MAX_DRAFT_DETAIL_PAIRS = 250_000;
+export const MAX_DRAFT_DETAILS_CHARS = 12_000_000;
+
+/** An upload's new products carry more details than one upload may hold. */
+export class DraftDetailsLimitError extends Error {}
+
+/** What an upload's new products have used of the two limits so far. */
+export type DetailsBudget = { pairs: number; chars: number };
+export const newDetailsBudget = (): DetailsBudget => ({ pairs: 0, chars: 0 });
+
+/**
+ * Counts one line's details against the upload's budget and throws the
+ * moment either limit is passed. The count is kept while lines are built,
+ * not taken afterwards: a sheet far over the limit must be refused before
+ * its details exist, or building them is what exhausts the process.
+ */
+export function chargeDetails(
+  budget: DetailsBudget,
+  details: readonly (readonly [string, string])[],
+): void {
+  budget.pairs += details.length;
+  for (const [heading, value] of details) budget.chars += heading.length + value.length;
+  if (budget.pairs > MAX_DRAFT_DETAIL_PAIRS || budget.chars > MAX_DRAFT_DETAILS_CHARS) {
+    throw new DraftDetailsLimitError(
+      `The new products on this sheet carry more columns of text than one upload can hold (the limits are ${MAX_DRAFT_DETAIL_PAIRS.toLocaleString("en-CA")} filled cells and ${MAX_DRAFT_DETAILS_CHARS.toLocaleString("en-CA")} characters over all the stores chosen). Remove columns the store does not need, upload for one store at a time, or split the sheet.`,
+    );
+  }
+}
 
 /**
  * The cost the multiplier applies to: the unit cost plus the supplier's
@@ -357,6 +437,11 @@ export type ProposalSettings = {
    * agrees, but the store says the product comes from someone else.
    */
   supplierMarkers?: readonly string[];
+  /**
+   * The upload's running count of new products' details, shared by every
+   * store of one upload. A line past the limit throws DraftDetailsLimitError.
+   */
+  detailsBudget?: DetailsBudget;
 };
 
 /**
@@ -403,6 +488,7 @@ export function proposeItems(
       manufacturer: row.manufacturer?.trim() || null,
       category: row.category?.trim() || null,
       upc: row.upc?.trim() || null,
+      sheetDetails: null,
       supplierTag: match?.supplierTag?.trim() || null,
       stockLevel: match?.stockLevel ?? null,
       unitsSold90d: null,
@@ -428,9 +514,13 @@ export function proposeItems(
 
     if (row.matches.length === 0) {
       if (!settings.fullCatalogue) return { ...base, reason: "unmatched_sku" };
+      // Built here, for this line only: see SheetRow.details.
+      const details = row.details?.() ?? [];
+      if (settings.detailsBudget) chargeDetails(settings.detailsBudget, details);
       return {
         ...base,
         kind: "new_product",
+        sheetDetails: details.length > 0 ? details : null,
         proposedPrice: proposed,
         status: "needs_review",
         reason: "new_on_supplier_list",
@@ -525,6 +615,7 @@ export function listingsMissingFromSheet(
       manufacturer: null,
       category: null,
       upc: null,
+      sheetDetails: null,
       supplierTag: listing.supplierTag?.trim() || null,
       stockLevel: listing.stockLevel ?? null,
       unitsSold90d: sold,

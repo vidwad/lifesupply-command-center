@@ -32,7 +32,80 @@ export type SheetRow = {
   manufacturer: string | null;
   category: string | null;
   upc: string | null;
+  /**
+   * The headed cells of the line that hold a value, as [heading, value]
+   * pairs in the sheet's column order. A product the store does not have yet
+   * is added from this, so the columns this reader has no name for (a
+   * suggested retail price, a tax marker, a size) are kept too. A list of
+   * pairs, not an object: an object reorders number-like headings and loses
+   * one called `__proto__`. Bounded: see MAX_DETAILS_CHARS. Built when asked
+   * for, not for every row: only a new product's line is ever stored, and a
+   * sheet of fifty thousand wide rows would otherwise cost the upload
+   * hundreds of megabytes it never uses.
+   */
+  details: () => [string, string][];
 };
+
+/**
+ * The most text one line's details may hold, headings included. Room for the
+ * closing pair is set aside, so a line is cut once its own text passes this
+ * less that pair (about 1,140 characters), and then says so in a last pair.
+ */
+export const MAX_DETAILS_CHARS = 1_200;
+/** The heading of the pair that marks a line whose details were cut. */
+export const DETAILS_CUT_HEADING = "(cut)";
+const DETAILS_CUT_TEXT = "The rest of this line did not fit and was not kept.";
+
+/** A heading for each column: as written, numbered until it is its own. */
+function detailKeys(headers: readonly string[]): (string | null)[] {
+  const used = new Set<string>([DETAILS_CUT_HEADING]);
+  return headers.map((header) => {
+    const name = header.trim();
+    if (!name) return null;
+    let key = name;
+    for (let count = 2; used.has(key.toLowerCase()); count += 1) key = `${name} (${count})`;
+    used.add(key.toLowerCase());
+    return key;
+  });
+}
+
+/**
+ * Text cut to fit, never leaving half of a character pair at the cut. The
+ * cell it is given has been cleaned by `cell` already.
+ */
+function fitted(text: string, room: number): string {
+  if (text.length <= room) return text;
+  const cut = text.slice(0, room);
+  const last = cut.charCodeAt(cut.length - 1);
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
+}
+
+function rowDetails(row: readonly string[], keys: readonly (string | null)[]): [string, string][] {
+  const details: [string, string][] = [];
+  const budget = MAX_DETAILS_CHARS - DETAILS_CUT_HEADING.length - DETAILS_CUT_TEXT.length;
+  let used = 0;
+  let cut = false;
+  for (let index = 0; index < keys.length; index += 1) {
+    const key = keys[index];
+    const value = cell(row, index);
+    if (!key || !value) continue;
+    const heading = fitted(key, 200);
+    const room = budget - used - heading.length;
+    if (!heading || room <= 0) {
+      cut = true;
+      break;
+    }
+    const kept = fitted(value, room);
+    if (kept.length < value.length) cut = true;
+    if (kept) {
+      details.push([heading, kept]);
+      used += heading.length + kept.length;
+    }
+    if (cut) break;
+  }
+  if (cut) details.push([DETAILS_CUT_HEADING, DETAILS_CUT_TEXT]);
+  return details;
+}
 
 export type SheetReadResult = {
   rows: SheetRow[];
@@ -174,8 +247,22 @@ export function parseMoney(raw: string | null | undefined): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+/**
+ * Text that can be stored: trimmed, with no control character (the database
+ * refuses a NUL in text) and no half of a character pair, which the reader's
+ * 200-character clip can leave at the end of a cell and which fails an
+ * insert. A stray half elsewhere becomes the replacement character. Applied
+ * to every cell and every heading.
+ */
+function cleanText(raw: unknown): string {
+  const text = String(raw ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
+  const last = text.charCodeAt(text.length - 1);
+  const whole = last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
+  return whole.toWellFormed().trim();
+}
+
 const cell = (row: readonly string[], index: number): string =>
-  index >= 0 && index < row.length ? String(row[index] ?? "").trim() : "";
+  index >= 0 && index < row.length ? cleanText(row[index]) : "";
 
 const NO_FEE = new Set(["-", "\u2013", "\u2014", "n/a", "na", "none", "nil", "no"]);
 
@@ -230,7 +317,7 @@ export function readPriceSheet(
     );
   }
 
-  const headers = (grid[headerIndex] ?? []).map((header) => String(header ?? "").trim());
+  const headers = (grid[headerIndex] ?? []).map((header) => cleanText(header));
   const nameIndex = findColumn(headers, NAME_ALIASES, [skuIndex, costIndex]);
   const taken = [skuIndex, costIndex, nameIndex];
   const heavyName = options.heavyFeeColumn?.trim() || null;
@@ -248,6 +335,7 @@ export function readPriceSheet(
   const headerAt = (index: number): string | null =>
     index === -1 ? null : (headers[index] ?? null);
 
+  const keys = detailKeys(headers);
   const rows: SheetRow[] = [];
   for (let index = headerIndex + 1; index < grid.length; index += 1) {
     const row = grid[index] ?? [];
@@ -269,6 +357,7 @@ export function readPriceSheet(
       manufacturer: cell(row, manufacturerIndex) || null,
       category: cell(row, categoryIndex) || null,
       upc: cell(row, upcIndex) || null,
+      details: () => rowDetails(row, keys),
     });
   }
 

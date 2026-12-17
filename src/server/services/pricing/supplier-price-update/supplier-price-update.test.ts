@@ -23,12 +23,25 @@ import {
   parseReviewThreshold,
   parseRoundingMode,
   proposeItems,
+  chargeDetails,
+  DraftDetailsLimitError,
+  MAX_DRAFT_DETAIL_PAIRS,
+  MAX_DRAFT_DETAILS_CHARS,
+  newDetailsBudget,
+  sheetDetailEntries,
+  storedSheetDetails,
   summariseProposal,
   type CatalogueMatch,
   type MatchedRow,
 } from "./cost-plus";
 import { loadSheetGrid, withSheetSlot } from "./load-sheet";
-import { parseMoney, PriceSheetError, readPriceSheet } from "./price-sheet";
+import {
+  DETAILS_CUT_HEADING,
+  MAX_DETAILS_CHARS,
+  parseMoney,
+  PriceSheetError,
+  readPriceSheet,
+} from "./price-sheet";
 import {
   columnIndex,
   crc32,
@@ -337,6 +350,288 @@ describe("the heavy-item fee", () => {
   it("blocks a fee too large to be a fee", () => {
     const [item] = proposeItems([row({ heavyFee: 51119882803 })], settings);
     expect(item).toMatchObject({ status: "blocked", reason: "cost_out_of_range", heavyFee: null });
+  });
+});
+
+describe("a new product keeps its sheet line; an existing listing only a price", () => {
+  const grid = [
+    [
+      "Manufacturer",
+      "Category",
+      "ItemNo",
+      "Item",
+      "UPC",
+      "SRP",
+      "Price",
+      "HeavyFee",
+      "Taxable",
+      "",
+      "Size",
+    ],
+    [
+      "Acme",
+      "Mobility",
+      "N-1",
+      "Folding cane",
+      "0123456789012",
+      "39.99",
+      "10.00",
+      "",
+      "Y",
+      "stray",
+      "Large",
+    ],
+    ["Acme", "Mobility", "E-1", "Walker", "0123456789013", "99.99", "40.00", "5.00", "N", "", ""],
+  ];
+
+  it("reads every headed cell of a line in column order, including columns it has no name for", () => {
+    const sheet = readPriceSheet(grid);
+    expect(sheet.rows[0]!.details()).toEqual([
+      ["Manufacturer", "Acme"],
+      ["Category", "Mobility"],
+      ["ItemNo", "N-1"],
+      ["Item", "Folding cane"],
+      ["UPC", "0123456789012"],
+      ["SRP", "39.99"],
+      ["Price", "10.00"],
+      ["Taxable", "Y"],
+      ["Size", "Large"],
+    ]);
+    // An empty cell and a cell under no heading are not details.
+    expect(sheet.rows[1]!.details().map(([heading]) => heading)).not.toContain("Size");
+    expect(JSON.stringify(sheet.rows[0]!.details())).not.toContain("stray");
+  });
+
+  it("keeps number-like and awkward headings in order and loses none", () => {
+    const sheet = readPriceSheet([
+      ["SKU", "Cost", "10", "2", "__proto__", "constructor", "Note", "Note", "Note (2)"],
+      ["A-1", "10.00", "ten", "two", "proto", "ctor", "first", "second", "third"],
+    ]);
+    expect(sheet.rows[0]!.details()).toEqual([
+      ["SKU", "A-1"],
+      ["Cost", "10.00"],
+      ["10", "ten"],
+      ["2", "two"],
+      ["__proto__", "proto"],
+      ["constructor", "ctor"],
+      ["Note", "first"],
+      ["Note (2)", "second"],
+      ["Note (2) (2)", "third"],
+    ]);
+    expect(({} as Record<string, unknown>).proto).toBeUndefined();
+  });
+
+  it("bounds one line's details and says when it cut", () => {
+    const long = "x".repeat(200);
+    const headers = ["SKU", "Cost", ...Array.from({ length: 30 }, (_, i) => `Column ${i}`)];
+    const wide = readPriceSheet([
+      headers,
+      ["A-1", "10.00", ...Array.from({ length: 30 }, () => long)],
+    ]);
+    const details = wide.rows[0]!.details();
+    const size = details.reduce((n, [heading, value]) => n + heading.length + value.length, 0);
+    expect(size).toBeLessThanOrEqual(MAX_DETAILS_CHARS);
+    expect(details.at(-1)![0]).toBe(DETAILS_CUT_HEADING);
+    // A line that fits carries no such mark.
+    expect(
+      readPriceSheet(grid)
+        .rows[0]!.details()
+        .some(([heading]) => heading === DETAILS_CUT_HEADING),
+    ).toBe(false);
+    // Very long headings cannot push a line past the bound either.
+    const headed = readPriceSheet([
+      ["SKU", "Cost", ...Array.from({ length: 30 }, (_, i) => `${"h".repeat(190)}${i}`)],
+      ["A-1", "10.00", ...Array.from({ length: 30 }, () => long)],
+    ]);
+    expect(
+      headed.rows[0]!.details().reduce(
+        (n, [heading, value]) => n + heading.length + value.length,
+        0,
+      ),
+    ).toBeLessThanOrEqual(MAX_DETAILS_CHARS);
+  });
+
+  it("stores no control character and no half of a character pair", () => {
+    const emoji = "\u{1F600}";
+    const sheet = readPriceSheet([
+      ["SKU", "Cost", "Note"],
+      ["A-1", "10.00", `a\u0000b\u0007c`],
+      // The cut lands inside the last emoji.
+      ["A-2", "10.00", "y".repeat(1109) + emoji + emoji],
+    ]);
+    expect(sheet.rows[0]!.details().at(-1)).toEqual(["Note", "abc"]);
+    for (const row of sheet.rows) {
+      const text = JSON.stringify(row.details());
+      expect(text).not.toMatch(/\\u0000|\\u0007/);
+      // Well formed: every high half is followed by a low half.
+      expect(row.details().every(([, value]) => value === value.toWellFormed())).toBe(true);
+    }
+  });
+
+  it("carries the details on a new product and on nothing else", () => {
+    const sheet = readPriceSheet(grid);
+    const existing: CatalogueMatch = {
+      productId: "p1",
+      productVariantId: "v1",
+      sku: "E-1",
+      productName: "The store's own name for the walker",
+      regularPrice: 80,
+      salePrice: null,
+    };
+    const match = (found: CatalogueMatch[]): MatchedRow[] =>
+      sheet.rows.map((line) => ({ ...line, matches: line.sku === "E-1" ? found : [] }));
+    const items = proposeItems(match([existing]), { ...settings, fullCatalogue: true });
+    const added = items.find((item) => item.sku === "N-1")!;
+    const priced = items.find((item) => item.sku === "E-1")!;
+    expect(added.kind).toBe("new_product");
+    expect(added.sheetDetails).toEqual(sheet.rows[0]!.details());
+    // The listing the store has keeps the store's name and carries no details:
+    // the only thing proposed for it is a price.
+    expect(priced.kind).toBe("price_update");
+    expect(priced.sheetDetails).toBeNull();
+    expect(priced.productName).toBe("The store's own name for the walker");
+    // Without the full-catalogue tick an unmatched line is blocked, not a new product.
+    const blocked = proposeItems(match([]), settings);
+    expect(blocked.every((item) => item.sheetDetails === null)).toBe(true);
+  });
+
+  it("stores the details only for a new product, whatever a line carries", () => {
+    const pairs: [string, string][] = [["SRP", "39.99"]];
+    expect(storedSheetDetails({ kind: "new_product", sheetDetails: pairs })).toEqual(pairs);
+    expect(storedSheetDetails({ kind: "new_product", sheetDetails: [] })).toBeNull();
+    expect(storedSheetDetails({ kind: "new_product", sheetDetails: null })).toBeNull();
+    for (const kind of ["price_update", "not_on_list"] as const) {
+      expect(storedSheetDetails({ kind, sheetDetails: pairs })).toBeNull();
+    }
+    // The one place a line's details reach the database goes through it.
+    const source = readFileSync(join(__dirname, "service.ts"), "utf8");
+    expect(source).toContain("storedSheetDetails(item)");
+    expect(source).not.toMatch(/sheetDetails:\s*item\.sheetDetails/);
+  });
+
+  it("builds a line's details only when asked, so a row that is not new costs nothing", () => {
+    const sheet = readPriceSheet(grid);
+    expect(typeof sheet.rows[0]!.details).toBe("function");
+    const source = readFileSync(join(__dirname, "price-sheet.ts"), "utf8");
+    expect(source).toContain("details: () => rowDetails(row, keys)");
+    // proposeItems asks in one place, the new-product branch.
+    const rules = readFileSync(join(__dirname, "cost-plus.ts"), "utf8");
+    expect(rules.match(/row\.details\?\.\(\)/g)).toHaveLength(1);
+  });
+
+  it("refuses an upload over the details limit while building, before the rest is built", () => {
+    // A sheet far over the limit: forty filled cells a line.
+    const cells: [string, string][] = Array.from({ length: 40 }, (_, i) => [`C${i}`, "x"]);
+    let built = 0;
+    const rows: MatchedRow[] = Array.from({ length: 50_000 }, (_, i) => ({
+      line: i + 2,
+      sku: `NEW-${i}`,
+      productName: null,
+      cost: 10,
+      matches: [],
+      details: () => {
+        built += 1;
+        return cells;
+      },
+    }));
+    const detailsBudget = newDetailsBudget();
+    expect(() => proposeItems(rows, { ...settings, fullCatalogue: true, detailsBudget })).toThrow(
+      DraftDetailsLimitError,
+    );
+    // It stopped at the line that passed the limit, not at the end of the sheet.
+    expect(built).toBe(Math.floor(MAX_DRAFT_DETAIL_PAIRS / 40) + 1);
+    expect(built).toBeLessThan(rows.length / 5);
+  });
+
+  it("counts one budget over every store of an upload", () => {
+    const cells: [string, string][] = Array.from({ length: 40 }, (_, i) => [`C${i}`, "x"]);
+    const lines = Math.floor(MAX_DRAFT_DETAIL_PAIRS / 40 / 2) + 10;
+    const rows: MatchedRow[] = Array.from({ length: lines }, (_, i) => ({
+      line: i + 2,
+      sku: `NEW-${i}`,
+      productName: null,
+      cost: 10,
+      matches: [],
+      details: () => cells,
+    }));
+    const detailsBudget = newDetailsBudget();
+    const first = proposeItems(rows, { ...settings, fullCatalogue: true, detailsBudget });
+    expect(first.every((item) => item.kind === "new_product")).toBe(true);
+    // The same sheet for a second store passes the limit the first left.
+    expect(() => proposeItems(rows, { ...settings, fullCatalogue: true, detailsBudget })).toThrow(
+      /one upload can hold/,
+    );
+    // A realistic catalogue fits even if every line of it were new.
+    expect(MAX_DRAFT_DETAIL_PAIRS).toBeGreaterThanOrEqual(15_500 * 11);
+    expect(MAX_DRAFT_DETAIL_PAIRS).toBeLessThanOrEqual(250_000);
+    expect(MAX_DRAFT_DETAILS_CHARS).toBe(12_000_000);
+    const text = newDetailsBudget();
+    expect(() => chargeDetails(text, [["H", "y".repeat(MAX_DRAFT_DETAILS_CHARS)]])).toThrow(
+      DraftDetailsLimitError,
+    );
+  });
+
+  it("the upload shares one budget across its stores and turns the refusal into a message", () => {
+    const source = readFileSync(join(__dirname, "service.ts"), "utf8");
+    expect(source.match(/newDetailsBudget\(\)/g)).toHaveLength(1);
+    expect(source.indexOf("const detailsBudget = newDetailsBudget();")).toBeLessThan(
+      source.indexOf("for (const target of args.targets)"),
+    );
+    expect(source).toContain(
+      "if (error instanceof DraftDetailsLimitError) throw new PricingValidationError(error.message);",
+    );
+  });
+
+  it("cleans headings as it cleans cells", () => {
+    const emoji = "\u{1F600}";
+    const sheet = readPriceSheet([
+      ["SKU", "Cost", `No\u0000te`, "h".repeat(199) + emoji.slice(0, 1), `${emoji.slice(1)}Odd`],
+      ["A-1", "10.00", "a", "b", "c"],
+    ]);
+    const details = sheet.rows[0]!.details();
+    expect(details.map(([heading]) => heading).slice(2)).toEqual(["Note", "h".repeat(199), "�Odd"]);
+    for (const [heading, value] of details) {
+      expect(heading).toBe(heading.toWellFormed());
+      expect(value).toBe(value.toWellFormed());
+    }
+    expect(sheet.headers.every((heading) => heading === heading.toWellFormed())).toBe(true);
+  });
+
+  it("exports a page at a time and never reads a whole draft", () => {
+    const service = readFileSync(join(__dirname, "service.ts"), "utf8");
+    const page = service.slice(
+      service.indexOf("export async function exportSupplierPriceUpdateItemsPage"),
+    );
+    expect(page.slice(0, page.indexOf("\n}\n"))).toContain("take: EXPORT_PAGE_SIZE");
+    const size = Number(/EXPORT_PAGE_SIZE = ([\d_]+);/.exec(service)?.[1]?.replace(/_/g, ""));
+    expect(size).toBeGreaterThan(0);
+    expect(size).toBeLessThanOrEqual(2_000);
+    const route = readFileSync(
+      join(__dirname, "../../../../app/api/exports/pricing/supplier-updates/[id]/route.ts"),
+      "utf8",
+    );
+    expect(route).toContain("new ReadableStream");
+    expect(route).toContain("exportSupplierPriceUpdateItemsPage(id, after)");
+    // The whole-draft read the export used to make is gone.
+    expect(service).not.toMatch(/export async function exportSupplierPriceUpdateItems\(/);
+  });
+
+  it("reads stored details back as pairs and ignores anything else", () => {
+    expect(
+      sheetDetailEntries([
+        ["Manufacturer", "Acme"],
+        ["SRP", "39.99"],
+        ["Empty", ""],
+        ["Odd", 4],
+        "x",
+      ]),
+    ).toEqual([
+      ["Manufacturer", "Acme"],
+      ["SRP", "39.99"],
+    ]);
+    for (const value of [null, undefined, "text", 3, ["a"], { SRP: "39.99" }]) {
+      expect(sheetDetailEntries(value)).toEqual([]);
+    }
   });
 });
 

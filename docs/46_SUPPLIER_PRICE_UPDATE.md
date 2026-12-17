@@ -189,6 +189,20 @@ Approval covers every ready line across the three tabs, and the approval panel s
 
 A matched listing with no image, or whose marker says it has none, is flagged. A new-product line is not flagged: it has no listing and so no photos by definition, and its images belong to the stage that creates it. For the flagged listings the draft has a "Listings without photos" filter and a column in the export. Sending those to Product Studio as projects is not wired: it would start image work that costs money, so it waits for the owner's word.
 
+### 7.6.1 New products carry everything; existing listings carry a price
+
+The owner's rule (December 17, 2026): for a SKU being added, all the information the supplier gives for that product is copied; for a SKU the store already has, only the new price is updated.
+
+- **A new product** keeps the headed cells of its sheet line, as written, as an ordered list of heading and value pairs (`sheetDetails`): the columns this reader has a name for and the ones it does not, such as a suggested retail price, a tax marker or a size. The review page shows them under "Everything on the supplier's line", and the export carries them in one column. Whatever later creates the listing is to be built from this record.
+- **What is not kept**, so that this is not read as more than it is: columns past the fortieth; a cell under no heading; anything past the first 200 characters of a cell, cut without a mark, which would shorten a long description (the Best Buy Medical sheet has no such column); and anything past about 1,140 characters on one line, headings included, where the line then ends with a pair saying it was cut (1,200 with that pair). Control characters are removed from every cell and every heading, and half of a character pair left by a cut is dropped.
+- **Limits on one upload, over every store it is for:** 250,000 filled cells and 12 million characters of new products' details. The count is kept while lines are built, so an upload over either limit is refused the moment it passes it, before the rest of its details exist and before anything is stored. A real catalogue of 15,500 lines and eleven columns is about 170,000 cells if every line were new, so a sheet that wide with mostly new products is uploaded one store at a time. The limits bound what one upload costs the web process and the database.
+- **The export reads a draft two thousand lines at a time and streams it**, so it never holds a whole draft. Before this, fifty thousand lines read at once could take the web process past its memory, with or without details (measured in review). The same fifty-thousand-line draft now exports in a few seconds with no growth in the process.
+- **Details are built only for a line that becomes a new product**, not for every row of the sheet.
+- **A new SKU is only a new product when the sheet is ticked as the full catalogue.** In a prices-only upload a SKU the store does not have is blocked as not found and keeps no details.
+- **A listing the store already has** carries a proposed regular price and nothing else to change. Its line shows the store's own name, not the sheet's, and stores no sheet details; a test fails if that changes. The sheet's name, category, barcode and the rest are never proposed for an existing listing.
+
+Nothing here reaches a store or the product tables: the details sit on the draft line until the stage that creates listings is built and switched on. This is what the draft holds; §7.8 binds the store writes to the same rule. A price line still stores and shows the sheet's manufacturer, category and barcode for the reviewer, and that stage must not write them to a listing the store has.
+
 ### 7.7 What this stage does not do
 
 - It does not create a product, hide a listing or change a price in a store. "To add" and "To archive" are recorded decisions.
@@ -203,9 +217,9 @@ A matched listing with no image, or whose marker says it has none, is flagged. A
 
 Stage 2 (§5) now has three parts, each a store write that does not exist today and each the owner's to switch on:
 
-1. **Prices:** set the regular price on approved price lines, and nothing else on the listing.
+1. **Prices:** set the regular price on approved price lines, and nothing else on the listing: not its name, description, category, barcode, images, stock or sale price (§7.6.1).
 2. **Archive:** hide approved off-list listings and stop them being bought. Never delete; keep the address.
-3. **New products:** create approved new products as hidden drafts through Product Studio, with content and images, published only on approval.
+3. **New products:** create approved new products as hidden drafts through Product Studio, from the whole sheet line kept on the draft (§7.6.1), with content and images, published only on approval.
 
 ### 7.9 Verification record for this stage
 
