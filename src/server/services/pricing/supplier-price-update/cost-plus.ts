@@ -310,31 +310,41 @@ export function storedSheetDetails(item: {
 }
 
 /**
- * The most a store's draft may hold of new products' details: so many pairs
- * and so much text. The export pages through a draft and streams it, so these
- * do not protect the export; they bound what one upload asks the small
- * database to store in a single transaction. A real catalogue of fifteen
- * thousand lines and eleven columns is about 170,000 pairs and three million
- * characters, if every line of it were new. Measured locally with the server
- * held to a 256 MB heap: fifty thousand new lines carrying 600,000 pairs took
- * the process from 228 MB to 464 MB during the upload, too near the web
- * service's 512 MB, so the bound is set well under that.
+ * The most one upload may hold of new products' details, over every store it
+ * is for: so many pairs and so much text. The export pages through a draft
+ * and streams it, so these do not protect the export; they bound what one
+ * upload costs the web process while it is built and the small database in
+ * the one transaction that stores it. A real catalogue of fifteen thousand
+ * lines and eleven columns is about 170,000 pairs and three million
+ * characters, if every line of it were new.
  */
 export const MAX_DRAFT_DETAIL_PAIRS = 250_000;
 export const MAX_DRAFT_DETAILS_CHARS = 12_000_000;
 
-/** The details a draft's lines would store: pairs, and text with headings. */
-export function draftDetailsSize(
-  items: readonly { kind: ItemKind; sheetDetails: readonly (readonly [string, string])[] | null }[],
-): { pairs: number; chars: number } {
-  let pairs = 0;
-  let chars = 0;
-  for (const item of items) {
-    if (item.kind !== "new_product" || !item.sheetDetails) continue;
-    pairs += item.sheetDetails.length;
-    for (const [heading, value] of item.sheetDetails) chars += heading.length + value.length;
+/** An upload's new products carry more details than one upload may hold. */
+export class DraftDetailsLimitError extends Error {}
+
+/** What an upload's new products have used of the two limits so far. */
+export type DetailsBudget = { pairs: number; chars: number };
+export const newDetailsBudget = (): DetailsBudget => ({ pairs: 0, chars: 0 });
+
+/**
+ * Counts one line's details against the upload's budget and throws the
+ * moment either limit is passed. The count is kept while lines are built,
+ * not taken afterwards: a sheet far over the limit must be refused before
+ * its details exist, or building them is what exhausts the process.
+ */
+export function chargeDetails(
+  budget: DetailsBudget,
+  details: readonly (readonly [string, string])[],
+): void {
+  budget.pairs += details.length;
+  for (const [heading, value] of details) budget.chars += heading.length + value.length;
+  if (budget.pairs > MAX_DRAFT_DETAIL_PAIRS || budget.chars > MAX_DRAFT_DETAILS_CHARS) {
+    throw new DraftDetailsLimitError(
+      `The new products on this sheet carry more columns of text than one upload can hold (the limits are ${MAX_DRAFT_DETAIL_PAIRS.toLocaleString("en-CA")} filled cells and ${MAX_DRAFT_DETAILS_CHARS.toLocaleString("en-CA")} characters over all the stores chosen). Remove columns the store does not need, upload for one store at a time, or split the sheet.`,
+    );
   }
-  return { pairs, chars };
 }
 
 /**
@@ -427,6 +437,11 @@ export type ProposalSettings = {
    * agrees, but the store says the product comes from someone else.
    */
   supplierMarkers?: readonly string[];
+  /**
+   * The upload's running count of new products' details, shared by every
+   * store of one upload. A line past the limit throws DraftDetailsLimitError.
+   */
+  detailsBudget?: DetailsBudget;
 };
 
 /**
@@ -501,6 +516,7 @@ export function proposeItems(
       if (!settings.fullCatalogue) return { ...base, reason: "unmatched_sku" };
       // Built here, for this line only: see SheetRow.details.
       const details = row.details?.() ?? [];
+      if (settings.detailsBudget) chargeDetails(settings.detailsBudget, details);
       return {
         ...base,
         kind: "new_product",

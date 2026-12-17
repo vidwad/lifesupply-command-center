@@ -23,9 +23,11 @@ import {
   parseReviewThreshold,
   parseRoundingMode,
   proposeItems,
-  draftDetailsSize,
+  chargeDetails,
+  DraftDetailsLimitError,
   MAX_DRAFT_DETAIL_PAIRS,
   MAX_DRAFT_DETAILS_CHARS,
+  newDetailsBudget,
   sheetDetailEntries,
   storedSheetDetails,
   summariseProposal,
@@ -517,31 +519,82 @@ describe("a new product keeps its sheet line; an existing listing only a price",
     expect(rules.match(/row\.details\?\.\(\)/g)).toHaveLength(1);
   });
 
-  it("measures a draft's details in pairs and text, and the upload checks both first", () => {
-    const pairs: [string, string][] = [
-      ["SRP", "39.99"],
-      ["Size", "Large"],
-    ];
-    expect(
-      draftDetailsSize([
-        { kind: "new_product", sheetDetails: pairs },
-        { kind: "price_update", sheetDetails: pairs },
-        { kind: "new_product", sheetDetails: null },
-      ]),
-    ).toEqual({ pairs: 2, chars: 17 });
-    // A realistic catalogue fits even if every line of it were new; fifty thousand lines of
-    // forty cells, the shape that hurt in review, does not.
+  it("refuses an upload over the details limit while building, before the rest is built", () => {
+    // A sheet far over the limit: forty filled cells a line.
+    const cells: [string, string][] = Array.from({ length: 40 }, (_, i) => [`C${i}`, "x"]);
+    let built = 0;
+    const rows: MatchedRow[] = Array.from({ length: 50_000 }, (_, i) => ({
+      line: i + 2,
+      sku: `NEW-${i}`,
+      productName: null,
+      cost: 10,
+      matches: [],
+      details: () => {
+        built += 1;
+        return cells;
+      },
+    }));
+    const detailsBudget = newDetailsBudget();
+    expect(() => proposeItems(rows, { ...settings, fullCatalogue: true, detailsBudget })).toThrow(
+      DraftDetailsLimitError,
+    );
+    // It stopped at the line that passed the limit, not at the end of the sheet.
+    expect(built).toBe(Math.floor(MAX_DRAFT_DETAIL_PAIRS / 40) + 1);
+    expect(built).toBeLessThan(rows.length / 5);
+  });
+
+  it("counts one budget over every store of an upload", () => {
+    const cells: [string, string][] = Array.from({ length: 40 }, (_, i) => [`C${i}`, "x"]);
+    const lines = Math.floor(MAX_DRAFT_DETAIL_PAIRS / 40 / 2) + 10;
+    const rows: MatchedRow[] = Array.from({ length: lines }, (_, i) => ({
+      line: i + 2,
+      sku: `NEW-${i}`,
+      productName: null,
+      cost: 10,
+      matches: [],
+      details: () => cells,
+    }));
+    const detailsBudget = newDetailsBudget();
+    const first = proposeItems(rows, { ...settings, fullCatalogue: true, detailsBudget });
+    expect(first.every((item) => item.kind === "new_product")).toBe(true);
+    // The same sheet for a second store passes the limit the first left.
+    expect(() => proposeItems(rows, { ...settings, fullCatalogue: true, detailsBudget })).toThrow(
+      /one upload can hold/,
+    );
+    // A realistic catalogue fits even if every line of it were new.
     expect(MAX_DRAFT_DETAIL_PAIRS).toBeGreaterThanOrEqual(15_500 * 11);
     expect(MAX_DRAFT_DETAIL_PAIRS).toBeLessThanOrEqual(250_000);
-    expect(MAX_DRAFT_DETAIL_PAIRS).toBeLessThan(50_000 * 40);
     expect(MAX_DRAFT_DETAILS_CHARS).toBe(12_000_000);
+    const text = newDetailsBudget();
+    expect(() => chargeDetails(text, [["H", "y".repeat(MAX_DRAFT_DETAILS_CHARS)]])).toThrow(
+      DraftDetailsLimitError,
+    );
+  });
+
+  it("the upload shares one budget across its stores and turns the refusal into a message", () => {
     const source = readFileSync(join(__dirname, "service.ts"), "utf8");
-    expect(source).toMatch(
-      /size\.pairs > MAX_DRAFT_DETAIL_PAIRS \|\| size\.chars > MAX_DRAFT_DETAILS_CHARS/,
+    expect(source.match(/newDetailsBudget\(\)/g)).toHaveLength(1);
+    expect(source.indexOf("const detailsBudget = newDetailsBudget();")).toBeLessThan(
+      source.indexOf("for (const target of args.targets)"),
     );
-    expect(source.indexOf("draftDetailsSize(proposal.items)")).toBeLessThan(
-      source.indexOf("prisma.$transaction("),
+    expect(source).toContain(
+      "if (error instanceof DraftDetailsLimitError) throw new PricingValidationError(error.message);",
     );
+  });
+
+  it("cleans headings as it cleans cells", () => {
+    const emoji = "\u{1F600}";
+    const sheet = readPriceSheet([
+      ["SKU", "Cost", `No\u0000te`, "h".repeat(199) + emoji.slice(0, 1), `${emoji.slice(1)}Odd`],
+      ["A-1", "10.00", "a", "b", "c"],
+    ]);
+    const details = sheet.rows[0]!.details();
+    expect(details.map(([heading]) => heading).slice(2)).toEqual(["Note", "h".repeat(199), "�Odd"]);
+    for (const [heading, value] of details) {
+      expect(heading).toBe(heading.toWellFormed());
+      expect(value).toBe(value.toWellFormed());
+    }
+    expect(sheet.headers.every((heading) => heading === heading.toWellFormed())).toBe(true);
   });
 
   it("exports a page at a time and never reads a whole draft", () => {

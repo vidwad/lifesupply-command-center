@@ -248,21 +248,21 @@ export function parseMoney(raw: string | null | undefined): number | null {
 }
 
 /**
- * One cell as text that can be stored: trimmed, with no control character
- * (the database refuses a NUL in text) and no half of a character pair, which
- * the reader's 200-character clip can leave at the end of a cell and which
- * fails an insert. A stray half elsewhere becomes the replacement character.
+ * Text that can be stored: trimmed, with no control character (the database
+ * refuses a NUL in text) and no half of a character pair, which the reader's
+ * 200-character clip can leave at the end of a cell and which fails an
+ * insert. A stray half elsewhere becomes the replacement character. Applied
+ * to every cell and every heading.
  */
-const cell = (row: readonly string[], index: number): string => {
-  if (index < 0 || index >= row.length) return "";
-  const text = String(row[index] ?? "").replace(
-    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,
-    "",
-  );
+function cleanText(raw: unknown): string {
+  const text = String(raw ?? "").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
   const last = text.charCodeAt(text.length - 1);
   const whole = last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
   return whole.toWellFormed().trim();
-};
+}
+
+const cell = (row: readonly string[], index: number): string =>
+  index >= 0 && index < row.length ? cleanText(row[index]) : "";
 
 const NO_FEE = new Set(["-", "\u2013", "\u2014", "n/a", "na", "none", "nil", "no"]);
 
@@ -317,7 +317,7 @@ export function readPriceSheet(
     );
   }
 
-  const headers = (grid[headerIndex] ?? []).map((header) => String(header ?? "").trim());
+  const headers = (grid[headerIndex] ?? []).map((header) => cleanText(header));
   const nameIndex = findColumn(headers, NAME_ALIASES, [skuIndex, costIndex]);
   const taken = [skuIndex, costIndex, nameIndex];
   const heavyName = options.heavyFeeColumn?.trim() || null;

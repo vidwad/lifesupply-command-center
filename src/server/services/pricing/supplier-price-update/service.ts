@@ -28,9 +28,8 @@ import { PricingValidationError } from "../validation";
 import {
   knownMarkersForSupplier,
   listingsMissingFromSheet,
-  draftDetailsSize,
-  MAX_DRAFT_DETAIL_PAIRS,
-  MAX_DRAFT_DETAILS_CHARS,
+  DraftDetailsLimitError,
+  newDetailsBudget,
   proposeItems,
   storedSheetDetails,
   summariseProposal,
@@ -295,19 +294,29 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
     listings: number;
   }[] = [];
   const sheetSkus = new Set(args.sheet.rows.map((row) => skuKey(row.sku)).filter(Boolean));
+  const detailsBudget = newDetailsBudget();
   for (const target of args.targets) {
     const catalogue = await loadStoreCatalogue(target.storeId);
     const previousCosts = await loadPreviousCosts({
       storeId: target.storeId,
       supplierId: args.supplierId,
     });
-    const items = proposeItems(matchRows(args.sheet.rows, catalogue.bySku, previousCosts), {
-      multiplier: target.multiplier,
-      rounding: args.rounding,
-      reviewThresholdPct: args.reviewThresholdPct,
-      fullCatalogue,
-      supplierMarkers: markers,
-    });
+    let items: ProposedItem[];
+    try {
+      items = proposeItems(matchRows(args.sheet.rows, catalogue.bySku, previousCosts), {
+        multiplier: target.multiplier,
+        rounding: args.rounding,
+        reviewThresholdPct: args.reviewThresholdPct,
+        fullCatalogue,
+        supplierMarkers: markers,
+        // One count for the whole upload: refused the moment it is passed,
+        // before the rest of the sheet's details are built.
+        detailsBudget,
+      });
+    } catch (error) {
+      if (error instanceof DraftDetailsLimitError) throw new PricingValidationError(error.message);
+      throw error;
+    }
 
     let markedListings = 0;
     if (fullCatalogue) {
@@ -342,15 +351,6 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
         .length,
       listings: catalogue.listings.length,
     });
-  }
-
-  for (const proposal of proposals) {
-    const size = draftDetailsSize(proposal.items);
-    if (size.pairs > MAX_DRAFT_DETAIL_PAIRS || size.chars > MAX_DRAFT_DETAILS_CHARS) {
-      throw new PricingValidationError(
-        `The new products on this sheet carry more columns of text than one draft can hold (${size.pairs.toLocaleString("en-CA")} filled cells and ${size.chars.toLocaleString("en-CA")} characters; the limits are ${MAX_DRAFT_DETAIL_PAIRS.toLocaleString("en-CA")} and ${MAX_DRAFT_DETAILS_CHARS.toLocaleString("en-CA")}). Remove columns the store does not need, or split the sheet, and upload again.`,
-      );
-    }
   }
 
   const totalLines = proposals.reduce((sum, proposal) => sum + proposal.items.length, 0);
