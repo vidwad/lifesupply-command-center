@@ -32,8 +32,10 @@ import {
   columnIndex,
   crc32,
   decodeXmlText,
+  MAX_ELEMENT_BYTES,
   MAX_UNCOMPRESSED_BYTES,
   readXlsxGrid,
+  readZipDirectory,
 } from "./xlsx-reader";
 
 const settings = { multiplier: 1.6, rounding: "cent" as const, reviewThresholdPct: 25 };
@@ -330,6 +332,121 @@ describe("the heavy-item fee", () => {
   it("blocks a fee too large to be a fee", () => {
     const [item] = proposeItems([row({ heavyFee: 51119882803 })], settings);
     expect(item).toMatchObject({ status: "blocked", reason: "cost_out_of_range", heavyFee: null });
+  });
+});
+
+describe("a heavy-item fee that cannot be read", () => {
+  it("blocks the line instead of pricing it without the fee", () => {
+    for (const written of ["5,00", "yes", "5.00 per unit", "1.5E1", "-2", "n/a"]) {
+      const sheet = readPriceSheet([
+        ["SKU", "Cost", "Heavy Fee"],
+        ["A-1", "10.00", written],
+      ]);
+      expect(sheet.rows[0], written).toMatchObject({ heavyFee: null, heavyFeeText: written });
+      const [item] = proposeItems(
+        [row({ cost: 10, heavyFee: null, heavyFeeText: written })],
+        settings,
+      );
+      expect(item, written).toMatchObject({
+        status: "blocked",
+        reason: "unreadable_heavy_fee",
+        proposedPrice: null,
+      });
+    }
+  });
+
+  it("takes an empty cell and a zero as no fee", () => {
+    const sheet = readPriceSheet([
+      ["SKU", "Cost", "HEAVYFEE"],
+      ["A-1", "10.00", ""],
+      ["A-2", "10.00", "0.00"],
+      ["A-3", "10.00", "$2.50"],
+    ]);
+    expect(sheet.rows.map((line) => [line.heavyFee, line.heavyFeeText])).toEqual([
+      [null, null],
+      [0, null],
+      [2.5, null],
+    ]);
+  });
+
+  it("finds the fee column under the names suppliers use, or the one the operator names", () => {
+    for (const heading of [
+      "HEAVYFEE",
+      "Heavy Item",
+      "Heavy Item Surcharge",
+      "Oversize",
+      "Heavy Fee",
+    ]) {
+      const sheet = readPriceSheet([
+        ["SKU", "Cost", heading],
+        ["A-1", "10", "3"],
+      ]);
+      expect(sheet.columns.heavyFee, heading).toBe(heading);
+      expect(sheet.rows[0]?.heavyFee).toBe(3);
+    }
+    const named = readPriceSheet(
+      [
+        ["SKU", "Cost", "Freight add-on"],
+        ["A-1", "10", "3"],
+      ],
+      { heavyFeeColumn: "freight ADD-ON" },
+    );
+    expect(named.columns.heavyFee).toBe("Freight add-on");
+    expect(() =>
+      readPriceSheet(
+        [
+          ["SKU", "Cost"],
+          ["A-1", "10"],
+        ],
+        { heavyFeeColumn: "Heavy" },
+      ),
+    ).toThrow(/heavy-item fee/);
+    // The cost column cannot also be the fee column.
+    expect(() =>
+      readPriceSheet(
+        [
+          ["SKU", "Cost"],
+          ["A-1", "10"],
+        ],
+        { heavyFeeColumn: "Cost" },
+      ),
+    ).toThrow(PriceSheetError);
+  });
+});
+
+describe("a listing the store marks for another supplier", () => {
+  const withMarkers = { ...settings, fullCatalogue: true, supplierMarkers: ["bbm"] };
+
+  it("is held for a person even though its SKU is on the sheet", () => {
+    const priced = (supplierTag: string | null) =>
+      proposeItems([row({ matches: [listing({ supplierTag })] })], withMarkers)[0];
+    expect(priced("Silverts")).toMatchObject({
+      status: "needs_review",
+      reason: "marked_for_another_supplier",
+      proposedPrice: 16,
+    });
+    expect(priced("BBraun")?.reason).toBe("marked_for_another_supplier");
+    // The supplier's own, and a listing with no marker at all, are not held for this.
+    expect(priced("BBM01")).toMatchObject({ status: "ready", reason: null });
+    expect(priced("BBM01-No Image")?.status).toBe("ready");
+    expect(priced(null)?.status).toBe("ready");
+    expect(priced("  ")?.status).toBe("ready");
+  });
+
+  it("is not looked for when no marker was given", () => {
+    const [item] = proposeItems(
+      [row({ matches: [listing({ supplierTag: "Silverts" })] })],
+      settings,
+    );
+    expect(item).toMatchObject({ status: "ready", reason: null });
+  });
+
+  it("matches a marker that ends in a digit exactly, with no further digits", () => {
+    expect(tagMatchesMarkers("BBM01", ["bbm01"])).toBe(true);
+    expect(tagMatchesMarkers("BBM01-No Image", ["bbm01"])).toBe(true);
+    expect(tagMatchesMarkers("BBM011", ["bbm01"])).toBe(false);
+    expect(tagMatchesMarkers("BBM011", ["bbm"])).toBe(true);
+    expect(tagMatchesMarkers("BBM01", ["bb"])).toBe(false);
   });
 });
 
@@ -1009,6 +1126,183 @@ describe("the workbook reader", () => {
     expect(() => readXlsxGrid(workbook(noSheet), null, limits)).toThrow(PriceSheetError);
   });
 
+  it("reads stored entries as well as deflated ones", () => {
+    const entries: Record<string, Uint8Array> = {};
+    for (const [name, text] of Object.entries(base)) entries[name] = strToU8(text);
+    expect(readXlsxGrid(zipSync(entries, { level: 0 }), null, limits)).toEqual(EXPECTED);
+  });
+
+  /** The offset of the zip's end record: the last 22 bytes when there is no comment. */
+  const endRecord = (bytes: Uint8Array) => bytes.length - 22;
+  const patched = (bytes: Uint8Array, edit: (view: DataView, copy: Uint8Array) => void) => {
+    const copy = bytes.slice();
+    edit(new DataView(copy.buffer), copy);
+    return copy;
+  };
+
+  it("refuses a zip that could be read two ways", () => {
+    const good = workbook(base);
+    expect(readZipDirectory(good).size).toBe(Object.keys(base).length);
+    // The two entry counts in the end record disagree: one reader would see
+    // an entry another does not. This is how a size check was talked past.
+    for (const [offset, value] of [
+      [8, 1],
+      [10, 1],
+      [8, 0xffff],
+      [10, 0xffff],
+    ] as const) {
+      const bad = patched(good, (view) => view.setUint16(endRecord(good) + offset, value, true));
+      expect(() => readXlsxGrid(bad, null, limits), `end record +${offset}`).toThrow(
+        PriceSheetError,
+      );
+    }
+    // A directory offset or size that does not add up to where the end record is.
+    for (const offset of [12, 16]) {
+      const bad = patched(good, (view) =>
+        view.setUint32(
+          endRecord(good) + offset,
+          view.getUint32(endRecord(good) + offset, true) + 1,
+          true,
+        ),
+      );
+      expect(() => readXlsxGrid(bad, null, limits), `end record +${offset}`).toThrow(
+        PriceSheetError,
+      );
+    }
+    // Zip64 sizes, and a zip64 locator ahead of the end record.
+    const zip64 = patched(good, (view) => view.setUint32(endRecord(good) + 16, 0xffffffff, true));
+    expect(() => readXlsxGrid(zip64, null, limits)).toThrow(PriceSheetError);
+    // Trailing bytes after the end record, which the comment length does not cover.
+    const trailing = new Uint8Array(good.length + 4);
+    trailing.set(good);
+    expect(() => readXlsxGrid(trailing, null, limits)).toThrow(PriceSheetError);
+  });
+
+  it("unpacks a part to the length the directory declares and no further", () => {
+    const rows = `<row r="1"><c r="A1" t="inlineStr"><is><t>${"A".repeat(300_000)}</t></is></c></row>`;
+    const good = workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(rows) });
+    const directory = readZipDirectory(good);
+    const real = directory.get("xl/worksheets/sheet2.xml")!.size;
+    expect(real).toBeGreaterThan(300_000);
+    // The directory is made to claim the worksheet is small. The part must
+    // not be unpacked past that claim, and the mismatch must be refused.
+    let at = good.length - 22;
+    const view = new DataView(good.buffer, good.byteOffset, good.byteLength);
+    let entry = view.getUint32(at + 16, true);
+    const lying = good.slice();
+    const lyingView = new DataView(lying.buffer);
+    for (;;) {
+      const nameLength = view.getUint16(entry + 28, true);
+      const name = new TextDecoder().decode(good.subarray(entry + 46, entry + 46 + nameLength));
+      if (name === "xl/worksheets/sheet2.xml") {
+        lyingView.setUint32(entry + 24, 1000, true);
+        break;
+      }
+      entry +=
+        46 + nameLength + view.getUint16(entry + 30, true) + view.getUint16(entry + 32, true);
+      expect(entry).toBeLessThan(at);
+    }
+    at = 0;
+    expect(() => readXlsxGrid(lying, null, limits)).toThrow(/damaged|could not be read/);
+  });
+
+  it("refuses XML it does not read exactly, rather than reading it wrong", () => {
+    const withSheet = (rows: string) =>
+      workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(rows) });
+    const row = `<row r="1"><c r="A1"><v>1</v></c></row>`;
+    for (const [label, rows] of [
+      ["a commented-out row", `${row}<!-- <row r="2"><c r="A2"><v>2</v></c></row> -->`],
+      [
+        "a CDATA section",
+        `<row r="1"><c r="A1" t="inlineStr"><is><t><![CDATA[x]]></t></is></c></row>`,
+      ],
+      ["a row end tag with a space", `<row r="1"><c r="A1"><v>1</v></c></row >${row}`],
+      [
+        "a cell end tag with a space",
+        `<row r="1"><c r="A1"><v>1</v></c ><c r="B1"><v>2</v></c></row>`,
+      ],
+      ["an unclosed cell", `<row r="1"><c r="A1"><v>1</v></row>`],
+      ["an unclosed value", `<row r="1"><c r="A1"><v>1</c></row>`],
+      ["an unclosed row", `<row r="1"><c r="A1"><v>1</v></c>`],
+      ["a shared string that is not there", `<row r="1"><c r="A1" t="s"><v>999</v></c></row>`],
+      [
+        "a shared string index that is not a number",
+        `<row r="1"><c r="A1" t="s"><v>1e0</v></c></row>`,
+      ],
+    ] as const) {
+      expect(() => readXlsxGrid(withSheet(rows), null, limits), label).toThrow(PriceSheetError);
+    }
+    const looseShared = {
+      ...base,
+      "xl/sharedStrings.xml": base["xl/sharedStrings.xml"]!.replace("</si>", "</si >"),
+    };
+    expect(() => readXlsxGrid(workbook(looseShared), null, limits)).toThrow(PriceSheetError);
+    const unclosedPhonetic = {
+      ...base,
+      "xl/sharedStrings.xml": base["xl/sharedStrings.xml"]!.replace("</rPh>", ""),
+    };
+    expect(() => readXlsxGrid(workbook(unclosedPhonetic), null, limits)).toThrow(PriceSheetError);
+    const utf16 = new Uint8Array([0xff, 0xfe, 0x3c, 0x00]);
+    const entries: Record<string, Uint8Array> = {};
+    for (const [name, text] of Object.entries(base)) entries[name] = strToU8(text);
+    entries["xl/worksheets/sheet2.xml"] = utf16;
+    expect(() => readXlsxGrid(zipSync(entries), null, limits)).toThrow(PriceSheetError);
+  });
+
+  it("refuses unclosed elements in time that grows with the file, not its square", () => {
+    const timed = (cells: number) => {
+      const rows = `<row r="1">${`<c r="A1">`.repeat(cells)}</row>`;
+      const bytes = workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(rows) });
+      const started = performance.now();
+      expect(() => readXlsxGrid(bytes, null, limits)).toThrow(PriceSheetError);
+      return performance.now() - started;
+    };
+    timed(1000); // warm up
+    // 80,000 unclosed cells took 5.5 seconds with the pattern this replaced.
+    expect(timed(80_000)).toBeLessThan(1500);
+    for (const tag of ["<t>", "<v>", '<rPh sb="0">', "<is>"]) {
+      const rows = `<row r="1"><c r="A1" t="inlineStr"><is>${tag.repeat(60_000)}</is></c></row>`;
+      const bytes = workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(rows) });
+      const started = performance.now();
+      try {
+        readXlsxGrid(bytes, null, limits);
+      } catch (error) {
+        expect(error).toBeInstanceOf(PriceSheetError);
+      }
+      expect(performance.now() - started, tag).toBeLessThan(1500);
+    }
+  });
+
+  it("refuses a single row too large to be a row of a price sheet", () => {
+    const cell = `<c><v>1</v></c>`;
+    const big = `<row r="1">${cell.repeat(Math.ceil(MAX_ELEMENT_BYTES / cell.length) + 10)}</row>`;
+    const bytes = workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(big) });
+    expect(() => readXlsxGrid(bytes, null, limits)).toThrow(/unpacks to more than/);
+    const fine = `<row r="1">${cell.repeat(5000)}</row>`;
+    expect(
+      readXlsxGrid(
+        workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(fine) }),
+        null,
+        limits,
+      )[0],
+    ).toHaveLength(40);
+  });
+
+  it("is not confused by elements whose names begin like the ones it reads", () => {
+    const rows =
+      `<row r="1"><cx/><col r="Z9"/><c r="A1"><v>1</v><vt>9</vt></c><cc r="B1"><v>8</v></cc></row>` +
+      `<rowBreaks><brk r="5"/></rowBreaks>`;
+    const bytes = workbook({
+      ...base,
+      "xl/worksheets/sheet2.xml": xml(`<worksheet><sheetData>${rows}</sheetData></worksheet>`),
+    });
+    expect(readXlsxGrid(bytes, null, limits)).toEqual([["1"]]);
+    // Attribute names that end like the ones read: xr, spans, ar.
+    const attrs = `<row spans="1:9" xr="77" r="2"><c xr="B9" ar="C9" r="A2" t="n" s="1"><v>5</v></c></row>`;
+    const second = workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(attrs) });
+    expect(readXlsxGrid(second, null, limits)).toEqual([[], ["5"]]);
+  });
+
   it("decodes references and escapes, and maps cell references to columns", () => {
     expect(
       decodeXmlText("R&amp;D &lt;b&gt; &quot;x&quot; &apos;y&apos; &#65;&#x42; &unknown;"),
@@ -1133,17 +1427,18 @@ describe("this stage cannot reach a store", () => {
     "@/server/services/pricing/supplier-price-update/price-sheet",
     "@/server/services/pricing/supplier-price-update/service",
   ]);
-  /** Relative imports: a file beside it, or the one pricing module named. */
-  const ALLOWED_RELATIVE = new Set([
-    "./actions",
-    "./bulk-form",
-    "./cost-plus",
-    "./price-sheet",
-    "./xlsx-reader",
-    "../bulk-form",
-    "../forms",
-    "../validation",
-  ]);
+  /**
+   * Relative imports, by where the importing file lives: the same path means
+   * a different module from a different directory, so one list for all would
+   * let `../forms` from the service directory through.
+   */
+  const ALLOWED_RELATIVE: Record<string, ReadonlySet<string>> = {
+    [SERVICE_DIR]: new Set(["./cost-plus", "./price-sheet", "./xlsx-reader", "../validation"]),
+    [UI_DIR]: new Set(["./actions", "./bulk-form"]),
+    [`${UI_DIR}/new`]: new Set(["../forms"]),
+    [`${UI_DIR}/[id]`]: new Set(["../forms", "../bulk-form"]),
+    [`${EXPORT_DIR}/[id]`]: new Set<string>(),
+  };
 
   it("imports nothing outside a fixed list of modules", () => {
     const seen = new Set<string>();
@@ -1156,13 +1451,21 @@ describe("this stage cannot reach a store", () => {
       ].map((match) => match[1] ?? "");
       for (const specifier of specifiers) {
         seen.add(specifier);
+        const directory = file.slice(0, file.lastIndexOf("/"));
         const allowed = specifier.startsWith(".")
-          ? ALLOWED_RELATIVE.has(specifier)
+          ? (ALLOWED_RELATIVE[directory]?.has(specifier) ?? false)
           : ALLOWED_IMPORTS.has(specifier);
         expect(allowed, `${file} imports ${specifier}`).toBe(true);
       }
       // A module name that is computed cannot be checked, so there is none.
       expect(code, file).not.toMatch(/\b(?:import|require)\s*\(\s*[^"'`\s)]/);
+      // The database handle is used by name and by dotted model only: never
+      // indexed with a string, taken apart, or kept under another name, any
+      // of which would put a write where the table check cannot read it.
+      const plain = stripComments(code);
+      expect(plain, file).not.toMatch(/\b(?:prisma|tx)\s*(?:\.\s*\w+\s*)?\[/);
+      expect(plain, file).not.toMatch(/=\s*(?:prisma|tx)\b(?!\s*\.)/);
+      expect(plain, file).not.toMatch(/=\s*(?:prisma|tx)\s*\.\s*\w+\s*[;,)\n]/);
       // The request function by any spelling, and the global object it hangs on.
       expect(stripComments(code), file).not.toMatch(/\bfetch\b|\bglobalThis\b|\bXMLHttpRequest\b/);
     }

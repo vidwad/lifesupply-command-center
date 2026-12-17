@@ -47,15 +47,17 @@ A workbook is read by this feature's own reader, not by the general spreadsheet 
 
 The reader is short and strict. A workbook is a zip of XML parts, and it:
 
-- reads the zip's own directory first, and refuses the file before unpacking anything when the worksheet and the shared strings together declare more than 40 MB, so a small file that unpacks enormously is turned away on its own description;
-- unpacks only the list of sheets, the shared strings and the one worksheet asked for; another worksheet is never unpacked, whatever its size;
-- checks each part it unpacked against the length and the checksum the zip records, so a damaged file is refused and never read as a shorter list;
-- walks the worksheet a row at a time, counts the rows itself instead of believing the row numbers written in the file, keeps the first 40 columns and the first 200 characters of a cell;
+- reads the zip's directory itself, once, and works from that one reading throughout. A zip that could be read two ways (zip64 records, entry counts that disagree, two entries of one name, bytes after the end record) is refused: the third review got a 700 MB part past an earlier version by making the directory say one thing to the size check and another to the unzip library;
+- refuses the file before unpacking anything when the worksheet and the shared strings together declare more than 16 MB;
+- unpacks only the list of sheets, the shared strings and the one worksheet asked for, each into a buffer of exactly the length the directory declared; another worksheet is never unpacked, whatever its size;
+- checks each part against that length and its checksum, so a damaged file is refused and never read as a shorter list;
+- walks the worksheet a row at a time with plain forward searches, so the work grows with the size of the file and not its square; counts the rows itself instead of believing the row numbers in the file; keeps the first 40 columns and the first 200 characters of a cell; and refuses a single row or shared string of more than 1 MB;
+- refuses XML it does not read exactly: comments, CDATA sections, an end tag written with a space, an element opened and never closed, a shared string that is not there. No spreadsheet program writes these in a worksheet. A grid read wrong without complaint is the worst outcome, and a refusal costs a re-save;
 - is synchronous and uses no temporary files, so the same bytes give the same grid every time.
 
 Limits: a workbook up to 1.5 MB on disk, a CSV up to 5 MB, about 60,000 lines, and at most 50,000 stored lines per upload across its stores; past that the operator is asked to upload one store at a time. One sheet is read at a time in the process.
 
-Measured with this reader, as memory added at the peak in a fresh process: the real supplier catalogue (about 15,500 lines, 1.0 MB on disk) about 55 MB in a third of a second; a made-up workbook of 18,000 lines at the 1.5 MB limit about 50 MB; a 4.8 MB CSV of 52,000 lines about 57 MB. The second review's adversarial files (a 400 MB cell in a 0.4 MB file, 3.4 million rows all carrying the same row number, 250,000 unique long strings, a huge second worksheet, files cut short or corrupted) were each refused within a few milliseconds or read for under 20 MB.
+Measured with this reader, as memory added at the peak in a fresh process: the real supplier catalogue (about 15,500 lines, 1.0 MB on disk) about 52 MB in under half a second; a 4.8 MB CSV of 52,000 lines about 57 MB. Workbooks made to be as costly as the limits allow (60,000 rows of 40 cells, 16 MB of unique shared strings, cells crowded with attributes, rich text, character references) took at most about a second and 90 MB. The reviews' attack files (a 400 MB cell in a 0.4 MB file, 3.4 million rows carrying one row number, a part hidden from the size check, eighty thousand unclosed cells, files cut short or corrupted) are each refused within a few tens of milliseconds.
 
 Costs are read strictly. A comma is a thousands separator only when exactly three digits follow it; `12,50` is refused, not read as 1,250.
 
@@ -109,7 +111,9 @@ Open decisions for the owner before stage 2:
 
 - The first returned NO-GO on one point, that a workbook within the size limit could exhaust the web service's memory, and reported finding no path from the feature to a store. A second commit addressed it and the review's other findings: the row lock (§3), a ceiling on costs and on the stored percent change, plain-text export cells, a wider source-reading test, strict reading of commas.
 - The second returned NO-GO on that second commit. CI was red on it: a test passed or failed by chance, which the local runs had not shown. Behind that, the spreadsheet library's streaming reader, which the second commit had moved to, returned blank text for most reads of a small workbook saved by Excel, and a crafted workbook could still take the process past its memory. It confirmed the lock, the numeric ceilings and the migration, and found the source-reading test still possible to walk around.
-- The third commit replaces the reader (§2.4), replaces its tests with ones built from hand-made workbooks in several part orders, including Excel's, lists the modules the feature may import, reports a database timeout in words, caps the lines one upload may store, and takes timestamps under the lock.
+- The third commit replaced the reader (§2.4), built its tests from hand-made workbooks in several part orders, including Excel's, listed the modules the feature may import, reports a database timeout in words, caps the lines one upload may store, and takes timestamps under the lock. The full-catalogue stage (§7) went into the same pull request.
+- The third review returned NO-GO, narrowly, on that. It reported no path from the feature to a store, cell-for-cell agreement between the new reader and the spreadsheet library on a workbook saved from real Excel, and the earlier fixes intact. It found two ways a small crafted workbook could still take the web process down (a part hidden from the size check, and a pattern whose cost grew with the square of the row), a heavy-item fee that could not be read being dropped without a word, a listing marked for another supplier being priced on a SKU match, and unusual but legal XML read wrong without complaint. Each needs a signed-in person with the upload permission acting on purpose, and none reaches a store.
+- The fourth commit addresses all of it: one reading of the zip directory and buffers of the declared length; forward searches in place of the patterns; refusal of XML not read exactly; a 16 MB unpacked limit and a 1 MB limit on any one row; a blocked line for an unreadable fee and a field to name the fee column; a hold for a listing marked for another supplier; a marker that ends in a digit taking no further digits; and the unused index removed from the migration.
 
 **The real sheet, read locally.** The supplier's catalogue was read from a copy outside the repository: one visible worksheet, headings on the second row under a disclaimer, about 15,500 lines, every one with an item number and a cost, no item number repeated. The reader chose the item number, the cost (not the suggested retail price beside it) and the description without being told, and every one of about 123,000 cells agreed with the spreadsheet library's own whole-file read of the same workbook, apart from a title merged across the first row, which the library repeats in each merged cell. The sheet also carries manufacturer, category, barcode, suggested retail price, a heavy-item fee on a few hundred lines and a taxable flag, none of which stage 1 uses.
 
@@ -135,11 +139,13 @@ Added December 17, 2026 (UTC), at the product owner's instruction, after the sup
 
 ### 7.2 The supplier marker
 
-The stores mark a listing's supplier in BigCommerce's Bin Picking Number: `BBM01` and `BBM01-No Image` for Best Buy Medical, and other suppliers' names on theirs. The Command Center held that value only inside each product's stored raw record, which the production database cannot search at a useful speed, so the product sync now keeps it as `Product.supplierTag`, indexed with the store.
+The stores mark a listing's supplier in BigCommerce's Bin Picking Number: `BBM01` and `BBM01-No Image` for Best Buy Medical, and other suppliers' names on theirs. The Command Center held that value only inside each product's stored raw record, which the production database cannot search at a useful speed, so the product sync now keeps it as `Product.supplierTag`. There is no index on it: a draft reads a store's whole catalogue and matches in memory, so nothing filters on the column in SQL.
 
 **The field is empty until a sync has read each listing since the migration.** The daily incremental sync only reads listings the store has changed, so filling it for the whole catalogue takes one full catalogue sync from the Products page, which is the owner's to start. A full-catalogue draft built before that sees few or no marked listings; the review page says so in a warning, with the counts, rather than showing an empty tab that would read as "nothing is missing".
 
-At upload the operator gives the marker as the start of the tag, for example `BBM`. A tag matches when it is the marker alone, or the marker followed by digits and then, if anything, a separator and a note: `BBM` matches `BBM01` and `BBM01-No Image`; `BB` matches `BB` and `BB2`; neither matches `BBraun`. A full-catalogue upload with no marker is refused.
+At upload the operator gives the marker as the start of the tag, for example `BBM`. A tag matches when it is the marker alone, or the marker followed by digits and then, if anything, a separator and a note: `BBM` matches `BBM01` and `BBM01-No Image`; `BB` matches `BB` and `BB2`; neither matches `BBraun`, and `BB` does not match `BBM01`, so a supplier marked two ways needs both typed. A marker that ends in a digit takes no further digits: `BBM01` does not match `BBM011`. A full-catalogue upload with no marker is refused.
+
+The review page states how many of the store's listings carried this supplier's marker and how many carried any, and warns when fewer than half carry any. A null marker means both "no sync has read this listing yet" and "the store has none", so the counts are what to read; the warning is a prompt, not a test.
 
 ### 7.3 Three kinds of line
 
@@ -151,7 +157,7 @@ A full-catalogue draft has three tabs. All three use the same statuses and the s
 | New products | A product on the sheet that the store does not list, with the price the markup would give. | To decide | To add | Ignored |
 | No longer on the list | A listing marked as this supplier's that the sheet does not have, with its stock and its units sold in the last ninety days. | To decide | To archive | Kept |
 
-A listing off the list always waits for a person. Its reason carries a recommendation: no stock and no sales in ninety days suggests archiving; stock on hand or recent sales suggests keeping it until that is dealt with. Units sold are counted through the sale rule, like every other order figure. The ninety days and the two-way split are a default the owner was offered and has not yet confirmed.
+A listing off the list always waits for a person. Its reason carries a recommendation: no stock and no sales in ninety days suggests archiving; stock on hand or recent sales suggests keeping it until that is dealt with. Units sold are counted through the sale rule, like every other order figure. The owner confirmed the ninety days and the two-way split on December 17, 2026.
 
 Without the full-catalogue tick, a sheet is treated as a partial price list: a line the store does not have is blocked as "not found", as in stage 1, and no listing is raised as missing.
 
@@ -159,8 +165,11 @@ Without the full-catalogue tick, a sheet is treated as a partial price list: a l
 
 Two more reasons hold a price line for a person, ahead of the percentage threshold:
 
+- **The listing is marked for another supplier.** In a full-catalogue draft, a listing whose SKU is on the sheet but whose marker is some other supplier's is priced and held: the SKU agrees, and the store says the product comes from someone else. A listing with no marker is not held for this.
 - **The new cost is at or above the current selling price.** The clearest sign that the sheet's unit is not the listing's, a case cost against a listing sold by the box.
 - **The cost moved sharply since this supplier's last list**, by more than the review threshold either way. The previous cost is read from the supplier's last approved update for the same store, so it applies from the second list on and only when the supplier is recorded at upload.
+
+A heavy-item fee that is written but cannot be read as an amount (`5,00`, `yes`, `5.00 per unit`) blocks the line. Leaving the fee out would price the line below what the owner decided, and nothing on the page would say so. The fee column is found under the names suppliers use for it, and the upload form takes its heading outright when it is called something else; the review page states which column was used, or that none was found.
 
 ### 7.5 Deciding in bulk
 
@@ -172,12 +181,14 @@ Approval covers every ready line across the three tabs, and the approval panel s
 
 ### 7.6 Photos
 
-A matched listing with no image, or whose marker says it has none, is flagged, and the draft has a "Listings without photos" filter and a column in the export. Sending those to Product Studio as projects is not wired: it would start image work that costs money, so it waits for the owner's word.
+A matched listing with no image, or whose marker says it has none, is flagged. A new-product line is not flagged: it has no listing and so no photos by definition, and its images belong to the stage that creates it. For the flagged listings the draft has a "Listings without photos" filter and a column in the export. Sending those to Product Studio as projects is not wired: it would start image work that costs money, so it waits for the owner's word.
 
 ### 7.7 What this stage does not do
 
 - It does not create a product, hide a listing or change a price in a store. "To add" and "To archive" are recorded decisions.
 - It does not check whether another supplier could provide a listing that is off this supplier's list. The marker says whose a listing is; the catalogue holds one marker per listing.
+- It does not read a marker set on a variant. The marker is the product's, and every variant of a product carries it.
+- It does not raise a listing with a blank SKU as off the list: there is nothing to compare with the sheet.
 - It does not use the sheet's barcode to match. Matching is by SKU only; the barcode, manufacturer and category are kept on the line for the new-product stage.
 - It does not treat a multi-variant product as one decision: each variant is its own line.
 

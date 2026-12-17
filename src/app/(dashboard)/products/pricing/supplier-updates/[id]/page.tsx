@@ -282,7 +282,11 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                 <dt className="text-xs text-muted-foreground">Full catalogue</dt>
                 <dd>
                   {update.fullCatalogue
-                    ? `Yes. Supplier marker: ${update.supplierMarkers ?? "—"}`
+                    ? `Yes. Supplier marker: ${update.supplierMarkers ?? "—"}. ${count(
+                        meta.listingsMarkedForSupplier ?? 0,
+                      )} of this store's ${count(meta.storeListings ?? 0)} listings carried it; ${count(
+                        meta.listingsWithAnyMarker ?? 0,
+                      )} carried any marker.`
                     : "No, prices only"}
                 </dd>
               </div>

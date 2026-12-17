@@ -7,10 +7,10 @@
 -- business uses to mark a listing's supplier. The product sync fills it; it is
 -- null until a sync has read the listing since this migration, so a full
 -- catalogue sync is needed before the "no longer on the list" check can see
--- every listing. Adding a nullable column without a default rewrites nothing.
--- The index on ("storeId", "supplierTag") is built on about 52,000 rows and
--- blocks writes to "products" while it builds, a moment at that size: deploy
--- outside a sync.
+-- every listing. Adding a nullable column without a default rewrites nothing
+-- and holds its lock for an instant. There is no index on the column: nothing
+-- filters on it in SQL (a draft reads a store's whole catalogue and matches
+-- in memory), and an index would only add a write lock at deploy.
 --
 -- The other columns extend the two supplier-price-update tables, which hold
 -- drafts only. Nothing here writes a price to a store.
@@ -37,9 +37,6 @@ ADD COLUMN     "stockLevel" INTEGER,
 ADD COLUMN     "supplierTag" TEXT,
 ADD COLUMN     "unitsSold90d" INTEGER,
 ADD COLUMN     "upc" TEXT;
-
--- CreateIndex
-CREATE INDEX "products_storeId_supplierTag_idx" ON "products"("storeId", "supplierTag");
 
 -- CreateIndex
 CREATE INDEX "supplier_price_update_items_supplierPriceUpdateId_kind_stat_idx" ON "supplier_price_update_items"("supplierPriceUpdateId", "kind", "status", "uploadRow");

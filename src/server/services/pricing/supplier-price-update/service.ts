@@ -180,6 +180,7 @@ export function matchRows(
     productName: row.productName,
     cost: row.cost,
     heavyFee: row.heavyFee,
+    heavyFeeText: row.heavyFeeText,
     manufacturer: row.manufacturer,
     category: row.category,
     upc: row.upc,
@@ -293,6 +294,7 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
       rounding: args.rounding,
       reviewThresholdPct: args.reviewThresholdPct,
       fullCatalogue,
+      supplierMarkers: fullCatalogue ? markers : [],
     });
 
     let markedListings = 0;

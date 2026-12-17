@@ -150,7 +150,7 @@ export function SupplierPriceUpdateUploadForm({
 
       <details className="rounded-md border p-3 text-sm">
         <summary className="cursor-pointer font-medium">If the columns are not found</summary>
-        <div className="mt-3 grid gap-4 sm:grid-cols-3">
+        <div className="mt-3 grid gap-4 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="sheetName">Worksheet name</Label>
             <Input id="sheetName" name="sheetName" placeholder="First sheet" autoComplete="off" />
@@ -165,6 +165,15 @@ export function SupplierPriceUpdateUploadForm({
               id="costColumn"
               name="costColumn"
               placeholder="e.g. Dealer Price"
+              autoComplete="off"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="heavyFeeColumn">Heavy-item fee column heading</Label>
+            <Input
+              id="heavyFeeColumn"
+              name="heavyFeeColumn"
+              placeholder="e.g. HEAVYFEE"
               autoComplete="off"
             />
           </div>

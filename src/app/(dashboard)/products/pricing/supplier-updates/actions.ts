@@ -121,6 +121,7 @@ export async function createSupplierPriceUpdateAction(
       const sheet = readPriceSheet(grid, {
         skuColumn: text(formData, "skuColumn") || null,
         costColumn: text(formData, "costColumn") || null,
+        heavyFeeColumn: text(formData, "heavyFeeColumn") || null,
       });
 
       return buildSupplierPriceUpdates({

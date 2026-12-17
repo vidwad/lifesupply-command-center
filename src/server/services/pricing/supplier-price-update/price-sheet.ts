@@ -23,6 +23,12 @@ export type SheetRow = {
   costText: string | null;
   /** The supplier's heavy-item fee, when the sheet has such a column. */
   heavyFee: number | null;
+  /**
+   * The fee cell as written, kept when it is not empty and could not be read
+   * as an amount of zero or more. Such a line must not be priced: leaving the
+   * fee out would price it below what the owner decided.
+   */
+  heavyFeeText: string | null;
   manufacturer: string | null;
   category: string | null;
   upc: string | null;
@@ -112,9 +118,15 @@ const NAME_ALIASES = [
 const HEAVY_FEE_ALIASES = [
   "heavyfee",
   "heavyitemfee",
+  "heavyitemsurcharge",
+  "heavysurcharge",
   "heavycharge",
+  "heavyitemcharge",
+  "heavyitem",
   "oversizefee",
+  "oversizesurcharge",
   "oversizecharge",
+  "oversize",
   "heavy",
 ];
 const MANUFACTURER_ALIASES = ["manufacturer", "mfr", "mfg", "brand", "make"];
@@ -165,9 +177,25 @@ export function parseMoney(raw: string | null | undefined): number | null {
 const cell = (row: readonly string[], index: number): string =>
   index >= 0 && index < row.length ? String(row[index] ?? "").trim() : "";
 
+/**
+ * A heavy-item fee cell. Empty is no fee. Anything else must be an amount of
+ * zero or more; "5,00", "yes" and "5.00 per unit" are kept as written so the
+ * line can be blocked instead of priced without its fee.
+ */
+function readHeavyFee(text: string): { heavyFee: number | null; heavyFeeText: string | null } {
+  if (!text) return { heavyFee: null, heavyFeeText: null };
+  const amount = parseMoney(text);
+  if (amount == null || amount < 0) return { heavyFee: null, heavyFeeText: text };
+  return { heavyFee: amount, heavyFeeText: null };
+}
+
 export function readPriceSheet(
   grid: SheetGrid,
-  options: { skuColumn?: string | null; costColumn?: string | null } = {},
+  options: {
+    skuColumn?: string | null;
+    costColumn?: string | null;
+    heavyFeeColumn?: string | null;
+  } = {},
 ): SheetReadResult {
   const skuName = options.skuColumn?.trim() || null;
   const costName = options.costColumn?.trim() || null;
@@ -202,7 +230,15 @@ export function readPriceSheet(
   const headers = (grid[headerIndex] ?? []).map((header) => String(header ?? "").trim());
   const nameIndex = findColumn(headers, NAME_ALIASES, [skuIndex, costIndex]);
   const taken = [skuIndex, costIndex, nameIndex];
-  const heavyIndex = findColumn(headers, HEAVY_FEE_ALIASES, taken);
+  const heavyName = options.heavyFeeColumn?.trim() || null;
+  const heavyIndex = heavyName
+    ? findNamedColumn(headers, heavyName)
+    : findColumn(headers, HEAVY_FEE_ALIASES, taken);
+  if (heavyName && (heavyIndex === -1 || taken.includes(heavyIndex))) {
+    throw new PriceSheetError(
+      `The heading row has no separate column called "${heavyName}" for the heavy-item fee. Check the spelling against the sheet.`,
+    );
+  }
   const manufacturerIndex = findColumn(headers, MANUFACTURER_ALIASES, taken);
   const categoryIndex = findColumn(headers, CATEGORY_ALIASES, taken);
   const upcIndex = findColumn(headers, UPC_ALIASES, taken);
@@ -226,7 +262,7 @@ export function readPriceSheet(
       productName: name || null,
       cost,
       costText: cost == null && costText ? costText : null,
-      heavyFee: parseMoney(cell(row, heavyIndex)),
+      ...readHeavyFee(cell(row, heavyIndex)),
       manufacturer: cell(row, manufacturerIndex) || null,
       category: cell(row, categoryIndex) || null,
       upc: cell(row, upcIndex) || null,

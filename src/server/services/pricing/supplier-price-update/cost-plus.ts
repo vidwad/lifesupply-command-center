@@ -165,12 +165,14 @@ export type BlockedReason =
   | "missing_sku"
   | "missing_cost"
   | "cost_out_of_range"
+  | "unreadable_heavy_fee"
   | "unmatched_sku"
   | "ambiguous_sku"
   | "duplicate_sku";
 
 /** Why a line waits for a person before it may be approved. */
 export type ReviewReason =
+  | "marked_for_another_supplier"
   | "cost_above_current_price"
   | "cost_changed_sharply"
   | "large_increase"
@@ -186,9 +188,11 @@ export const REASON_LABELS: Record<BlockedReason | ReviewReason, string> = {
   missing_sku: "No SKU on the row",
   missing_cost: "No usable cost on the row",
   cost_out_of_range: "Cost is too large to be a unit cost",
+  unreadable_heavy_fee: "Heavy-item fee on the row could not be read",
   unmatched_sku: "SKU not found in this store",
   ambiguous_sku: "SKU matches more than one listing in this store",
   duplicate_sku: "SKU appears more than once in the sheet",
+  marked_for_another_supplier: "Listing is marked for another supplier",
   cost_above_current_price: "New cost is at or above the current selling price",
   cost_changed_sharply: "Cost moved sharply since this supplier's last list",
   large_increase: "Increase above the review threshold",
@@ -209,6 +213,8 @@ export type MatchedRow = {
   cost: number | null;
   /** The supplier's heavy-item fee for the line, when the sheet carries one. */
   heavyFee?: number | null;
+  /** The fee cell as written, when it was not empty and could not be read. */
+  heavyFeeText?: string | null;
   manufacturer?: string | null;
   category?: string | null;
   upc?: string | null;
@@ -305,7 +311,9 @@ export function parseSupplierMarkers(raw: unknown): string[] {
  * The marker must be the whole tag, or be followed only by digits and then,
  * if anything, a separator and a note: "bbm" matches "BBM01" and
  * "BBM01-No Image", and "bb" matches "BB" and "BB2", but neither matches
- * "BBraun". A listing that is not clearly marked is never taken for the
+ * "BBraun", and "bb" does not match "BBM01". A marker that itself ends in a
+ * digit takes no further digits: "bbm01" matches "BBM01-No Image" and not
+ * "BBM011". A listing that is not clearly marked is never taken for the
  * supplier's.
  */
 export function tagMatchesMarkers(
@@ -316,7 +324,8 @@ export function tagMatchesMarkers(
   if (!value) return false;
   return markers.some((marker) => {
     if (!value.startsWith(marker)) return false;
-    return /^\d*([^a-z0-9].*)?$/.test(value.slice(marker.length));
+    const rest = value.slice(marker.length);
+    return /\d$/.test(marker) ? /^([^a-z0-9].*)?$/.test(rest) : /^\d*([^a-z0-9].*)?$/.test(rest);
   });
 }
 
@@ -326,6 +335,12 @@ export type ProposalSettings = {
   reviewThresholdPct: number;
   /** The sheet is the supplier's whole catalogue. */
   fullCatalogue?: boolean;
+  /**
+   * Markers that say a listing is this supplier's. When given, a matched
+   * listing that carries some other marker is held for a person: the SKU
+   * agrees, but the store says the product comes from someone else.
+   */
+  supplierMarkers?: readonly string[];
 };
 
 /**
@@ -386,6 +401,9 @@ export function proposeItems(
     if (row.cost > MAX_COST || (heavyFee ?? 0) > MAX_COST) {
       return { ...base, cost: null, heavyFee: null, reason: "cost_out_of_range" };
     }
+    // A fee that is written but cannot be read is not "no fee": pricing the
+    // line without it would go against the owner's decision, silently.
+    if ((row.heavyFeeText ?? "").trim()) return { ...base, reason: "unreadable_heavy_fee" };
     if (row.matches.length > 1) return { ...base, reason: "ambiguous_sku" };
 
     const landed = landedCost(row.cost, heavyFee);
@@ -415,6 +433,14 @@ export function proposeItems(
     if (current == null) return held("no_current_price");
     if (toCents(current) === toCents(proposed)) {
       return { ...priced, status: "unchanged", reason: null };
+    }
+    const markers = settings.supplierMarkers ?? [];
+    if (
+      markers.length > 0 &&
+      (base.supplierTag ?? "").trim() &&
+      !tagMatchesMarkers(base.supplierTag, markers)
+    ) {
+      return held("marked_for_another_supplier");
     }
     // The clearest sign that the sheet's unit is not the listing's: a case
     // cost against a listing sold by the box.
