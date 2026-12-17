@@ -1318,7 +1318,9 @@ describe("sending a batch", () => {
     expect(back).toMatchObject({ attempted: 1, failed: 1, written: 0 });
     expect(back.stopped).toMatch(/Nothing further was put back/);
     expect(calls).toHaveLength(1);
-    expect(db.logs.every((log) => log.status === "sent" && log.rollbackNote == null)).toBe(true);
+    // Every row is still to be put back; the one that could not be read goes behind the rest.
+    expect(db.logs.every((log) => log.status === "sent")).toBe(true);
+    expect(db.logs.map((log) => log.rollbackNote)).toEqual([ROLLBACK_RETRY_NOTE, null, null]);
   });
 
   it("never lets rollbacks the store keeps rejecting hold up the rows behind them", async () => {
@@ -1339,8 +1341,8 @@ describe("sending a batch", () => {
     // The three are still eligible, and still tried.
     calls.length = 0;
     const again = await rollbackSupplierPriceBatch(batch);
-    expect(again).toMatchObject({ attempted: 3, written: 0, failed: 3 });
-    expect(again.stopped).toMatch(/in a row/);
+    // Rows already being tried again do not stop the batch by being rejected again.
+    expect(again).toMatchObject({ attempted: 3, written: 0, failed: 3, stopped: null });
     expect(db.logs.filter((log) => log.rollbackNote === ROLLBACK_RETRY_NOTE)).toHaveLength(3);
     // When the store takes them, they go back too.
     stuck.clear();
@@ -1360,10 +1362,9 @@ describe("sending a batch", () => {
     calls.length = 0;
     expect((await rollbackSupplierPriceBatch({ ...batch, batchSize: 2 })).attempted).toBe(2);
     expect(reads(calls)).toHaveLength(2);
-    // All eight left are ones the store keeps rejecting: three in a row stop the batch.
+    // All eight left are being tried again; each gets its try, and none stops the others.
     const rest = await rollbackSupplierPriceBatch({ ...batch, batchSize: 100_000 });
-    expect(rest.attempted).toBe(MAX_CONSECUTIVE_REJECTIONS);
-    expect(rest.stopped).toMatch(/in a row/);
+    expect(rest).toMatchObject({ attempted: 8, failed: 8, stopped: null });
     // With the cap gone from a huge request, it still reads no more than the limit.
     db.logs = Array.from({ length: 230 }, (_, i) => sentLog(`M${i}`, String(1000 + i)));
     liveStore(
@@ -1500,6 +1501,267 @@ describe("sending a batch", () => {
     expect(await order(2)).toEqual(["4"]);
   });
 
+  it("does not let one row that cannot be put back stall the rows behind it", async () => {
+    const { rollbackSupplierPriceBatch } = await import("./send");
+    for (const trouble of ["unreadable", "write errors", "write unconfirmed"] as const) {
+      db.update = approved();
+      const ids = ["1", "2", "3", "4", "5"];
+      db.logs = ids.map((id) => sentLog(`L${id}`, id));
+      const listings = Object.fromEntries(
+        ids.map((id) => [id, { sku: `L${id}`, price: 32 } as Row]),
+      );
+      const store = () =>
+        installFetch((url, init) => {
+          const productId = /products\/(\d+)/.exec(url)?.[1] ?? "";
+          if (productId === "2") {
+            if (trouble === "unreadable") return jsonResponse({}, 500);
+            if (init?.method === "PUT") {
+              return trouble === "write errors"
+                ? jsonResponse({}, 500)
+                : jsonResponse({ data: { price: 32 } });
+            }
+          }
+          if (init?.method === "PUT") {
+            const price = (JSON.parse(String(init.body)) as { price: number }).price;
+            listings[productId]!.price = price;
+            return jsonResponse({ data: { price } });
+          }
+          return jsonResponse({
+            data: { id: Number(productId), base_variant_id: 77, ...listings[productId] },
+          });
+        });
+      store();
+      const first = await rollbackSupplierPriceBatch(batch);
+      // The batch stops at the troubled row, since the store may be down altogether...
+      expect(first, trouble).toMatchObject({ written: 1, failed: 1 });
+      expect(first.stopped, trouble).toMatch(/Nothing further was put back/);
+      // ...but the next press starts with the rows it was holding up.
+      store();
+      const second = await rollbackSupplierPriceBatch(batch);
+      expect(second.written, trouble).toBe(3);
+      expect(ids.map((id) => listings[id]!.price)).toEqual([20, 32, 20, 20, 20]);
+      // The troubled row is still to be put back, and is tried again each time.
+      expect(db.logs[1]).toMatchObject({ status: "sent", rollbackNote: ROLLBACK_RETRY_NOTE });
+    }
+  });
+
+  it("lets every row being tried again have its try, however many the store still rejects", async () => {
+    const { rollbackSupplierPriceBatch } = await import("./send");
+    const ids = ["1", "2", "3", "4", "5", "6"];
+    db.logs = ids.map((id) => sentLog(`L${id}`, id, { rollbackNote: ROLLBACK_RETRY_NOTE }));
+    const listings = Object.fromEntries(ids.map((id) => [id, { sku: `L${id}`, price: 32 } as Row]));
+    // The first three are still rejected; the last three would now go back.
+    const calls = liveStore(listings, (productId) =>
+      Number(productId) <= 3 ? jsonResponse({ title: "no" }, 422) : "ok",
+    );
+    const result = await rollbackSupplierPriceBatch(batch);
+    expect(result).toMatchObject({ attempted: 6, written: 3, failed: 3, stopped: null });
+    expect(puts(calls)).toHaveLength(6);
+    expect(ids.map((id) => listings[id]!.price)).toEqual([32, 32, 32, 20, 20, 20]);
+    // A row put back no longer carries the note of an earlier refusal.
+    expect(
+      db.logs.slice(3).every((log) => log.status === "rolled_back" && log.rollbackNote == null),
+    ).toBe(true);
+  });
+
+  it("lets every line being tried again have its try, and keeps other updates' lines out of it", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    db.lines = [
+      ...["1", "2", "3", "4", "5", "6"].map((id) =>
+        item(`R${id}`, id, { sendStatus: "failed", sendNote: "store_rejected_price" }),
+      ),
+      item("THEIRS", "7", {
+        supplierPriceUpdateId: "u2",
+        sendStatus: "failed",
+        sendNote: "store_rejected_price",
+      }),
+      item("NOT-READY", "8", {
+        status: "excluded",
+        sendStatus: "failed",
+        sendNote: "store_rejected_price",
+      }),
+    ];
+    const listings = Object.fromEntries(
+      db.lines.map((line) => [
+        (line.product as Row).sourceId as string,
+        { sku: line.id, price: 20 } as Row,
+      ]),
+    );
+    const calls = liveStore(listings, (productId) =>
+      Number(productId) <= 3 ? jsonResponse({ title: "no" }, 422) : "ok",
+    );
+    const result = await sendSupplierPriceBatch(batch);
+    expect(result).toMatchObject({ attempted: 6, written: 3, refused: 3, stopped: null });
+    expect(reads(calls).map((call) => call.url.split("/").pop())).toEqual([
+      "1",
+      "2",
+      "3",
+      "4",
+      "5",
+      "6",
+    ]);
+    // A batch never takes more than it was asked for, retries included.
+    db.lines
+      .slice(3, 6)
+      .forEach((line) =>
+        Object.assign(line, { sendStatus: "failed", sendNote: "store_rejected_price" }),
+      );
+    calls.length = 0;
+    expect((await sendSupplierPriceBatch({ ...batch, batchSize: 4 })).attempted).toBe(4);
+  });
+
+  it("retries a failed line even when an earlier line can never be read", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    db.lines = [
+      item("UNREADABLE", "1"),
+      item("RETRY", "2", { sendStatus: "failed", sendNote: "write_failed" }),
+      item("REJECTED", "3", { sendStatus: "failed", sendNote: "store_rejected_price" }),
+    ];
+    const listings: Record<string, Row> = {
+      2: { sku: "RETRY", price: 20 },
+      3: { sku: "REJECTED", price: 20 },
+    };
+    const store = () =>
+      installFetch((url, init) => {
+        const productId = /products\/(\d+)/.exec(url)?.[1] ?? "";
+        if (productId === "1")
+          return jsonResponse({ data: { id: 1, sku: "UNREADABLE", price: 20 } });
+        if (init?.method === "PUT") {
+          const price = (JSON.parse(String(init.body)) as { price: number }).price;
+          listings[productId]!.price = price;
+          return jsonResponse({ data: { price } });
+        }
+        return jsonResponse({
+          data: { id: Number(productId), base_variant_id: 77, ...listings[productId] },
+        });
+      });
+    // The first press reaches the unreadable line first (it has had no turn) and stops.
+    store();
+    const first = await sendSupplierPriceBatch(batch);
+    expect(first).toMatchObject({ attempted: 1, failed: 1, written: 0 });
+    expect(db.lines[0]).toMatchObject({ sendStatus: "failed", sendNote: "read_failed" });
+    // From then on it waits behind every other line, the rejected ones included.
+    const calls = store();
+    const second = await sendSupplierPriceBatch(batch);
+    expect(reads(calls).map((call) => call.url.split("/").pop())).toEqual(["2", "3", "1"]);
+    expect(second).toMatchObject({ written: 2, failed: 1 });
+    expect(listings[2]!.price).toBe(32);
+    expect(listings[3]!.price).toBe(32);
+  });
+
+  it("does not send a price again after its rollback's answer was lost", async () => {
+    const { rollbackSupplierPriceBatch, sendSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A", "10", { sendStatus: "failed", sendNote: "no_answer_from_store" })];
+    db.logs = [
+      sentLog("lost", "10", {
+        sku: "A",
+        status: "failed",
+        reason: "no_answer_from_store",
+        supplierPriceUpdateItemId: "A",
+      }),
+    ];
+    const listings: Record<string, Row> = { 10: { sku: "A", price: 32 } };
+    liveStore(listings, () => "lost-answer");
+    await rollbackSupplierPriceBatch(batch);
+    expect(listings[10]!.price).toBe(20);
+    // The line is settled as sent with the attempt, so it is no longer waiting to be read.
+    expect(db.lines[0]).toMatchObject({ sendStatus: "sent", sendNote: "confirmed_on_rollback" });
+    // A send pressed now, before the rollback is pressed again, must not undo it.
+    const calls = liveStore(listings);
+    const sent = await sendSupplierPriceBatch(batch);
+    expect(sent.attempted).toBe(0);
+    expect(puts(calls)).toHaveLength(0);
+    expect(listings[10]!.price).toBe(20);
+  });
+
+  it("leaves a line that was set aside as it is when its earlier attempt is found live", async () => {
+    const { rollbackSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A", "10", { sendStatus: "refused", sendNote: "no_store_listing" })];
+    db.logs = [
+      sentLog("lost", "10", {
+        sku: "A",
+        status: "failed",
+        reason: "store_error",
+        supplierPriceUpdateItemId: "A",
+      }),
+    ];
+    const listings: Record<string, Row> = { 10: { sku: "A", price: 32 } };
+    // The attempt is found live; the rollback's own answer is then lost.
+    liveStore(listings, () => "lost-answer");
+    await rollbackSupplierPriceBatch(batch);
+    expect(db.logs[0]).toMatchObject({ status: "sent", reason: "confirmed_on_rollback" });
+    // The line was refused for a reason of its own, and is not turned into a sent line.
+    expect(db.lines[0]).toMatchObject({ sendStatus: "refused", sendNote: "no_store_listing" });
+  });
+
+  it("puts a variant's price back on the variant, also when the product no longer states a base variant", async () => {
+    const { rollbackSupplierPriceBatch } = await import("./send");
+    db.logs = [
+      sentLog("V", "10", { sku: "V-1", scope: "variant", bigcommerceVariantId: "78" }),
+      sentLog("P", "11", { sku: "P-1" }),
+    ];
+    const calls = installFetch((url, init) => {
+      if (init?.method === "PUT") return jsonResponse({ data: { price: 20 } });
+      if (url.includes("/variants/")) {
+        return jsonResponse({
+          data: { id: 78, product_id: 10, sku: "V-1", price: 32, [SALE]: null },
+        });
+      }
+      // Neither product answer says anything about a base variant.
+      return url.endsWith("/10")
+        ? jsonResponse({ data: { id: 10, sku: "PARENT", price: 20 } })
+        : jsonResponse({ data: { id: 11, sku: "P-1", price: 32 } });
+    });
+    const result = await rollbackSupplierPriceBatch(batch);
+    expect(result).toMatchObject({ attempted: 2, written: 2 });
+    expect(puts(calls).map((call) => call.url.split("/v3")[1])).toEqual([
+      "/catalog/products/10/variants/78",
+      "/catalog/products/11",
+    ]);
+  });
+
+  it("notes a row whose listing is gone and carries on; never-landed touches only a waiting line", async () => {
+    const { rollbackSupplierPriceBatch } = await import("./send");
+    db.lines = [
+      item("REFUSED", "2", { sendStatus: "refused", sendNote: "no_store_listing" }),
+      item("SENT-LATER", "3", { sendStatus: "sent" }),
+    ];
+    db.logs = [
+      sentLog("gone", "1"),
+      sentLog("never-a", "2", {
+        sku: "REFUSED",
+        status: "failed",
+        reason: "store_error",
+        supplierPriceUpdateItemId: "REFUSED",
+      }),
+      sentLog("never-b", "3", {
+        sku: "SENT-LATER",
+        status: "failed",
+        reason: "store_error",
+        supplierPriceUpdateItemId: "SENT-LATER",
+      }),
+      sentLog("fine", "4", { sku: "FINE" }),
+    ];
+    const listings: Record<string, Row | number> = {
+      1: 404,
+      2: { sku: "REFUSED", price: 20 },
+      3: { sku: "SENT-LATER", price: 20 },
+      4: { sku: "FINE", price: 32 },
+    };
+    liveStore(listings);
+    const result = await rollbackSupplierPriceBatch(batch);
+    expect(result).toMatchObject({
+      attempted: 4,
+      refused: 1,
+      alreadyThere: 2,
+      written: 1,
+      stopped: null,
+    });
+    expect(db.logs[0]).toMatchObject({ rollbackNote: "listing_not_found_in_store" });
+    // A line that was refused, or has since been sent, is not put back in the queue.
+    expect(db.lines.map((line) => line.sendStatus)).toEqual(["refused", "sent"]);
+  });
+
   it("stops a running batch when the switch goes off or the update is cancelled", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
     for (const interrupt of ["switch", "cancel"] as const) {
@@ -1586,7 +1848,12 @@ describe("sending a batch", () => {
     liveStore({ 1: { sku: "A", price: 32 } }, () => jsonResponse({ data: { price: 32 } }));
     const result = await rollbackSupplierPriceBatch(batch);
     expect(result).toMatchObject({ written: 0, failed: 1 });
-    expect(db.logs[0]).toMatchObject({ status: "sent", rolledBackAt: null, rollbackNote: null });
+    // Still to be put back, behind the rows not yet tried.
+    expect(db.logs[0]).toMatchObject({
+      status: "sent",
+      rolledBackAt: null,
+      rollbackNote: ROLLBACK_RETRY_NOTE,
+    });
   });
 
   it("never loses the way back over a rollback the store rejects", async () => {

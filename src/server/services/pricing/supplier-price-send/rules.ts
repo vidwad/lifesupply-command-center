@@ -59,6 +59,14 @@ export const MAX_CONSECUTIVE_REJECTIONS = 3;
  */
 export const ROLLBACK_RETRY_NOTE = "retry_after_store_rejection";
 
+/**
+ * The note on a line that has never been written and could not be read from
+ * the store. Like a rejected line it waits behind every other line, so that
+ * one listing the store cannot answer for does not hold up the retry of the
+ * rest.
+ */
+export const READ_FAILED_NOTE = "read_failed";
+
 /** The note on a line whose price the store rejected for that listing. */
 export const REJECTED_NOTE = "store_rejected_price";
 
