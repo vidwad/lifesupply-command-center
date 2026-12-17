@@ -219,7 +219,7 @@ export type MatchedRow = {
   category?: string | null;
   upc?: string | null;
   /** Every headed cell of the sheet line, by heading. */
-  details?: Record<string, string> | null;
+  details?: readonly (readonly [string, string])[] | null;
   /** Catalogue rows in this store carrying the SKU. */
   matches: readonly CatalogueMatch[];
   /** The cost this supplier's last approved list recorded for the SKU. */
@@ -262,7 +262,7 @@ export type ProposedItem = {
    * nothing else to change: its name, description and the rest stay the
    * store's.
    */
-  sheetDetails: Record<string, string> | null;
+  sheetDetails: readonly (readonly [string, string])[] | null;
   supplierTag: string | null;
   stockLevel: number | null;
   unitsSold90d: number | null;
@@ -276,11 +276,6 @@ const skuKey = (sku: string | null): string => (sku ?? "").trim().toLowerCase();
 const positive = (value: number | null | undefined): value is number =>
   value != null && Number.isFinite(value) && value > 0;
 
-/**
- * The cost the multiplier applies to: the unit cost plus the supplier's
- * heavy-item fee (owner decision, December 17, 2026). A fee that is absent,
- * zero or negative adds nothing.
- */
 /**
  * The stored details of a sheet line as heading and value pairs, in the
  * sheet's column order. They are stored as a list of pairs, not an object:
@@ -299,6 +294,47 @@ export function sheetDetailEntries(value: unknown): [string, string][] {
   );
 }
 
+/**
+ * What a line stores of its sheet row: the pairs for a product the store
+ * does not have, and nothing for any other line. A listing the store has is
+ * proposed a price and nothing else (owner rule, docs/46 §7.6.1).
+ */
+export function storedSheetDetails(item: {
+  kind: ItemKind;
+  sheetDetails: readonly (readonly [string, string])[] | null;
+}): [string, string][] | null {
+  if (item.kind !== "new_product" || !item.sheetDetails || item.sheetDetails.length === 0) {
+    return null;
+  }
+  return item.sheetDetails.map(([heading, value]) => [heading, value]);
+}
+
+/**
+ * The most details text one store's draft may hold. The export reads a whole
+ * draft into the web process, whose memory is small: measured, fifty thousand
+ * lines of full-width details took it past its limit. A real catalogue of
+ * fifteen thousand lines and eleven columns comes to about three million.
+ */
+export const MAX_DRAFT_DETAILS_CHARS = 12_000_000;
+
+/** The details text a draft's lines would store, headings included. */
+export function draftDetailsChars(
+  items: readonly { kind: ItemKind; sheetDetails: readonly (readonly [string, string])[] | null }[],
+): number {
+  let total = 0;
+  for (const item of items) {
+    for (const [heading, value] of storedSheetDetails(item) ?? []) {
+      total += heading.length + value.length;
+    }
+  }
+  return total;
+}
+
+/**
+ * The cost the multiplier applies to: the unit cost plus the supplier's
+ * heavy-item fee (owner decision, December 17, 2026). A fee that is absent,
+ * zero or negative adds nothing.
+ */
 export function landedCost(cost: number, heavyFee: number | null | undefined): number {
   return (toCents(cost) + (positive(heavyFee) ? toCents(heavyFee) : 0)) / 100;
 }
@@ -459,7 +495,7 @@ export function proposeItems(
       return {
         ...base,
         kind: "new_product",
-        sheetDetails: row.details && Object.keys(row.details).length > 0 ? row.details : null,
+        sheetDetails: row.details && row.details.length > 0 ? row.details : null,
         proposedPrice: proposed,
         status: "needs_review",
         reason: "new_on_supplier_list",

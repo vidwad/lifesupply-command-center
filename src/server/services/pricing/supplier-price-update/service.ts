@@ -28,7 +28,10 @@ import { PricingValidationError } from "../validation";
 import {
   knownMarkersForSupplier,
   listingsMissingFromSheet,
+  draftDetailsChars,
+  MAX_DRAFT_DETAILS_CHARS,
   proposeItems,
+  storedSheetDetails,
   summariseProposal,
   tagMatchesMarkers,
   type CatalogueMatch,
@@ -229,9 +232,7 @@ function itemRow(
     category: item.category,
     upc: item.upc,
     // Only a product the store does not have keeps the rest of its sheet line.
-    ...(item.kind === "new_product" && item.sheetDetails
-      ? { sheetDetails: Object.entries(item.sheetDetails) }
-      : {}),
+    ...(storedSheetDetails(item) ? { sheetDetails: storedSheetDetails(item)! } : {}),
     supplierTag: item.supplierTag,
     stockLevel: item.stockLevel,
     unitsSold90d: item.unitsSold90d,
@@ -340,6 +341,15 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
         .length,
       listings: catalogue.listings.length,
     });
+  }
+
+  for (const proposal of proposals) {
+    const chars = draftDetailsChars(proposal.items);
+    if (chars > MAX_DRAFT_DETAILS_CHARS) {
+      throw new PricingValidationError(
+        `The new products on this sheet carry more column text than one draft can hold (${Math.round(chars / 1_000_000).toLocaleString("en-CA")} million characters; the limit is ${(MAX_DRAFT_DETAILS_CHARS / 1_000_000).toLocaleString("en-CA")} million). Remove columns the store does not need, or split the sheet, and upload again.`,
+      );
+    }
   }
 
   const totalLines = proposals.reduce((sum, proposal) => sum + proposal.items.length, 0);
