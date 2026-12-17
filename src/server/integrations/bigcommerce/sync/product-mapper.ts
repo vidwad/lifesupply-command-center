@@ -6,7 +6,8 @@
  *
  *   BC-OWNED (overwritten on every sync):
  *     name, sku, brand, description, url, imageStatus, descriptionStatus,
- *     status, productType, categoryId (resolved by caller from synced categories)
+ *     status, productType, supplierTag (the Bin Picking Number), categoryId
+ *     (resolved by caller from synced categories)
  *
  *   CC-OWNED (set on create only; NEVER touched by sync):
  *     isFeatured, isRockstarCandidate
@@ -31,6 +32,8 @@ export type BcProduct = {
   is_visible?: boolean | null;
   availability?: string | null; // available | disabled | preorder
   custom_url?: { url?: string | null } | null;
+  /** Used by this business as the listing's supplier marker, e.g. "BBM01". */
+  bin_picking_number?: string | null;
   images?: unknown[] | null;
   // Base price fields — used as the variant fallback when a variant omits them.
   price?: string | number | null;
@@ -109,6 +112,7 @@ export function mapBcProductToUpsert(
     descriptionLength: descriptionTextLength(bc.description),
     status: deriveProductStatus(bc),
     productType: trimOrNull(bc.type),
+    supplierTag: trimOrNull(bc.bin_picking_number),
     categoryId: args.categoryId,
   };
 

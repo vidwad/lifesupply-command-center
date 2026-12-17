@@ -97,6 +97,9 @@ export default async function PricingIntelligencePage() {
               <Button asChild variant="outline">
                 <Link href="/products/pricing/runs">Pricing runs</Link>
               </Button>
+              <Button asChild variant="outline">
+                <Link href="/products/pricing/supplier-updates">Supplier price updates</Link>
+              </Button>
             </CardContent>
           </Card>
         </div>

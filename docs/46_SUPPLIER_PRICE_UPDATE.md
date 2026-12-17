@@ -1,0 +1,213 @@
+# 46 — Supplier Price Update
+
+**Opened:** December 17, 2026 (UTC), at the product owner's instruction.
+**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2 (sending approved decisions to a store) is not built. No part of this feature changes anything in a store today.
+
+## 1. What the owner asked for
+
+A supplier sends a spreadsheet of our cost prices. The owner wants store prices set from it as a multiple of cost, with a different multiple per store: the first use is Best Buy Medical's list at 160% of cost on WellmartMedical.com and 155% of cost on LifeSupply.ca. Asked how the platform should do this, and offered BigCommerce's own bulk import as the quick route, the owner chose a governed workflow in the Command Center.
+
+Before this feature the platform could not do it. Pricing Intelligence (docs/28) prices against competitors, writes one sale price per button press, and never writes a regular price. The catalogue did not know which listings were a given supplier's, and almost no listing carried a cost.
+
+## 2. The workflow
+
+Products → Pricing → **Supplier price updates**.
+
+1. **Upload** the supplier's sheet and give a multiplier for each store that should be priced from it. `1.60`, `160%` and `160` all mean 160% of cost. A bare number between 10 and 100 is refused as ambiguous, and anything that would price at or below cost is refused. A workbook (`.xlsx`) may be up to 1.5 MB and a CSV up to 5 MB, with up to 60,000 rows and the first 40 columns read; §2.4 says where those limits come from.
+2. **One draft per store** is stored. Every sheet line is matched to that store's live listings by SKU, ignoring case and surrounding space, and given a proposed regular price of cost times the multiplier.
+3. **Review.** The page shows which columns were read, counts by status, the reasons lines are blocked or held, and every line with cost, current price, sale price, proposed price and percent change. Lines held for review are included or left out one at a time or by reason.
+4. **Approve.** Approval covers the lines that are ready at that moment and fixes the draft. It records a decision and nothing else.
+5. **Export** the whole draft as CSV at any point, including the lines that could not be priced.
+
+### 2.1 Reading the sheet
+
+A supplier's list is not written for us. The reader looks down the first 25 rows for a heading row that has both a SKU column and a cost column, so a title and a date above the headings are fine. It recognises the common names for each (`SKU`, `Item #`, `Part Number`; `Cost`, `Dealer Price`, `Your Cost`, `Net Price`) and prefers a cost column over one called only `Price`. The review page states which two columns it used. When it picks wrong, or finds none, the upload form takes the worksheet name and the two column headings outright.
+
+### 2.2 The arithmetic
+
+Cost times multiplier is computed in whole cents with integer arithmetic and rounded half up, because `12.35 × 1.6` is `19.759999999999998` in floating point. Rounding is the operator's choice per upload: exact to the cent, or up to the next `.99` or `.95`. The two charm roundings only round up, so the margin is never below the multiplier.
+
+### 2.3 What happens to each line
+
+| Status | Meaning |
+|---|---|
+| Ready | Priced, and the change is within the review threshold. |
+| Needs review | Priced, but held for a person: the change is beyond the threshold either way (25% unless changed at upload, 95% at most), the listing has no current price, the listing's existing sale price would not be below the new regular price, or its existing sale price is below the new cost. |
+| No change | The proposed price equals the current one to the cent. |
+| Blocked | Cannot be priced from this sheet: no SKU, no usable cost, a cost too large to be a unit cost (a barcode read from the wrong column), SKU not found in the store, SKU matching more than one listing in the store, or SKU appearing more than once in the sheet. |
+| Left out | Excluded by the reviewer. It can be restored while the draft is open. |
+
+Blocked lines are kept, with their reason. A list that silently drops what it could not price cannot be told apart from a supplier who stopped carrying the product. A SKU the sheet repeats is blocked on every occurrence, because two rows for one listing usually carry two costs and nothing in the sheet says which is right. A SKU that matches several listings in one store names none of them, for the same reason.
+
+Listings the store no longer has (retired products, docs/27 §5.5.1) are never matched.
+
+### 2.4 Reading a workbook, and the limits
+
+A workbook is read by this feature's own reader, not by the general spreadsheet library the application uses to write exports. Two independent reviews found that library unfit for the job on a web service with 512 MB that idles near 270 MB: loaded whole, a 2.6 MB workbook took about 850 MB; and its streaming reader returned blank text for most reads of a small workbook saved by Excel, depending on timing.
+
+The reader is short and strict. A workbook is a zip of XML parts, and it:
+
+- reads the zip's directory itself, once, and works from that one reading throughout. A zip that could be read two ways (zip64 records, entry counts that disagree, two entries of one name, bytes after the end record, a local header that names another entry) is refused: the third review got a 700 MB part past an earlier version by making the directory say one thing to the size check and another to the unzip library;
+- refuses the file before unpacking anything when the worksheet and the shared strings together declare more than 16 MB;
+- unpacks only the list of sheets, the shared strings and the one worksheet asked for, with the platform's own inflater and a hard limit on its output set to the length the directory declared. Unpacking stops at that length. The fourth review showed why the limit has to be the inflater's own: the library used before it kept decoding past a full buffer and threw the surplus away, so a 1.4 MB file was accepted after nineteen seconds of work;
+- checks each part against that length and its checksum, so a damaged file is refused and never read as a shorter list;
+- walks the worksheet a row at a time with plain forward searches, so the work grows with the size of the file and not its square; counts the rows itself instead of believing the row numbers in the file; keeps the first 40 columns and the first 200 characters of a cell; and refuses a single row or shared string of more than 1 MB, a row of more than 16,384 cells, and more than 400,000 shared strings;
+- reads a tag's attributes in order, so a `>` inside a value does not end the tag and text inside one value is never taken for another attribute;
+- refuses XML it does not read exactly: comments, CDATA sections, processing instructions, an encoding other than UTF-8, an end tag written with a space, an element opened and never closed, a shared string that is not there. No spreadsheet program writes these in a worksheet. A grid read wrong without complaint is the worst outcome, and a refusal costs a re-save;
+- is synchronous and uses no temporary files, so the same bytes give the same grid every time.
+
+Limits: a workbook up to 1.5 MB on disk, a CSV up to 5 MB, about 60,000 lines, and at most 50,000 stored lines per upload across its stores; past that the operator is asked to upload one store at a time. One sheet is read at a time in the process.
+
+Measured with this reader, as memory added at the peak in a fresh process: the real supplier catalogue (about 15,500 lines, 1.0 MB on disk) about 54 MB in a third of a second; a 4.8 MB CSV of 52,000 lines about 57 MB. Workbooks made by me and by the fourth review to be as costly as the limits allow (60,000 rows of cells, 16 MB of unique shared strings, cells crowded with attributes, rich text, character references, names that begin like the ones read) took at most about a second and about 105 MB. That is the measured worst, not a proven bound: the web service idles near 270 MB of 512 MB, which leaves room for it, and one sheet is read at a time. The reviews' attack files (a 400 MB cell in a 0.4 MB file, 3.4 million rows carrying one row number, a part hidden from the size check, a part that unpacks past its declared length, eighty thousand unclosed cells, files cut short or corrupted) are each refused within a few tens of milliseconds, the two that blocked the fourth review in one or two.
+
+Costs are read strictly. A comma is a thousands separator only when exactly three digits follow it; `12,50` is refused, not read as 1,250.
+
+## 3. Controls
+
+- **Flag.** Every mutation re-checks `pricing.intelligence`. The export and the read pages are not gated on it, following the pricing-run export: tripping the flag must stop new activity, not withhold a stored list.
+- **Permissions.** View: `pricing.view`. Upload and cancel: `pricing.create_runs`. Include, leave out, restore: `pricing.review_recommendations`. Approve: `pricing.approve_recommendations`. Export: `pricing.export`.
+- **Audit.** Creation, each decision (with the count of lines and the reason or line ids), approval, cancellation and each export write an audit entry. The export carries supplier costs, so who took it out is recorded.
+- **One thing at a time.** A line decision, an approval and a cancellation on the same update each take that update's row lock inside a transaction and re-check that it is still a draft, so a line cannot change under an approval already recorded, and the count of lines written to the audit entry is the count approved. All the drafts from one upload are stored under one transaction: a failure on the second store leaves nothing behind for a retry to duplicate.
+- **Export.** Text that came from the supplier's sheet (SKU, name) is written as plain text when it starts with `=`, `+`, `-` or `@`, so opening the export in a spreadsheet cannot run it as a formula.
+- **No route to a store.** The feature's modules import only from a fixed list of modules, none of which reaches a store; they call no `fetch`, use no raw SQL, name neither write-back flag, and write only their own two tables, plus audit entries through the shared audit writer. A test walks every source file under the feature's three directories and fails if a file imports anything off the list or writes to another table. The test reads source text, so it is a tripwire for an honest change, not proof against a determined one; the review of each change is the other half.
+- **Data.** Two tables, `supplier_price_updates` and `supplier_price_update_items` (migration `20261217040000_supplier_price_update`). Supplier costs live in the database only. The repository is public: a supplier's sheet is never committed to it, and no cost appears in these documents.
+
+## 4. What stage 1 does not do
+
+- It does not change a price, a cost or anything else in BigCommerce. An approved update is a recorded decision.
+- It does not refresh prices at approval. The current prices shown are as of the last catalogue sync before the upload; stage 2 must read the live price again before any write.
+- It does not record the costs against the catalogue (`ProductVariant.costPrice`, `SupplierProduct`). The costs are held on the update's own lines.
+- It does not match on anything but the SKU. If a supplier's item numbers differ from the store's SKUs, those lines are blocked as not found, and the count says so.
+- It cannot recover a leading zero that a spreadsheet has already dropped. An item number stored as a number in a workbook arrives without its zeros and is matched as written.
+- It does not follow a listing that changes after the draft is built. If the sync removes a matched variant, the line keeps its status and loses its link; stage 2 must refuse a ready line with no listing.
+- It does not stop the person who uploaded a sheet from approving it, and anyone who may upload may cancel an approved update. Both are the owner's to tighten.
+
+## 5. Stage 2: sending approved prices to a store (not built)
+
+Stage 2 would be the first bulk price write the platform makes and the first write of a regular price. Today's rules, enforced by tests, are that exactly one module can change a storefront price, that it writes `sale_price` only, and that it writes one recommendation per button press with no loop, batch or background job. Stage 2 widens all three on purpose, so its design is set out here for the owner before any of it is built.
+
+Proposed controls, following the existing write path (docs/28, DP-6):
+
+1. Its own flag, off by default and in the kill-switch set, required together with `pricing.intelligence` and `external.writebacks`. The switch is the owner's.
+2. The existing `pricing.writeback_bigcommerce` permission. Approving is not enough.
+3. Only an approved update, and only its ready lines.
+4. Per line, a read of the live listing first. The write is refused when the live SKU differs from the matched SKU, and when the live regular price is no longer the price the reviewer saw.
+5. A log row holding the old price before each request goes out, so every line can be rolled back, and a rollback action for the whole update.
+6. A new, narrow client method that sets `price` and nothing else, beside the existing one that sets `sale_price` and nothing else.
+7. Batches started by a person, of a bounded size, with a stop on the first unexpected response, rather than one unattended run over the whole list.
+8. No AI, no browser automation, no scheduler.
+
+Open decisions for the owner before stage 2:
+
+- **Sale prices.** Whether an existing sale price is left alone, cleared, or blocks the line.
+- **Cost in the store.** Whether the supplier's cost is also written to the listing's cost field, which would make margins visible in BigCommerce and in the Command Center's reports.
+- **Batch size and pace** for the first live run, and which store goes first.
+- **Variants.** Listings with options hold prices per variant; the first run should say whether those are included.
+
+## 6. Verification record
+
+**Checks.** Type check, lint, format, the unit suite and the production build, run locally on the branch. CI's result is read from GitHub before any merge, and is not assumed from the local run: it was red once on this work when the local run was green.
+
+**Independent review.** Three rounds so far.
+
+- The first returned NO-GO on one point, that a workbook within the size limit could exhaust the web service's memory, and reported finding no path from the feature to a store. A second commit addressed it and the review's other findings: the row lock (§3), a ceiling on costs and on the stored percent change, plain-text export cells, a wider source-reading test, strict reading of commas.
+- The second returned NO-GO on that second commit. CI was red on it: a test passed or failed by chance, which the local runs had not shown. Behind that, the spreadsheet library's streaming reader, which the second commit had moved to, returned blank text for most reads of a small workbook saved by Excel, and a crafted workbook could still take the process past its memory. It confirmed the lock, the numeric ceilings and the migration, and found the source-reading test still possible to walk around.
+- The third commit replaced the reader (§2.4), built its tests from hand-made workbooks in several part orders, including Excel's, listed the modules the feature may import, reports a database timeout in words, caps the lines one upload may store, and takes timestamps under the lock. The full-catalogue stage (§7) went into the same pull request.
+- The third review returned NO-GO, narrowly, on that. It reported no path from the feature to a store, cell-for-cell agreement between the new reader and the spreadsheet library on a workbook saved from real Excel, and the earlier fixes intact. It found two ways a small crafted workbook could still take the web process down (a part hidden from the size check, and a pattern whose cost grew with the square of the row), a heavy-item fee that could not be read being dropped without a word, a listing marked for another supplier being priced on a SKU match, and unusual but legal XML read wrong without complaint. Each needs a signed-in person with the upload permission acting on purpose, and none reaches a store.
+- The fourth commit addressed all of it: one reading of the zip directory; forward searches in place of the patterns; refusal of XML not read exactly; a 16 MB unpacked limit and a 1 MB limit on any one row; a blocked line for an unreadable fee and a field to name the fee column; a hold for a listing marked for another supplier; and the unused index removed from the migration.
+- The fourth review returned NO-GO, narrowly, on that: one blocking case, again in the reader. The unzip library, given a buffer of the declared length, kept decoding past it and discarded the surplus, so a 1.4 MB crafted workbook was accepted as valid after blocking the process for about nineteen seconds; memory was bounded and time was not. It confirmed the third review's findings fixed, compared about 6.3 million cells from files written by Excel, openpyxl, pandas and the spreadsheet library against that library's reading with no wrong grid, found no super-linear path, and found nothing in the migrations or the deploy path to stop a merge. It also measured within-limit files costing more than this document then claimed.
+- The fifth commit unpacks with the platform's inflater and a hard output limit; bounds the cells in a row and the shared strings in a workbook; reads attributes in order; refuses processing instructions and encodings other than UTF-8; checks the local header's name; refuses the upload before reading the file when the feature is switched off; holds a listing marked for another supplier in a prices-only upload too, when a marker is given or known; and treats a dash or "n/a" in the fee column as no fee. The owner's statement that BBM, BB and the like all mean Best Buy Medical went into the same push.
+
+**The real sheet, read locally.** The supplier's catalogue was read from a copy outside the repository: one visible worksheet, headings on the second row under a disclaimer, about 15,500 lines, every one with an item number and a cost, no item number repeated. The reader chose the item number, the cost (not the suggested retail price beside it) and the description without being told, and every one of about 123,000 cells agreed with the spreadsheet library's own whole-file read of the same workbook, apart from a title merged across the first row, which the library repeats in each merged cell. The sheet also carries manufacturer, category, barcode, suggested retail price, a heavy-item fee on a few hundred lines and a taxable flag, none of which stage 1 uses.
+
+**Match rate, sampled.** A sample of 240 item numbers, every sixty-fifth in sorted order, was looked up in the production catalogue with one read-only query: 93% matched a live listing on WellmartMedical.com and 85% on LifeSupply.ca. A sample, not the full match; the draft gives the exact figures.
+
+**At full size, locally.** Uploading the real sheet as a full catalogue for both stores on the built application, against a local database, with the reader described in §2.4, stored both drafts (about 31,000 lines) in about eleven seconds and added about 135 MB to the server process at its peak; the review pages answered in about a quarter of a second and the export in about a second. The local catalogue holds a handful of test listings, so every line was a new product there: this measured size, not pricing.
+
+**The flow, locally.** Upload, review, include by reason, leave out, restore, approve, cancel and export were driven in a browser with a made-up eleven-line workbook whose SKUs do exist locally. Counts and prices matched hand calculation, the pages had no sideways overflow at 1440 or 390 wide, and no script error was raised. That run was before the review fixes; after them the unit suite and the full-size run above were repeated, not the eleven-line flow.
+
+**Not verified.** The upload on production: the production database has a tenth of a CPU, and storing about 31,000 lines in one transaction there has not been timed. Prices against the production catalogue, which only the first real draft will show. A phone. The browser runs were one-off scripts, not part of the Playwright suite.
+
+## 7. The full-catalogue stage
+
+Added December 17, 2026 (UTC), at the product owner's instruction, after the supplier's real catalogue had been read.
+
+### 7.1 The owner's decisions
+
+- **Heavy-item fee.** Where the sheet carries a heavy-item fee for a line, it is added to the cost before the multiplier: price = (cost + fee) × multiplier. The fee is stored on the line as its own figure and shown beside the cost.
+- **Suggested retail price.** Ignored. The sheet's SRP column is not read.
+- **Listings no longer on the supplier's list.** Only a listing clearly marked as this supplier's is considered. A listing marked for another supplier, or not marked at all, is disregarded: its absence from this supplier's catalogue says nothing about whether it can still be bought.
+- **Existing products.** Only the price changes. Descriptions, names and images are not part of an update.
+- **New products without photos** are to be recommended for images.
+
+### 7.2 The supplier marker
+
+The stores mark a listing's supplier in BigCommerce's Bin Picking Number: `BBM01` and `BBM01-No Image` for Best Buy Medical, and other suppliers' names on theirs. The Command Center held that value only inside each product's stored raw record, which the production database cannot search at a useful speed, so the product sync now keeps it as `Product.supplierTag`. There is no index on it: a draft reads a store's whole catalogue and matches in memory, so nothing filters on the column in SQL.
+
+**The field is empty until a sync has read each listing since the migration.** The daily incremental sync only reads listings the store has changed, so filling it for the whole catalogue takes one full catalogue sync from the Products page, which is the owner's to start. A full-catalogue draft built before that sees few or no marked listings; the review page says so in a warning, with the counts, rather than showing an empty tab that would read as "nothing is missing".
+
+At upload the operator gives the marker as the start of the tag, for example `BBM`. A tag matches when it is the marker alone, or the marker followed by digits and then, if anything, a separator and a note: `BBM` matches `BBM01` and `BBM01-No Image`; `BB` matches `BB` and `BB2`; neither matches `BBraun`, and `BB` does not match `BBM01`, so a supplier marked two ways needs both typed. A marker that ends in a digit takes no further digits: `BBM01` does not match `BBM011`. For Best Buy Medical the owner's word is that "BBM or BB or BBM01 or anything like that" is theirs, so the markers `BBM`, `BB` and `Best Buy` are known for that supplier: when it is chosen at upload and the marker box is left empty, those are used, and the review page shows them. A full-catalogue upload with no marker, typed or known, is refused.
+
+The review page states how many of the store's listings carried this supplier's marker and how many carried any, and warns when fewer than half carry any. A null marker means both "no sync has read this listing yet" and "the store has none", so the counts are what to read; the warning is a prompt, not a test.
+
+### 7.3 Three kinds of line
+
+A full-catalogue draft has three tabs. All three use the same statuses and the same decisions underneath, so every bulk action serves all of them; the page words each for what it means.
+
+| Kind | What it is | Waiting | Decided to go ahead | Set aside |
+|---|---|---|---|---|
+| Price changes | A product on the sheet that the store lists. | Needs review | Ready | Left out |
+| New products | A product on the sheet that the store does not list, with the price the markup would give. | To decide | To add | Ignored |
+| No longer on the list | A listing marked as this supplier's that the sheet does not have, with its stock and its units sold in the last ninety days. | To decide | To archive | Kept |
+
+A listing off the list always waits for a person. Its reason carries a recommendation: no stock and no sales in ninety days suggests archiving; stock on hand or recent sales suggests keeping it until that is dealt with. Units sold are counted through the sale rule, like every other order figure. The owner confirmed the ninety days and the two-way split on December 17, 2026.
+
+Without the full-catalogue tick, a sheet is treated as a partial price list: a line the store does not have is blocked as "not found", as in stage 1, and no listing is raised as missing.
+
+### 7.4 Abnormal lines
+
+Two more reasons hold a price line for a person, ahead of the percentage threshold:
+
+- **The listing is marked for another supplier.** Whenever a marker is typed or known for the chosen supplier, in a full-catalogue draft or a prices-only one, a listing whose SKU is on the sheet but whose marker is some other supplier's is priced and held: the SKU agrees, and the store says the product comes from someone else. A listing with no marker is not held for this.
+- **The new cost is at or above the current selling price.** The clearest sign that the sheet's unit is not the listing's, a case cost against a listing sold by the box.
+- **The cost moved sharply since this supplier's last list**, by more than the review threshold either way. The previous cost is read from the supplier's last approved update for the same store, so it applies from the second list on and only when the supplier is recorded at upload.
+
+A heavy-item fee that is written but cannot be read as an amount (`5,00`, `yes`, `5.00 per unit`) blocks the line; an empty cell, a dash or `n/a` is no fee. When the sheet has a fee column the reader does not recognise and the operator does not name, lines are priced without it and the review page says "None found" beside the fee column: that line on the page is the check. Leaving the fee out would price the line below what the owner decided, and nothing on the page would say so. The fee column is found under the names suppliers use for it, and the upload form takes its heading outright when it is called something else; the review page states which column was used, or that none was found.
+
+### 7.5 Deciding in bulk
+
+- **By reason:** every group of waiting lines has "all" buttons, within the open tab.
+- **By tick box:** each page of a hundred lines has tick boxes and a bar to apply one decision to the ticked lines, with "tick all on this page".
+- **Line by line**, as before.
+
+Approval covers every ready line across the three tabs, and the approval panel says how many of each. It records the decisions and changes nothing in a store.
+
+### 7.6 Photos
+
+A matched listing with no image, or whose marker says it has none, is flagged. A new-product line is not flagged: it has no listing and so no photos by definition, and its images belong to the stage that creates it. For the flagged listings the draft has a "Listings without photos" filter and a column in the export. Sending those to Product Studio as projects is not wired: it would start image work that costs money, so it waits for the owner's word.
+
+### 7.7 What this stage does not do
+
+- It does not create a product, hide a listing or change a price in a store. "To add" and "To archive" are recorded decisions.
+- It does not check whether another supplier could provide a listing that is off this supplier's list. The marker says whose a listing is; the catalogue holds one marker per listing.
+- It does not tell a listing marked for two suppliers from one marked for this supplier with a note: `BBM,MCK` counts as this supplier's.
+- It does not read a marker set on a variant. The marker is the product's, and every variant of a product carries it.
+- It does not raise a listing with a blank SKU as off the list: there is nothing to compare with the sheet.
+- It does not use the sheet's barcode to match. Matching is by SKU only; the barcode, manufacturer and category are kept on the line for the new-product stage.
+- It does not treat a multi-variant product as one decision: each variant is its own line.
+
+### 7.8 Stage 2 and after, revised
+
+Stage 2 (§5) now has three parts, each a store write that does not exist today and each the owner's to switch on:
+
+1. **Prices:** set the regular price on approved price lines, and nothing else on the listing.
+2. **Archive:** hide approved off-list listings and stop them being bought. Never delete; keep the address.
+3. **New products:** create approved new products as hidden drafts through Product Studio, with content and images, published only on approval.
+
+### 7.9 Verification record for this stage
+
+**Checks.** Type check, lint, format, the unit suite and the production build.
+
+**The flow, locally.** A made-up six-line catalogue was uploaded as a full catalogue against local listings carrying markers. The draft showed four price lines (one with a heavy fee, priced on cost plus fee; one held for a cost above the selling price; one for a large decrease), two new products priced at the markup, and three off-list listings, all marked for the supplier. A listing marked for another supplier and several unmarked ones, also absent from the sheet, were not raised. Tick-all and bulk add, keep one by tick, archive the rest by reason, the photos filter, approval across the three kinds, and the export were exercised; the pages had no sideways overflow at 1440 or 390 wide and raised no script error. A full-catalogue upload with no marker was refused.
+
+**Not verified.** The marker on production data beyond a 4% sample read to find it. A full-catalogue draft on production: it needs the migration, then a full catalogue sync to fill the marker. The off-list check at production size, where it also counts ninety days of sales for a few thousand listings. A phone.

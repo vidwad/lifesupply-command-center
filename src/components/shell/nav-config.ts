@@ -9,6 +9,7 @@ import {
   CircleDollarSign,
   ClipboardCheck,
   ClipboardList,
+  FileSpreadsheet,
   FileText,
   Gauge,
   Globe,
@@ -99,6 +100,12 @@ export const PRIMARY_NAV: NavItem[] = [
     label: "Price recommendations",
     href: "/products/pricing/recommendations",
     icon: Calculator,
+    permission: PERMISSIONS.PRICING_VIEW,
+  },
+  {
+    label: "Supplier price updates",
+    href: "/products/pricing/supplier-updates",
+    icon: FileSpreadsheet,
     permission: PERMISSIONS.PRICING_VIEW,
   },
   {
@@ -209,6 +216,7 @@ const GROUP_HREFS: ReadonlyArray<readonly [label: string, hrefs: readonly string
       "/products/pricing",
       "/products/pricing/runs",
       "/products/pricing/recommendations",
+      "/products/pricing/supplier-updates",
       "/products/pricing/operations",
     ],
   ],
