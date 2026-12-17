@@ -25,6 +25,9 @@ import {
   proposeItems,
   chargeDetails,
   DraftDetailsLimitError,
+  INSERT_CHUNK_LINES,
+  INSERT_CHUNK_PAIRS,
+  insertChunks,
   MAX_DRAFT_DETAIL_PAIRS,
   MAX_DRAFT_DETAILS_CHARS,
   newDetailsBudget,
@@ -580,6 +583,41 @@ describe("a new product keeps its sheet line; an existing listing only a price",
     expect(source).toContain(
       "if (error instanceof DraftDetailsLimitError) throw new PricingValidationError(error.message);",
     );
+  });
+
+  it("stores lines in statements bounded by lines and by details pairs", () => {
+    const pairs = (n: number): [string, string][] =>
+      Array.from({ length: n }, (_, i) => [`C${i}`, "x"]);
+    const wide = Array.from({ length: 2_500 }, () => ({
+      kind: "new_product" as const,
+      sheetDetails: pairs(40),
+    }));
+    const chunks = insertChunks(wide);
+    expect(chunks.flat()).toHaveLength(2_500);
+    expect(chunks.flat()[0]).toBe(wide[0]);
+    for (const chunk of chunks) {
+      expect(chunk.length).toBeLessThanOrEqual(INSERT_CHUNK_LINES);
+      expect(chunk.reduce((n, item) => n + item.sheetDetails.length, 0)).toBeLessThanOrEqual(
+        INSERT_CHUNK_PAIRS,
+      );
+    }
+    expect(chunks[0]).toHaveLength(INSERT_CHUNK_PAIRS / 40);
+    // Lines without details, and price lines whatever they carry, go a thousand at a time.
+    const plain = Array.from({ length: 2_500 }, () => ({
+      kind: "price_update" as const,
+      sheetDetails: pairs(40),
+    }));
+    expect(insertChunks(plain).map((chunk) => chunk.length)).toEqual([1_000, 1_000, 500]);
+    // One line over the pair bound still goes, alone; nothing is dropped and order holds.
+    const mixed = [
+      { kind: "new_product" as const, sheetDetails: pairs(INSERT_CHUNK_PAIRS + 5) },
+      { kind: "new_product" as const, sheetDetails: pairs(1) },
+    ];
+    expect(insertChunks(mixed).map((chunk) => chunk.length)).toEqual([1, 1]);
+    expect(insertChunks([])).toEqual([]);
+    const source = readFileSync(join(__dirname, "service.ts"), "utf8");
+    expect(source).toContain("for (const chunk of insertChunks(items))");
+    expect(source).not.toMatch(/items\.slice\(/);
   });
 
   it("cleans headings as it cleans cells", () => {
