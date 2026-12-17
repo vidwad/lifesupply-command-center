@@ -27,6 +27,16 @@ export const MAX_MULTIPLIER = 10;
 
 /** Percent change, either way, past which a row waits for a person. */
 export const DEFAULT_REVIEW_THRESHOLD_PCT = 25;
+export const MAX_REVIEW_THRESHOLD_PCT = 95;
+
+/**
+ * A unit cost above this is not a cost: it is a barcode or a part number read
+ * from the wrong column. The line is blocked rather than priced.
+ */
+export const MAX_COST = 100_000;
+
+/** The widest percent change stored; anything beyond is recorded as this. */
+export const MAX_CHANGE_PCT = 999_999.99;
 
 export class CostPlusInputError extends Error {}
 
@@ -39,7 +49,9 @@ export function parseMultiplier(raw: unknown): number {
   const text = String(raw ?? "").trim();
   if (!text) throw new CostPlusInputError("Enter a multiplier, for example 1.60 or 160%.");
   const percent = text.endsWith("%");
-  const value = Number(text.replace(/%$/, "").trim());
+  const digits = text.replace(/%$/, "").trim();
+  // Plain digits only: Number() would also take "0x2" and "2e0".
+  const value = /^\d+(\.\d+)?$/.test(digits) ? Number(digits) : Number.NaN;
   if (!Number.isFinite(value) || value <= 0) {
     throw new CostPlusInputError(`"${text}" is not a multiplier. Use 1.60 or 160%.`);
   }
@@ -77,9 +89,14 @@ export function parseRoundingMode(raw: unknown): RoundingMode {
 export function parseReviewThreshold(raw: unknown): number {
   const text = String(raw ?? "").trim();
   if (!text) return DEFAULT_REVIEW_THRESHOLD_PCT;
-  const value = Number(text.replace(/%$/, ""));
-  if (!Number.isFinite(value) || value < 1 || value > 500) {
-    throw new CostPlusInputError("The review threshold must be between 1 and 500 percent.");
+  const digits = text.replace(/%$/, "").trim();
+  const value = /^\d+(\.\d+)?$/.test(digits) ? Number(digits) : Number.NaN;
+  // A price cannot fall by 100% or more, so a threshold at or past that would
+  // never hold a decrease, however deep.
+  if (!Number.isFinite(value) || value < 1 || value > MAX_REVIEW_THRESHOLD_PCT) {
+    throw new CostPlusInputError(
+      `The review threshold must be between 1 and ${MAX_REVIEW_THRESHOLD_PCT} percent.`,
+    );
   }
   return Math.round(value * 100) / 100;
 }
@@ -102,8 +119,10 @@ export function costPlusPrice(
   if (!Number.isFinite(multiplier) || multiplier <= 0) return null;
   const costCents = toCents(cost);
   const thousandths = Math.round(multiplier * 1000);
-  const cents = Math.floor((costCents * thousandths + 500) / 1000);
-  if (cents <= 0) return null;
+  // Never at or below cost: at 1.01 a cost under fifty cents would otherwise
+  // round back to itself.
+  const cents = Math.max(Math.floor((costCents * thousandths + 500) / 1000), costCents + 1);
+  if (costCents <= 0) return null;
   if (rounding === "cent") return cents / 100;
   const ending = rounding === "ending_99" ? 99 : 95;
   const dollars = Math.floor(cents / 100);
@@ -114,7 +133,10 @@ export function costPlusPrice(
 /** Signed percent change from the current price, to two decimals. */
 export function changePct(current: number | null, proposed: number | null): number | null {
   if (current == null || proposed == null || current <= 0) return null;
-  return Math.round(((proposed - current) / current) * 10000) / 100;
+  const change = Math.round(((proposed - current) / current) * 10000) / 100;
+  // A listing at a one-cent placeholder price gives a change in the millions
+  // of percent; the column is finite and the exact figure tells nobody more.
+  return Math.max(-MAX_CHANGE_PCT, Math.min(MAX_CHANGE_PCT, change));
 }
 
 export type ItemStatus = "ready" | "needs_review" | "unchanged" | "blocked" | "excluded";
@@ -123,6 +145,7 @@ export type ItemStatus = "ready" | "needs_review" | "unchanged" | "blocked" | "e
 export type BlockedReason =
   | "missing_sku"
   | "missing_cost"
+  | "cost_out_of_range"
   | "unmatched_sku"
   | "ambiguous_sku"
   | "duplicate_sku";
@@ -132,11 +155,13 @@ export type ReviewReason =
   | "large_increase"
   | "large_decrease"
   | "no_current_price"
-  | "sale_price_not_below_new_price";
+  | "sale_price_not_below_new_price"
+  | "sale_price_below_cost";
 
 export const REASON_LABELS: Record<BlockedReason | ReviewReason, string> = {
   missing_sku: "No SKU on the row",
   missing_cost: "No usable cost on the row",
+  cost_out_of_range: "Cost is too large to be a unit cost",
   unmatched_sku: "SKU not found in this store",
   ambiguous_sku: "SKU matches more than one listing in this store",
   duplicate_sku: "SKU appears more than once in the sheet",
@@ -144,6 +169,7 @@ export const REASON_LABELS: Record<BlockedReason | ReviewReason, string> = {
   large_decrease: "Decrease above the review threshold",
   no_current_price: "Listing has no current price to compare with",
   sale_price_not_below_new_price: "Existing sale price would not be below the new price",
+  sale_price_below_cost: "Existing sale price is below the new cost",
 };
 
 /** One sheet row after the store's catalogue has been consulted. */
@@ -227,6 +253,7 @@ export function proposeItems(
     if (!key) return { ...base, reason: "missing_sku" };
     if ((occurrences.get(key) ?? 0) > 1) return { ...base, reason: "duplicate_sku" };
     if (!positive(row.cost)) return { ...base, reason: "missing_cost" };
+    if (row.cost > MAX_COST) return { ...base, cost: null, reason: "cost_out_of_range" };
     if (row.matches.length === 0) return { ...base, reason: "unmatched_sku" };
     if (row.matches.length > 1) return { ...base, reason: "ambiguous_sku" };
 
@@ -243,6 +270,11 @@ export function proposeItems(
     }
     if (positive(base.currentSalePrice) && toCents(base.currentSalePrice) >= toCents(proposed)) {
       return { ...priced, status: "needs_review", reason: "sale_price_not_below_new_price" };
+    }
+    if (positive(base.currentSalePrice) && toCents(base.currentSalePrice) < toCents(row.cost)) {
+      // The regular price is not what the customer pays while a sale price
+      // stands, and this one is now under cost.
+      return { ...priced, status: "needs_review", reason: "sale_price_below_cost" };
     }
     if (change != null && change > settings.reviewThresholdPct) {
       return { ...priced, status: "needs_review", reason: "large_increase" };

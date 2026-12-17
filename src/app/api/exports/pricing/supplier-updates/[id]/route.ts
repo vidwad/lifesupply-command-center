@@ -7,6 +7,7 @@
  * may need the stored list out precisely because the flag was tripped.
  */
 import { PERMISSIONS } from "@/lib/permissions";
+import { writeAudit } from "@/server/audit";
 import { requirePermission } from "@/server/permissions";
 import { csvResponse, toCsv } from "@/server/services/exports/csv";
 import {
@@ -19,22 +20,41 @@ export const runtime = "nodejs";
 
 const money = (value: unknown): string => (value == null ? "" : Number(value).toFixed(2));
 
+/**
+ * The SKU and the name come from the supplier's sheet. A cell that starts
+ * with =, +, - or @ is run as a formula when the export is opened in a
+ * spreadsheet, so those are written with a leading apostrophe, which a
+ * spreadsheet shows as plain text.
+ */
+const plainText = (value: string | null): string => {
+  const text = value ?? "";
+  return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+};
+
 export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ): Promise<Response> {
-  await requirePermission(PERMISSIONS.PRICING_EXPORT);
+  const user = await requirePermission(PERMISSIONS.PRICING_EXPORT);
   const { id } = await params;
   const detail = await getSupplierPriceUpdate(id);
   if (!detail) return Response.json({ error: "Not found" }, { status: 404 });
   const items = await exportSupplierPriceUpdateItems(id);
+  // The export carries supplier costs, so who took it out is recorded.
+  await writeAudit({
+    actorUserId: user.id,
+    action: "pricing.supplier_update_exported",
+    entityType: "SupplierPriceUpdate",
+    entityId: id,
+    afterData: { lines: items.length },
+  });
 
   const body = toCsv({
     headers: [
       { key: "sheet_row", label: "sheet_row", get: (r: (typeof items)[number]) => r.uploadRow },
-      { key: "sku", label: "sku", get: (r) => r.sku },
-      { key: "matched_sku", label: "matched_sku", get: (r) => r.matchedSku ?? "" },
-      { key: "product_name", label: "product_name", get: (r) => r.productName ?? "" },
+      { key: "sku", label: "sku", get: (r) => plainText(r.sku) },
+      { key: "matched_sku", label: "matched_sku", get: (r) => plainText(r.matchedSku) },
+      { key: "product_name", label: "product_name", get: (r) => plainText(r.productName) },
       { key: "cost", label: "cost", get: (r) => money(r.costPrice) },
       { key: "current_price", label: "current_price", get: (r) => money(r.currentRegularPrice) },
       {

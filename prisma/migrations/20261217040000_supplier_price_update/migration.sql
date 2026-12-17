@@ -6,9 +6,13 @@
 -- blocked or waits for review. These rows are a proposal for review; nothing
 -- in this migration or this stage writes a price to a store.
 --
--- Two new tables and two new enum types only. No existing table is altered
--- beyond the foreign keys the new tables hold, so there is no rewrite and no
--- lock on a table in use. docs/46_SUPPLIER_PRICE_UPDATE.md.
+-- Two new tables and two new enum types only. No existing table is rewritten.
+-- Each foreign key the new tables hold takes a brief SHARE ROW EXCLUSIVE lock
+-- on the table it points at (stores, suppliers, users, products,
+-- product_variants) while the constraint is added; the new tables are empty,
+-- so there is nothing to validate and the lock is held for an instant, but it
+-- does queue behind a long-running statement on those tables. Deploy outside
+-- a sync. docs/46_SUPPLIER_PRICE_UPDATE.md.
 
 -- CreateEnum
 CREATE TYPE "SupplierPriceUpdateStatus" AS ENUM ('draft', 'approved', 'cancelled');
@@ -69,6 +73,9 @@ CREATE INDEX "supplier_price_updates_status_idx" ON "supplier_price_updates"("st
 
 -- CreateIndex
 CREATE INDEX "supplier_price_update_items_supplierPriceUpdateId_status_up_idx" ON "supplier_price_update_items"("supplierPriceUpdateId", "status", "uploadRow");
+
+-- CreateIndex
+CREATE INDEX "supplier_price_update_items_supplierPriceUpdateId_uploadRow_idx" ON "supplier_price_update_items"("supplierPriceUpdateId", "uploadRow");
 
 -- CreateIndex
 CREATE INDEX "supplier_price_update_items_productVariantId_idx" ON "supplier_price_update_items"("productVariantId");

@@ -3013,6 +3013,7 @@ model SupplierPriceUpdateItem {
   decidedBy      User?               @relation("SupplierPriceUpdateItemDecider", fields: [decidedById], references: [id], onDelete: SetNull)
 
   @@index([supplierPriceUpdateId, status, uploadRow])
+  @@index([supplierPriceUpdateId, uploadRow])
   @@index([productVariantId])
   @@map("supplier_price_update_items")
 }

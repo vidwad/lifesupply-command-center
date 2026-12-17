@@ -7,7 +7,8 @@
  * lines that need a person, leaves out what should not change, and approves.
  *
  * READ AND INTERNAL WRITES ONLY. This module creates and updates
- * SupplierPriceUpdate rows. It contacts no store and no supplier, imports no
+ * SupplierPriceUpdate rows and writes audit entries. It contacts no store and
+ * no supplier, imports no
  * BigCommerce client, and names neither write-back flag: approving a
  * draft here records a decision and changes no price anywhere. Sending
  * approved prices to a store is a later stage behind its own switch.
@@ -160,7 +161,10 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
     if (!supplier) throw new PricingValidationError("The chosen supplier no longer exists.");
   }
 
-  const built: BuiltUpdate[] = [];
+  // Every store's proposal is worked out before anything is stored, and all
+  // the drafts go in under one transaction: a failure on the second store
+  // must not leave the first one's draft behind for a retry to duplicate.
+  const proposals: { target: StoreTarget; items: ProposedItem[]; summary: ProposalSummary }[] = [];
   for (const target of args.targets) {
     const catalogue = await loadStoreCatalogue(target.storeId);
     const items = proposeItems(matchRows(args.sheet.rows, catalogue), {
@@ -168,11 +172,14 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
       rounding: args.rounding,
       reviewThresholdPct: args.reviewThresholdPct,
     });
-    const summary = summariseProposal(items);
+    proposals.push({ target, items, summary: summariseProposal(items) });
+  }
 
-    const update = await prisma.$transaction(
-      async (tx) => {
-        const created = await tx.supplierPriceUpdate.create({
+  const built = await prisma.$transaction(
+    async (tx) => {
+      const created: BuiltUpdate[] = [];
+      for (const { target, items, summary } of proposals) {
+        const update = await tx.supplierPriceUpdate.create({
           data: {
             storeId: target.storeId,
             supplierId: args.supplierId,
@@ -192,31 +199,34 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
         });
         for (let start = 0; start < items.length; start += INSERT_CHUNK) {
           await tx.supplierPriceUpdateItem.createMany({
-            data: items.slice(start, start + INSERT_CHUNK).map((item) => itemRow(created.id, item)),
+            data: items.slice(start, start + INSERT_CHUNK).map((item) => itemRow(update.id, item)),
           });
         }
-        return created;
-      },
-      { maxWait: 10_000, timeout: 120_000 },
-    );
+        created.push({ id: update.id, storeId: target.storeId, summary });
+      }
+      return created;
+    },
+    { maxWait: 10_000, timeout: 180_000 },
+  );
 
+  for (const update of built) {
+    const target = args.targets.find((candidate) => candidate.storeId === update.storeId);
     await writeAudit({
       actorUserId: args.actorUserId,
       action: "pricing.supplier_update_created",
       entityType: "SupplierPriceUpdate",
       entityId: update.id,
       afterData: {
-        storeId: target.storeId,
+        storeId: update.storeId,
         supplierId: args.supplierId,
         fileName: args.fileName,
-        multiplier: target.multiplier,
+        multiplier: target?.multiplier ?? null,
         rounding: args.rounding,
         reviewThresholdPct: args.reviewThresholdPct,
         columns: args.sheet.columns,
-        ...summary,
+        ...update.summary,
       },
     });
-    built.push({ id: update.id, storeId: target.storeId, summary });
   }
   return built;
 }
@@ -248,21 +258,17 @@ export async function getSupplierPriceUpdate(id: string) {
   });
   if (!update) return null;
 
-  const [byStatus, byReason] = await Promise.all([
-    prisma.supplierPriceUpdateItem.groupBy({
-      by: ["status"],
-      where: { supplierPriceUpdateId: id },
-      _count: { _all: true },
-    }),
-    prisma.supplierPriceUpdateItem.groupBy({
-      by: ["status", "reason"],
-      where: { supplierPriceUpdateId: id, reason: { not: null } },
-      _count: { _all: true },
-    }),
-  ]);
+  // One grouped read, not two side by side: the production database has a
+  // tenth of a CPU and concurrent queries only slow each other (docs/44).
+  const grouped = await prisma.supplierPriceUpdateItem.groupBy({
+    by: ["status", "reason"],
+    where: { supplierPriceUpdateId: id },
+    _count: { _all: true },
+  });
   const counts: StatusCounts = { ready: 0, needs_review: 0, unchanged: 0, blocked: 0, excluded: 0 };
-  for (const row of byStatus) counts[row.status] = row._count._all;
-  const reasons = byReason
+  for (const row of grouped) counts[row.status] += row._count._all;
+  const reasons = grouped
+    .filter((row) => row.reason != null)
     .filter((row) => row.status === "blocked" || row.status === "needs_review")
     .map((row) => ({ status: row.status, reason: row.reason ?? "", count: row._count._all }))
     .sort((a, b) => b.count - a.count);
@@ -290,15 +296,13 @@ export async function listSupplierPriceUpdateItems(args: {
     ...(args.reason ? { reason: args.reason } : {}),
   };
   const page = Number.isInteger(args.page) && args.page > 0 ? args.page : 1;
-  const [items, matching] = await Promise.all([
-    prisma.supplierPriceUpdateItem.findMany({
-      where,
-      orderBy: [{ uploadRow: "asc" }, { id: "asc" }],
-      skip: (page - 1) * ITEMS_PAGE_SIZE,
-      take: ITEMS_PAGE_SIZE,
-    }),
-    prisma.supplierPriceUpdateItem.count({ where }),
-  ]);
+  const items = await prisma.supplierPriceUpdateItem.findMany({
+    where,
+    orderBy: [{ uploadRow: "asc" }, { id: "asc" }],
+    skip: (page - 1) * ITEMS_PAGE_SIZE,
+    take: ITEMS_PAGE_SIZE,
+  });
+  const matching = await prisma.supplierPriceUpdateItem.count({ where });
   return { items, matching, page, pages: Math.max(1, Math.ceil(matching / ITEMS_PAGE_SIZE)) };
 }
 
@@ -319,15 +323,27 @@ const DECISION_FROM: Record<ItemDecision, readonly ItemStatus[]> = {
   restore: ["excluded"],
 };
 
-async function requireDraft(updateId: string) {
-  const update = await prisma.supplierPriceUpdate.findUnique({ where: { id: updateId } });
+/**
+ * Takes the update's row lock inside a transaction and confirms it is still a
+ * draft. Written as a guarded update, which locks the row until the
+ * transaction ends: an approval, a cancellation and a line decision on the
+ * same update then run one after another, never interleaved, so a line can
+ * never change under an approval that has already been recorded.
+ */
+async function lockDraft(tx: Prisma.TransactionClient, updateId: string): Promise<void> {
+  const locked = await tx.supplierPriceUpdate.updateMany({
+    where: { id: updateId, status: "draft" },
+    data: { updatedAt: new Date() },
+  });
+  if (locked.count === 1) return;
+  const update = await tx.supplierPriceUpdate.findUnique({
+    where: { id: updateId },
+    select: { status: true },
+  });
   if (!update) throw new PricingValidationError("That price update no longer exists.");
-  if (update.status !== "draft") {
-    throw new PricingValidationError(
-      `This price update is ${update.status}; its lines can only be changed while it is a draft.`,
-    );
-  }
-  return update;
+  throw new PricingValidationError(
+    `This price update is ${update.status}; its lines can only be changed while it is a draft.`,
+  );
 }
 
 /**
@@ -347,7 +363,6 @@ export async function decideSupplierPriceUpdateItems(args: {
   reason?: string | null;
 }): Promise<number> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
-  await requireDraft(args.updateId);
   const ids = [...new Set(args.itemIds ?? [])].filter(Boolean);
   if (ids.length === 0 && !args.reason) {
     throw new PricingValidationError("Choose at least one line.");
@@ -359,42 +374,43 @@ export async function decideSupplierPriceUpdateItems(args: {
   };
   const stamp = { decidedById: args.actorUserId, decidedAt: new Date() };
 
-  let changed = 0;
-  if (args.decision === "include") {
-    changed = (
-      await prisma.supplierPriceUpdateItem.updateMany({
-        where: scope,
-        data: { status: "ready", ...stamp },
-      })
-    ).count;
-  } else if (args.decision === "exclude") {
-    changed = (
-      await prisma.supplierPriceUpdateItem.updateMany({
-        where: scope,
-        data: { status: "excluded", ...stamp },
-      })
-    ).count;
-  } else if (ids.length === 0) {
-    // Restoring by reason: every such line carries that reason, so all wait.
-    changed = (
-      await prisma.supplierPriceUpdateItem.updateMany({
-        where: scope,
-        data: { status: "needs_review", ...stamp },
-      })
-    ).count;
-  } else {
-    const [waiting, ready] = await prisma.$transaction([
-      prisma.supplierPriceUpdateItem.updateMany({
-        where: { ...scope, reason: { not: null } },
-        data: { status: "needs_review", ...stamp },
-      }),
-      prisma.supplierPriceUpdateItem.updateMany({
-        where: { ...scope, reason: null },
-        data: { status: "ready", ...stamp },
-      }),
-    ]);
-    changed = waiting.count + ready.count;
-  }
+  const changed = await prisma.$transaction(async (tx) => {
+    await lockDraft(tx, args.updateId);
+    if (args.decision === "include") {
+      return (
+        await tx.supplierPriceUpdateItem.updateMany({
+          where: scope,
+          data: { status: "ready", ...stamp },
+        })
+      ).count;
+    }
+    if (args.decision === "exclude") {
+      return (
+        await tx.supplierPriceUpdateItem.updateMany({
+          where: scope,
+          data: { status: "excluded", ...stamp },
+        })
+      ).count;
+    }
+    if (ids.length === 0) {
+      // Restoring by reason: every such line carries that reason, so all wait.
+      return (
+        await tx.supplierPriceUpdateItem.updateMany({
+          where: scope,
+          data: { status: "needs_review", ...stamp },
+        })
+      ).count;
+    }
+    const waiting = await tx.supplierPriceUpdateItem.updateMany({
+      where: { ...scope, reason: { not: null } },
+      data: { status: "needs_review", ...stamp },
+    });
+    const ready = await tx.supplierPriceUpdateItem.updateMany({
+      where: { ...scope, reason: null },
+      data: { status: "ready", ...stamp },
+    });
+    return waiting.count + ready.count;
+  });
 
   if (changed > 0) {
     await writeAudit({
@@ -417,41 +433,52 @@ export async function decideSupplierPriceUpdateItems(args: {
  * Records the approval of a draft. Covers the lines that are ready at that
  * moment; lines still waiting for review, blocked or excluded are not part of
  * it. Changes no price: there is nothing in this stage that could.
+ *
+ * The status changes first, under the row lock, and the lines are counted
+ * inside the same transaction, so the figure recorded is the figure approved
+ * and no decision can land in between.
  */
 export async function approveSupplierPriceUpdate(args: {
   actorUserId: string;
   updateId: string;
 }): Promise<{ ready: number; waiting: number }> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
-  const update = await requireDraft(args.updateId);
-  const [ready, waiting] = await Promise.all([
-    prisma.supplierPriceUpdateItem.count({
-      where: { supplierPriceUpdateId: update.id, status: "ready" },
-    }),
-    prisma.supplierPriceUpdateItem.count({
-      where: { supplierPriceUpdateId: update.id, status: "needs_review" },
-    }),
-  ]);
-  if (ready === 0) {
-    throw new PricingValidationError("There are no ready lines to approve.");
-  }
-  // Guarded on the status it was read in, so two approvals cannot both land.
-  const result = await prisma.supplierPriceUpdate.updateMany({
-    where: { id: update.id, status: "draft" },
-    data: { status: "approved", approvedById: args.actorUserId, approvedAt: new Date() },
+  const result = await prisma.$transaction(async (tx) => {
+    const approved = await tx.supplierPriceUpdate.updateMany({
+      where: { id: args.updateId, status: "draft" },
+      data: { status: "approved", approvedById: args.actorUserId, approvedAt: new Date() },
+    });
+    if (approved.count !== 1) {
+      const update = await tx.supplierPriceUpdate.findUnique({
+        where: { id: args.updateId },
+        select: { status: true },
+      });
+      if (!update) throw new PricingValidationError("That price update no longer exists.");
+      throw new PricingValidationError(
+        `This price update is ${update.status}; only a draft can be approved.`,
+      );
+    }
+    const ready = await tx.supplierPriceUpdateItem.count({
+      where: { supplierPriceUpdateId: args.updateId, status: "ready" },
+    });
+    const waiting = await tx.supplierPriceUpdateItem.count({
+      where: { supplierPriceUpdateId: args.updateId, status: "needs_review" },
+    });
+    // Thrown inside the transaction, so the status change above is undone.
+    if (ready === 0) {
+      throw new PricingValidationError("There are no ready lines to approve.");
+    }
+    return { ready, waiting };
   });
-  if (result.count !== 1) {
-    throw new PricingValidationError("This price update was changed by someone else. Reload it.");
-  }
   await writeAudit({
     actorUserId: args.actorUserId,
     action: "pricing.supplier_update_approved",
     entityType: "SupplierPriceUpdate",
-    entityId: update.id,
+    entityId: args.updateId,
     beforeData: { status: "draft" },
-    afterData: { status: "approved", readyLines: ready, linesLeftWaiting: waiting },
+    afterData: { status: "approved", readyLines: result.ready, linesLeftWaiting: result.waiting },
   });
-  return { ready, waiting };
+  return result;
 }
 
 export async function cancelSupplierPriceUpdate(args: {

@@ -62,8 +62,8 @@ export function SupplierPriceUpdateUploadForm({
         <Label htmlFor="file">Supplier price sheet</Label>
         <Input id="file" name="file" type="file" accept=".xlsx,.csv,text/csv" required />
         <p className="text-xs text-muted-foreground">
-          An Excel workbook (.xlsx, up to 3 MB) or a CSV (up to 8 MB). It needs one column with the
-          SKU and one with your cost. Titles above the headings are fine.
+          An Excel workbook (.xlsx, up to 1.5 MB) or a CSV (up to 5 MB). It needs one column with
+          the SKU and one with your cost. Titles above the headings are fine.
         </p>
       </div>
 

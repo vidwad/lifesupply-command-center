@@ -19,7 +19,10 @@ import {
   parseReviewThreshold,
   parseRoundingMode,
 } from "@/server/services/pricing/supplier-price-update/cost-plus";
-import { loadSheetGrid } from "@/server/services/pricing/supplier-price-update/load-sheet";
+import {
+  loadSheetGrid,
+  withSheetSlot,
+} from "@/server/services/pricing/supplier-price-update/load-sheet";
 import {
   PriceSheetError,
   readPriceSheet,
@@ -79,24 +82,27 @@ export async function createSupplierPriceUpdateAction(
     if (!(file instanceof File) || file.size === 0) {
       throw new PricingValidationError("Choose the supplier's price sheet to upload.");
     }
-    const grid = await loadSheetGrid({
-      fileName: file.name,
-      bytes: await file.arrayBuffer(),
-      sheetName: text(formData, "sheetName") || null,
-    });
-    const sheet = readPriceSheet(grid, {
-      skuColumn: text(formData, "skuColumn") || null,
-      costColumn: text(formData, "costColumn") || null,
-    });
+    const bytes = await file.arrayBuffer();
+    const built = await withSheetSlot(async () => {
+      const grid = await loadSheetGrid({
+        fileName: file.name,
+        bytes,
+        sheetName: text(formData, "sheetName") || null,
+      });
+      const sheet = readPriceSheet(grid, {
+        skuColumn: text(formData, "skuColumn") || null,
+        costColumn: text(formData, "costColumn") || null,
+      });
 
-    const built = await buildSupplierPriceUpdates({
-      actorUserId: user.id,
-      fileName: file.name,
-      sheet,
-      supplierId: text(formData, "supplierId") || null,
-      targets,
-      rounding,
-      reviewThresholdPct,
+      return buildSupplierPriceUpdates({
+        actorUserId: user.id,
+        fileName: file.name,
+        sheet,
+        supplierId: text(formData, "supplierId") || null,
+        targets,
+        rounding,
+        reviewThresholdPct,
+      });
     });
     destination = built.length === 1 ? `${BASE}/${built[0]!.id}` : BASE;
   } catch (error) {

@@ -2,7 +2,8 @@
  * Supplier price update: the arithmetic, the sheet reader, the review rules,
  * and the source-level guarantees that this stage cannot reach a store.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join } from "node:path";
 
 import ExcelJS from "exceljs";
@@ -20,7 +21,7 @@ import {
   type CatalogueMatch,
   type MatchedRow,
 } from "./cost-plus";
-import { loadSheetGrid } from "./load-sheet";
+import { loadSheetGrid, streamWorkbook, withSheetSlot } from "./load-sheet";
 import { parseMoney, PriceSheetError, readPriceSheet } from "./price-sheet";
 
 const settings = { multiplier: 1.6, rounding: "cent" as const, reviewThresholdPct: 25 };
@@ -67,7 +68,7 @@ describe("parseMultiplier", () => {
   });
 
   it("refuses an empty, unreadable, oversized or over-precise value", () => {
-    for (const value of ["", "abc", "1.6x", "11", "1200%", "1.6005"]) {
+    for (const value of ["", "abc", "1.6x", "11", "1200%", "1.6005", "0x2", "2e0", "1,6", "+1.6"]) {
       expect(() => parseMultiplier(value), value).toThrow(CostPlusInputError);
     }
   });
@@ -84,8 +85,13 @@ describe("parseRoundingMode and parseReviewThreshold", () => {
   it("defaults the threshold and bounds it", () => {
     expect(parseReviewThreshold("")).toBe(25);
     expect(parseReviewThreshold("40%")).toBe(40);
+    expect(parseReviewThreshold("95")).toBe(95);
     expect(() => parseReviewThreshold("0")).toThrow(CostPlusInputError);
     expect(() => parseReviewThreshold("abc")).toThrow(CostPlusInputError);
+    // At 100 or more a decrease could never be held, however deep.
+    expect(() => parseReviewThreshold("96")).toThrow(CostPlusInputError);
+    expect(() => parseReviewThreshold("500")).toThrow(CostPlusInputError);
+    expect(() => parseReviewThreshold("1e1")).toThrow(CostPlusInputError);
   });
 });
 
@@ -128,6 +134,12 @@ describe("changePct", () => {
     expect(changePct(20, 16)).toBe(-20);
     expect(changePct(null, 16)).toBeNull();
     expect(changePct(0, 16)).toBeNull();
+  });
+
+  it("stays within what the column can store, however small the current price", () => {
+    // A listing at a one-cent placeholder against a four-figure cost.
+    expect(changePct(0.01, 1600)).toBe(999999.99);
+    expect(changePct(0.01, 99999999)).toBe(999999.99);
   });
 });
 
@@ -231,10 +243,51 @@ describe("proposeItems", () => {
         for (const cost of costs) {
           const price = costPlusPrice(cost, multiplier, rounding);
           expect(price, `${cost} x ${multiplier} ${rounding}`).not.toBeNull();
-          expect(price!).toBeGreaterThanOrEqual(cost);
+          expect(Math.round(price! * 100)).toBeGreaterThan(Math.round(cost * 100));
         }
       }
     }
+  });
+});
+
+describe("proposeItems, lines a careful owner would want stopped", () => {
+  it("blocks a cost too large to be a unit cost, such as a barcode in the cost column", () => {
+    const [barcode, edge] = proposeItems(
+      [row({ line: 2, sku: "A", cost: 51119882803 }), row({ line: 3, sku: "B", cost: 100000 })],
+      settings,
+    );
+    expect(barcode).toMatchObject({
+      status: "blocked",
+      reason: "cost_out_of_range",
+      proposedPrice: null,
+      cost: null,
+    });
+    expect(edge?.reason).not.toBe("cost_out_of_range");
+    expect(edge?.proposedPrice).toBe(160000);
+  });
+
+  it("holds a line whose standing sale price is under the new cost", () => {
+    const [item] = proposeItems(
+      [row({ matches: [listing({ regularPrice: 15, salePrice: 9 })] })],
+      settings,
+    );
+    expect(item).toMatchObject({ status: "needs_review", reason: "sale_price_below_cost" });
+  });
+
+  it("prices above cost even at the lowest multiplier and the smallest costs", () => {
+    for (const cost of [0.01, 0.05, 0.49, 0.5]) {
+      const price = costPlusPrice(cost, 1.01, "cent");
+      expect(Math.round(price! * 100), String(cost)).toBeGreaterThan(Math.round(cost * 100));
+    }
+  });
+
+  it("stores a change no wider than the column for a placeholder current price", () => {
+    const [item] = proposeItems(
+      [row({ cost: 1000, matches: [listing({ regularPrice: 0.01 })] })],
+      settings,
+    );
+    expect(item).toMatchObject({ status: "needs_review", reason: "large_increase" });
+    expect(item?.changePct).toBe(999999.99);
   });
 });
 
@@ -271,6 +324,14 @@ describe("parseMoney", () => {
     expect(parseMoney("CAD 12.00")).toBe(12);
     expect(parseMoney(" 7 ")).toBe(7);
     expect(parseMoney("12.350000000000001")).toBeCloseTo(12.35, 10);
+    expect(parseMoney("1,234,567.89")).toBe(1234567.89);
+    expect(parseMoney("(3.00)")).toBe(-3);
+  });
+
+  it("refuses a decimal comma rather than reading it a hundred times too high", () => {
+    for (const value of ["12,50", "1.234,56", "1,23", "12,5000", ",50", "1,,234"]) {
+      expect(parseMoney(value), value).toBeNull();
+    }
   });
 
   it("gives nothing for text that is not an amount", () => {
@@ -295,6 +356,24 @@ describe("readPriceSheet", () => {
     expect(result.rows).toEqual([
       { line: 5, sku: "A-1", productName: "Gauze", cost: 2.5, costText: null },
       { line: 6, sku: "A-2", productName: "Tape", cost: 3, costText: null },
+    ]);
+  });
+
+  it("reads a catalogue with a disclaimer, ITEMNO and ITEM, and a formatting row of zeros", () => {
+    const result = readPriceSheet([
+      ["DISCLAIMER : This document is strictly confidential"],
+      ["MANUFACTURER", "CATEGORY", "ITEMNO", "ITEM", "UPC", "SRP", "Price", "HEAVYFEE", "TAXABLE"],
+      ["FormatRow", "", "", "", "", "0", "0", "0"],
+      ["Maker", "Respiratory", "AB 100", "EA/1 RESUSCITATOR", "", "", "165.77", "0.00", "YES"],
+      ["Maker", "Wound", "AB 200", "BX/30 SPONGE", "051119882803", "12.00", "21.67", "0.00", "YES"],
+    ]);
+    expect(result.headerLine).toBe(2);
+    // The cost is "Price", not the suggested retail price beside it, and the
+    // description is ITEM, which is not mistaken for the SKU.
+    expect(result.columns).toEqual({ sku: "ITEMNO", cost: "Price", name: "ITEM" });
+    expect(result.rows).toEqual([
+      { line: 4, sku: "AB 100", productName: "EA/1 RESUSCITATOR", cost: 165.77, costText: null },
+      { line: 5, sku: "AB 200", productName: "BX/30 SPONGE", cost: 21.67, costText: null },
     ]);
   });
 
@@ -397,6 +476,98 @@ describe("loadSheetGrid", () => {
     ).rejects.toThrow(/"Notes", "Prices"/);
   });
 
+  /**
+   * The same workbook with its parts in the order Excel writes them: the part
+   * naming the worksheets first. The library used to write the fixture puts
+   * it last, which is the order the stream cannot read.
+   */
+  async function inExcelOrder(buffer: ArrayBuffer): Promise<ArrayBuffer> {
+    type Zip = {
+      files: Record<string, { dir: boolean; async(type: "uint8array"): Promise<Uint8Array> }>;
+      file(name: string, data: Uint8Array): void;
+      generateAsync(options: { type: "uint8array" }): Promise<Uint8Array>;
+    };
+    const JSZip = createRequire(createRequire(import.meta.url).resolve("exceljs"))("jszip") as {
+      new (): Zip;
+      loadAsync(data: ArrayBuffer): Promise<Zip>;
+    };
+    const source = await JSZip.loadAsync(buffer);
+    const names = Object.keys(source.files).filter((name) => !source.files[name]!.dir);
+    const rank = (name: string) =>
+      name === "xl/_rels/workbook.xml.rels"
+        ? 0
+        : name === "xl/workbook.xml"
+          ? 1
+          : name === "xl/sharedStrings.xml"
+            ? 2
+            : name.startsWith("xl/worksheets/")
+              ? 4
+              : 3;
+    const target = new JSZip();
+    for (const name of [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))) {
+      target.file(name, await source.files[name]!.async("uint8array"));
+    }
+    const out = await target.generateAsync({ type: "uint8array" });
+    return out.slice().buffer as ArrayBuffer;
+  }
+
+  async function priceWorkbook(): Promise<ArrayBuffer> {
+    const workbook = new ExcelJS.Workbook();
+    const hidden = workbook.addWorksheet("Hidden first");
+    hidden.state = "hidden";
+    hidden.addRow(["SKU", "Cost"]);
+    hidden.addRow(["WRONG", 1]);
+    const sheet = workbook.addWorksheet("Catalog");
+    sheet.addRow(["DISCLAIMER"]);
+    sheet.addRow(["ITEMNO", "ITEM", "Price"]);
+    sheet.addRow([]);
+    sheet.addRow(["AB 100", "EA/1 RESUSCITATOR", "165.77"]);
+    sheet.addRow([20045, "BX/30 SPONGE", 21.67]);
+    const buffer = await workbook.xlsx.writeBuffer();
+    return new Uint8Array(buffer as ArrayBuffer).slice().buffer as ArrayBuffer;
+  }
+
+  it("streams a workbook laid out as Excel writes it, skipping a hidden first sheet", async () => {
+    const bytes = await inExcelOrder(await priceWorkbook());
+    const streamed = await streamWorkbook(bytes, null);
+    expect(streamed, "the streaming path must take this workbook").not.toBeNull();
+    const read = readPriceSheet(streamed!);
+    expect(read.headerLine).toBe(2);
+    expect(read.rows).toEqual([
+      { line: 4, sku: "AB 100", productName: "EA/1 RESUSCITATOR", cost: 165.77, costText: null },
+      { line: 5, sku: "20045", productName: "BX/30 SPONGE", cost: 21.67, costText: null },
+    ]);
+    // By name, in any case, including the hidden one when asked for outright.
+    const named = await streamWorkbook(bytes, "hidden first");
+    expect(readPriceSheet(named!).rows[0]).toMatchObject({ sku: "WRONG", cost: 1 });
+    await expect(streamWorkbook(bytes, "missing")).rejects.toThrow(/"Hidden first", "Catalog"/);
+    // The whole pipeline gives the same answer as the stream alone.
+    expect(await loadSheetGrid({ fileName: "list.xlsx", bytes })).toEqual(streamed);
+  });
+
+  it("falls back to reading whole when the stream cannot name the sheets, with the same result", async () => {
+    const bytes = await priceWorkbook();
+    expect(await streamWorkbook(bytes, null)).toBeNull();
+    const grid = await loadSheetGrid({ fileName: "list.xlsx", bytes });
+    expect(readPriceSheet(grid).rows.map((line) => line.sku)).toEqual(["AB 100", "20045"]);
+    expect(grid).toEqual(await streamWorkbook(await inExcelOrder(bytes), null));
+  });
+
+  it("reads one price sheet at a time", async () => {
+    let release: () => void = () => {};
+    const first = withSheetSlot(
+      () => new Promise<string>((resolve) => (release = () => resolve("done"))),
+    );
+    await expect(withSheetSlot(async () => "second")).rejects.toThrow(/Another price sheet/);
+    release();
+    await expect(first).resolves.toBe("done");
+    // The slot is free again, and is freed by a failure too.
+    await expect(withSheetSlot(async () => Promise.reject(new Error("boom")))).rejects.toThrow(
+      "boom",
+    );
+    await expect(withSheetSlot(async () => "third")).resolves.toBe("third");
+  });
+
   it("refuses an empty file, an unknown type and the old workbook format", async () => {
     await expect(loadSheetGrid({ fileName: "a.csv", bytes: new ArrayBuffer(0) })).rejects.toThrow(
       PriceSheetError,
@@ -414,8 +585,11 @@ describe("loadSheetGrid", () => {
       loadSheetGrid({ fileName: "big.xlsx", bytes: new ArrayBuffer(3_000_001) }),
     ).rejects.toThrow(/Save the price sheet as CSV/);
     await expect(
-      loadSheetGrid({ fileName: "big.csv", bytes: new ArrayBuffer(8_000_001) }),
-    ).rejects.toThrow(/larger than 8 MB/);
+      loadSheetGrid({ fileName: "big.xlsx", bytes: new ArrayBuffer(1_500_001) }),
+    ).rejects.toThrow(/larger than 1\.5 MB/);
+    await expect(
+      loadSheetGrid({ fileName: "big.csv", bytes: new ArrayBuffer(5_000_001) }),
+    ).rejects.toThrow(/larger than 5 MB/);
   });
 });
 
@@ -427,30 +601,52 @@ describe("this stage cannot reach a store", () => {
 
   const SERVICE_DIR = "src/server/services/pricing/supplier-price-update";
   const UI_DIR = "src/app/(dashboard)/products/pricing/supplier-updates";
-  const files = [
-    ...readdirSync(join(ROOT, SERVICE_DIR))
-      .filter((name) => /\.tsx?$/.test(name) && !name.endsWith(".test.ts"))
-      .map((name) => `${SERVICE_DIR}/${name}`),
-    `${UI_DIR}/actions.ts`,
-    `${UI_DIR}/forms.tsx`,
-    `${UI_DIR}/page.tsx`,
-    `${UI_DIR}/new/page.tsx`,
-    `${UI_DIR}/[id]/page.tsx`,
-    "src/app/api/exports/pricing/supplier-updates/[id]/route.ts",
-  ];
+  const EXPORT_DIR = "src/app/api/exports/pricing/supplier-updates";
+
+  // Every source file under the three directories, found by walking them, so
+  // a file added later is read without anyone remembering to list it.
+  function walk(rel: string): string[] {
+    return readdirSync(join(ROOT, rel)).flatMap((name) => {
+      const child = `${rel}/${name}`;
+      if (statSync(join(ROOT, child)).isDirectory()) return walk(child);
+      return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [child] : [];
+    });
+  }
+  const files = [...walk(SERVICE_DIR), ...walk(UI_DIR), ...walk(EXPORT_DIR)];
 
   it("covers the module's files", () => {
     expect(files.length).toBeGreaterThanOrEqual(10);
-    expect(files).toContain(`${SERVICE_DIR}/service.ts`);
+    for (const expected of [
+      `${SERVICE_DIR}/service.ts`,
+      `${SERVICE_DIR}/load-sheet.ts`,
+      `${UI_DIR}/actions.ts`,
+      `${UI_DIR}/[id]/page.tsx`,
+      `${EXPORT_DIR}/[id]/route.ts`,
+    ]) {
+      expect(files).toContain(expected);
+    }
   });
 
   for (const file of files) {
     it(`${file} holds no route to a store, a supplier or the write path`, () => {
       const code = stripComments(read(file));
-      expect(code).not.toMatch(/integrations\/bigcommerce/);
-      expect(code).not.toMatch(/services\/pricing\/writeback["']/);
-      expect(code).not.toMatch(/services\/pricing\/rollback["']/);
+      // The store's client, by any path.
+      // Naming the platform in a query is not a route to it; importing its client is.
+      expect(code).not.toMatch(/from\s+["'][^"']*bigcommerce[^"']*["']/i);
+      expect(code).not.toMatch(/(import|require)\s*\(\s*["'][^"']*bigcommerce/i);
+      // The price write and rollback services, by an alias or a relative path.
+      expect(code).not.toMatch(/\/writeback["']/);
+      expect(code).not.toMatch(/\/rollback["']/);
+      expect(code).not.toMatch(/price-writeback/);
+      // No way out of the process: no request, by any of the usual clients.
       expect(code).not.toMatch(/\bfetch\s*\(/);
+      expect(code).not.toMatch(/\b(axios|undici|got|node-fetch|XMLHttpRequest|WebSocket)\b/);
+      expect(code).not.toMatch(
+        /(from|import|require)\s*\(?\s*["'](node:)?(https?|http2|net|tls|dgram|child_process)["']/,
+      );
+      // No raw SQL: every write is a named Prisma model call, which the test
+      // below can read.
+      expect(code).not.toMatch(/\$(executeRaw|queryRaw|executeRawUnsafe|queryRawUnsafe)/);
       // Built from parts: the pricing canaries allow the write-back flag's
       // name in a fixed list of files, and this one has no business on it.
       const writeFlags = ["PRICING", "EXTERNAL"].map((scope) => `${scope}_WRITEBACKS`);
@@ -462,15 +658,67 @@ describe("this stage cannot reach a store", () => {
     });
   }
 
-  it("writes only its own two tables", () => {
+  it("writes only its own two tables, and the audit log through writeAudit", () => {
+    const WRITE =
+      /\.(create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)\s*\(/;
+    const own = new Set(["supplierPriceUpdate", "supplierPriceUpdateItem"]);
+    let seen = 0;
+    for (const file of files) {
+      const code = stripComments(read(file));
+      // Any object's model write, whatever the Prisma handle is called.
+      for (const match of code.matchAll(
+        /\b\w+\.(\w+)\.(?:create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)\s*\(/g,
+      )) {
+        seen += 1;
+        expect(own.has(match[1] ?? ""), `${file} writes ${match[1]}`).toBe(true);
+      }
+      // Only the service holds database writes at all.
+      if (file !== `${SERVICE_DIR}/service.ts`) {
+        expect(WRITE.test(code), `${file} writes to the database`).toBe(false);
+      }
+    }
+    expect(seen).toBeGreaterThan(5);
+  });
+
+  it("takes the update's row lock before any line changes and before an approval counts", () => {
     const code = stripComments(read(`${SERVICE_DIR}/service.ts`));
-    const writes = [
-      ...code.matchAll(
-        /\b(?:prisma|tx)\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\b/g,
-      ),
-    ].map((match) => match[1]);
-    expect(writes.length).toBeGreaterThan(0);
-    expect(new Set(writes)).toEqual(new Set(["supplierPriceUpdate", "supplierPriceUpdateItem"]));
+    const body = (name: string) => {
+      const start = code.indexOf(`export async function ${name}(`);
+      const next = code.indexOf("\nexport ", start + 1);
+      return code.slice(start, next === -1 ? undefined : next);
+    };
+    const decide = body("decideSupplierPriceUpdateItems");
+    const lock = decide.indexOf("await lockDraft(tx, args.updateId)");
+    expect(lock).toBeGreaterThan(decide.indexOf("prisma.$transaction("));
+    expect(lock).toBeLessThan(decide.indexOf("tx.supplierPriceUpdateItem.updateMany"));
+    // No line write outside the transaction.
+    expect(decide).not.toContain("prisma.supplierPriceUpdateItem.");
+
+    const approve = body("approveSupplierPriceUpdate");
+    const flip = approve.indexOf('where: { id: args.updateId, status: "draft" }');
+    expect(flip).toBeGreaterThan(approve.indexOf("prisma.$transaction("));
+    expect(flip).toBeLessThan(approve.indexOf("tx.supplierPriceUpdateItem.count"));
+    expect(approve).not.toContain("prisma.supplierPriceUpdateItem.");
+
+    const lockDraft = code.slice(code.indexOf("async function lockDraft("));
+    expect(lockDraft).toContain('where: { id: updateId, status: "draft" }');
+  });
+
+  it("stores every store's draft from one upload under one transaction", () => {
+    const code = stripComments(read(`${SERVICE_DIR}/service.ts`));
+    const start = code.indexOf("export async function buildSupplierPriceUpdates(");
+    const build = code.slice(start, code.indexOf("\nexport ", start + 1));
+    expect(build.match(/\$transaction\(/g)).toHaveLength(1);
+    expect(build).not.toMatch(/prisma\.supplierPriceUpdate(Item)?\.create/);
+  });
+
+  it("writes supplier text into the export as plain text and records who took it", () => {
+    const route = stripComments(read(`${EXPORT_DIR}/[id]/route.ts`));
+    for (const column of ["r.sku", "r.matchedSku", "r.productName"]) {
+      expect(route, column).toContain(`plainText(${column})`);
+    }
+    expect(route).toContain("/^[=+\\-@\\t\\r]/");
+    expect(route).toContain('action: "pricing.supplier_update_exported"');
   });
 
   it("checks the feature flag in every mutation and audits it", () => {
@@ -486,6 +734,8 @@ describe("this stage cannot reach a store", () => {
       const next = code.indexOf("\nexport ", start + 1);
       const body = code.slice(start, next === -1 ? undefined : next);
       expect(body, name).toContain("requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE)");
+      // The flag is checked before anything is read or written.
+      expect(body.indexOf("requireFeature("), name).toBeLessThan(body.indexOf("prisma."));
       expect(body, name).toContain("writeAudit(");
     }
   });

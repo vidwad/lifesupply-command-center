@@ -91,12 +91,20 @@ const NAME_ALIASES = [
   "productdescription",
   "description",
   "desc",
+  // Last: a sheet with ITEMNO and ITEM uses the second for the description.
+  "item",
 ];
 
-function findColumn(headers: readonly string[], aliases: readonly string[]): number {
+function findColumn(
+  headers: readonly string[],
+  aliases: readonly string[],
+  exclude: readonly number[] = [],
+): number {
   const normalised = headers.map(normalise);
   for (const alias of aliases) {
-    const index = normalised.indexOf(alias);
+    const index = normalised.findIndex(
+      (header, position) => header === alias && !exclude.includes(position),
+    );
     if (index !== -1) return index;
   }
   return -1;
@@ -107,7 +115,14 @@ function findNamedColumn(headers: readonly string[], name: string): number {
   return headers.findIndex((header) => normalise(header) === wanted);
 }
 
-/** "$1,234.50", "1234.5", "CAD 12.00" and "(3.00)" as numbers; anything else null. */
+/**
+ * "$1,234.50", "1234.5", "CAD 12.00" and "(3.00)" as numbers; anything else null.
+ *
+ * A comma is accepted only as a thousands separator, followed by exactly three
+ * digits. "12,50" and "1.234,56" are decimal commas: read the other way they
+ * would come out a hundred times too high or a thousand times too low, so
+ * they are refused and the line is blocked for a person to look at.
+ */
 export function parseMoney(raw: string | null | undefined): number | null {
   if (raw == null) return null;
   const text = String(raw).trim();
@@ -115,10 +130,9 @@ export function parseMoney(raw: string | null | undefined): number | null {
   const cleaned = text
     .replace(/^(cad|usd|ca\$|us\$)\s*/i, "")
     .replace(/[$\s]/g, "")
-    .replace(/,/g, "")
     .replace(/^\((.+)\)$/, "-$1");
-  if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
-  const value = Number(cleaned);
+  if (!/^-?(\d+|\d{1,3}(,\d{3})+)(\.\d+)?$/.test(cleaned)) return null;
+  const value = Number(cleaned.replace(/,/g, ""));
   return Number.isFinite(value) ? value : null;
 }
 
@@ -160,7 +174,7 @@ export function readPriceSheet(
   }
 
   const headers = (grid[headerIndex] ?? []).map((header) => String(header ?? "").trim());
-  const nameIndex = findColumn(headers, NAME_ALIASES);
+  const nameIndex = findColumn(headers, NAME_ALIASES, [skuIndex, costIndex]);
 
   const rows: SheetRow[] = [];
   for (let index = headerIndex + 1; index < grid.length; index += 1) {
@@ -168,10 +182,11 @@ export function readPriceSheet(
     const sku = cell(row, skuIndex);
     const costText = cell(row, costIndex);
     const name = cell(row, nameIndex);
-    // A fully empty line, or a section heading with neither a SKU nor a cost,
-    // is layout, not a product.
-    if (!sku && !costText) continue;
     const cost = parseMoney(costText);
+    // A line with no SKU and no cost above zero is layout, not a product: an
+    // empty line, a section heading's blank cells, or a formatting row of
+    // zeros that some exports put under the headings.
+    if (!sku && (cost == null || cost <= 0) && (!costText || cost != null)) continue;
     rows.push({
       line: index + 1,
       sku: sku || null,
