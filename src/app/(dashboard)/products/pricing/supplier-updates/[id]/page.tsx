@@ -287,9 +287,11 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                       )} of this store's ${count(meta.storeListings ?? 0)} listings carried it; ${count(
                         meta.listingsWithAnyMarker ?? 0,
                       )} carried any marker.`
-                    : `No, prices only${
-                        update.supplierMarkers ? `. Supplier marker: ${update.supplierMarkers}` : ""
-                      }`}
+                    : `No, prices only. ${
+                        update.supplierMarkers
+                          ? `Supplier marker: ${update.supplierMarkers}`
+                          : "No supplier marker was given or known, so listings the store marks for another supplier were not looked for"
+                      }.`}
                 </dd>
               </div>
               <div>

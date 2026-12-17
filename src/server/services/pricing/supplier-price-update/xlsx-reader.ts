@@ -78,6 +78,9 @@ export const MAX_CELLS_PER_ROW = 16_384;
  */
 export const MAX_SHARED_STRINGS = 400_000;
 
+/** The most text runs one cell or shared string may hold. */
+export const MAX_TEXT_RUNS = 2_000;
+
 const WORKBOOK = "xl/workbook.xml";
 const WORKBOOK_RELS = "xl/_rels/workbook.xml.rels";
 const SHARED_STRINGS = "xl/sharedStrings.xml";
@@ -439,7 +442,9 @@ function textRuns(fragment: string, rawCap: number): string {
     }
   }
   let out = "";
-  for (const run of children(visible, "t")) {
+  // A cell or shared string has a handful of runs; a quarter of a million
+  // empty ones fit in a megabyte and cost far more than that to list.
+  for (const run of children(visible, "t", MAX_TEXT_RUNS)) {
     out += run.body.length > rawCap ? run.body.slice(0, rawCap) : run.body;
     if (out.length >= rawCap) break;
   }
@@ -529,6 +534,26 @@ function eachElement(part: Buffer, name: string, visit: (element: string) => voi
     if (after !== 0x3e && isNameEndByte(after)) throw unusual();
     stray = part.indexOf(looseClose, stray + looseClose.length);
   }
+}
+
+/**
+ * A numeric cell written in scientific notation, as plain digits. Excel
+ * stores 0.07 as 7.0000000000000007E-2: read as written, a cost under ten
+ * cents would not look like an amount and its line would be blocked. Only a
+ * numeric cell comes through here, so "1.5E1" typed as text stays text.
+ * Anything that is not such a number, or is too large or small to write
+ * plainly, is returned unchanged.
+ */
+export function plainNumber(text: string): string {
+  const trimmed = text.trim();
+  if (!/^-?\d+(\.\d+)?[eE][+-]?\d{1,3}$/.test(trimmed)) return text;
+  const value = Number(trimmed);
+  if (!Number.isFinite(value) || Math.abs(value) >= 1e15) return text;
+  if (value !== 0 && Math.abs(value) < 1e-9) return text;
+  // Twelve significant digits is more than any price list carries and drops
+  // the binary noise at the end of 7.0000000000000007E-2.
+  const plain = String(Number(value.toPrecision(12)));
+  return /e/i.test(plain) ? value.toFixed(12).replace(/\.?0+$/, "") : plain;
 }
 
 /** Column index from a cell reference: A1 is 0, AB7 is 27. -1 when there is none. */
@@ -677,7 +702,7 @@ export function readXlsxGrid(
           text = "";
         } else {
           // A number, or a formula's cached string or number.
-          text = decodeXmlText(value.length > rawCap ? value.slice(0, rawCap) : value);
+          text = plainNumber(decodeXmlText(value.length > rawCap ? value.slice(0, rawCap) : value));
         }
       }
       const kept = clip(text);
