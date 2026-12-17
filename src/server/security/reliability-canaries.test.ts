@@ -125,6 +125,7 @@ describe("job safety stays wired", () => {
       "PRODUCT_STUDIO_PUBLISH",
       "PRODUCT_STUDIO_AUTOPILOT",
       "PRICING_WRITEBACKS",
+      "PRICING_SUPPLIER_PRICE_WRITES",
     ]) {
       expect(health, `health must probe ${flag}`).toContain(flag);
     }

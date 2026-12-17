@@ -254,6 +254,11 @@ describe("DP-1 execution-path canaries", () => {
     // DP-6C. Reconciliation READS a live price and never writes one; that it
     // imports no write symbol is asserted in reconciliation-canaries.test.ts.
     join("services", "pricing", "reconciliation-service.ts"),
+    // WIDENED for the supplier price send (docs/46 §5, owner go-ahead
+    // 2026-12-17): the one module that sets a listing's regular price from an
+    // approved supplier price update. Its own guards are in
+    // supplier-price-send/supplier-price-send.test.ts.
+    join("services", "pricing", "supplier-price-send", "send.ts"),
   ];
 
   it("reaches the BigCommerce integration from the write and rollback services only", () => {

@@ -88,6 +88,8 @@ model User {
   supplierPriceUpdatesCreated  SupplierPriceUpdate[]  @relation("SupplierPriceUpdateCreator")
   supplierPriceUpdatesApproved SupplierPriceUpdate[]  @relation("SupplierPriceUpdateApprover")
   supplierPriceUpdateDecisions SupplierPriceUpdateItem[] @relation("SupplierPriceUpdateItemDecider")
+  supplierPriceSends           SupplierPriceSendLog[]    @relation("SupplierPriceSendActor")
+  supplierPriceSendRollbacks   SupplierPriceSendLog[]    @relation("SupplierPriceSendRollbackActor")
   priceRecommendationsApproved PriceRecommendation[] @relation("PriceRecommendationApprover")
   priceRecommendationsRejected PriceRecommendation[] @relation("PriceRecommendationRejecter")
   priceWritebacksWritten      PriceWritebackLog[]    @relation("PriceWritebackWriter")
@@ -2974,6 +2976,9 @@ model SupplierPriceUpdate {
   cancelledAt        DateTime?
   /// Columns read from the sheet, the heading row, and the counts at build time.
   metadata           Json?
+  /// While a batch of this update's prices is being sent to the store, the
+  /// time until which no other batch may start. Stage 2 only.
+  sendLeaseUntil     DateTime?
   createdAt          DateTime                  @default(now())
   updatedAt          DateTime                  @updatedAt
 
@@ -2982,6 +2987,7 @@ model SupplierPriceUpdate {
   createdBy  User?                     @relation("SupplierPriceUpdateCreator", fields: [createdById], references: [id], onDelete: SetNull)
   approvedBy User?                     @relation("SupplierPriceUpdateApprover", fields: [approvedById], references: [id], onDelete: SetNull)
   items      SupplierPriceUpdateItem[]
+  sendLogs   SupplierPriceSendLog[]
 
   @@index([storeId])
   @@index([status])
@@ -3042,12 +3048,19 @@ model SupplierPriceUpdateItem {
   reason                String?
   decidedById           String?
   decidedAt             DateTime?
+  /// Where the line stands with the store, once stage 2 has tried to send
+  /// it; null while nothing has been tried.
+  sendStatus            SupplierPriceSendStatus?
+  /// Why the line was skipped, refused or failed, in the send's own words.
+  sendNote              String?
+  sentAt                DateTime?
   createdAt             DateTime                      @default(now())
 
   update         SupplierPriceUpdate @relation(fields: [supplierPriceUpdateId], references: [id], onDelete: Cascade)
   product        Product?            @relation(fields: [productId], references: [id], onDelete: SetNull)
   productVariant ProductVariant?     @relation(fields: [productVariantId], references: [id], onDelete: SetNull)
   decidedBy      User?               @relation("SupplierPriceUpdateItemDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+  sendLogs       SupplierPriceSendLog[]
 
   @@index([supplierPriceUpdateId, status, uploadRow])
   @@index([supplierPriceUpdateId, uploadRow])
@@ -3068,6 +3081,58 @@ enum SupplierPriceUpdateItemStatus {
   unchanged
   blocked
   excluded
+}
+
+/// One attempt to set a listing's regular price in a store from an approved
+/// supplier price update, or to put the old price back. The row is written
+/// before the request goes out and holds the price the store had, so every
+/// sent line can be rolled back. Rows are never deleted with their update.
+model SupplierPriceSendLog {
+  id                      String                  @id @default(cuid())
+  supplierPriceUpdateId   String
+  supplierPriceUpdateItemId String?
+  storeId                 String
+  /// "product" for a listing without options, "variant" for one of several.
+  scope                   String
+  bigcommerceProductId    String
+  bigcommerceVariantId    String?
+  sku                     String
+  /// The regular price the store showed when the line was read, just before
+  /// the write. For a variant that took its price from its product, that
+  /// product's price.
+  oldPrice                Decimal?                @db.Decimal(12, 2)
+  oldSalePrice            Decimal?                @db.Decimal(12, 2)
+  newPrice                Decimal                 @db.Decimal(12, 2)
+  status                  SupplierPriceSendStatus
+  reason                  String?
+  requestPayload          Json?
+  responseStatus          String?
+  responseBody            Json?
+  actorUserId             String?
+  createdAt               DateTime                @default(now())
+  completedAt             DateTime?
+  rolledBackAt            DateTime?
+  rolledBackById          String?
+  /// Why a rollback of this row was refused, so it is not tried again unasked.
+  rollbackNote            String?
+
+  update       SupplierPriceUpdate      @relation(fields: [supplierPriceUpdateId], references: [id], onDelete: Restrict)
+  item         SupplierPriceUpdateItem? @relation(fields: [supplierPriceUpdateItemId], references: [id], onDelete: SetNull)
+  actor        User?                    @relation("SupplierPriceSendActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  rolledBackBy User?                    @relation("SupplierPriceSendRollbackActor", fields: [rolledBackById], references: [id], onDelete: SetNull)
+
+  @@index([supplierPriceUpdateId, status, createdAt])
+  @@index([supplierPriceUpdateItemId])
+  @@map("supplier_price_send_logs")
+}
+
+enum SupplierPriceSendStatus {
+  queued
+  sent
+  skipped
+  refused
+  failed
+  rolled_back
 }
 
 model ProductCompetitorUrl {

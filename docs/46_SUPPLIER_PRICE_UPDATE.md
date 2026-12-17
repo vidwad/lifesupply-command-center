@@ -1,7 +1,7 @@
 # 46 — Supplier Price Update
 
 **Opened:** December 17, 2026 (UTC), at the product owner's instruction.
-**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2 (sending approved decisions to a store) is not built. No part of this feature changes anything in a store today.
+**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2, first part, built behind a switch that is off and must stay off until the open items in §5.1 are closed (sending approved regular prices to a store, with rollback). Archiving off-list listings and creating new products in a store are not built. While `pricing.supplier_price_writes` is off, no part of this feature changes anything in a store.
 
 ## 1. What the owner asked for
 
@@ -84,7 +84,7 @@ Costs are read strictly. A comma is a thousands separator only when exactly thre
 - It does not follow a listing that changes after the draft is built. If the sync removes a matched variant, the line keeps its status and loses its link; stage 2 must refuse a ready line with no listing.
 - It does not stop the person who uploaded a sheet from approving it, and anyone who may upload may cancel an approved update. Both are the owner's to tighten.
 
-## 5. Stage 2: sending approved prices to a store (not built)
+## 5. Stage 2: sending approved prices to a store (design; see §5.1 for what is built)
 
 Stage 2 would be the first bulk price write the platform makes and the first write of a regular price. Today's rules, enforced by tests, are that exactly one module can change a storefront price, that it writes `sale_price` only, and that it writes one recommendation per button press with no loop, batch or background job. Stage 2 widens all three on purpose, so its design is set out here for the owner before any of it is built.
 
@@ -105,6 +105,64 @@ Open decisions for the owner before stage 2:
 - **Cost in the store.** Whether the supplier's cost is also written to the listing's cost field, which would make margins visible in BigCommerce and in the Command Center's reports.
 - **Batch size and pace** for the first live run, and which store goes first.
 - **Variants.** Listings with options hold prices per variant; the first run should say whether those are included.
+
+### 5.1 Stage 2, first part: sending regular prices (built, switched off, not yet fit to switch on)
+
+The owner asked for stage 2 on December 17, 2026 and decided the open points:
+
+- **Sale prices:** a listing that is on sale in the store is skipped, not written. It stays on the send page for a person. "On sale" here means a sale price on the listing or its product: price lists, customer-group prices and promotions are not read, which matters most for LifeSupply.ca.
+- **Variants:** a variant with its own SKU gets its own price. A product without options is written on the product.
+- **New products:** to be created as hidden drafts from the whole sheet line. Not built yet.
+- **Archive:** hide and make not purchasable, keeping the record. Not built yet.
+- **Cost in the store:** not written. The owner's rule is that an existing listing gets its price and nothing else (§7.6.1).
+
+What is built:
+
+| Piece | Where | What it does |
+|---|---|---|
+| Regular price writer | `src/server/integrations/bigcommerce/regular-price-write.ts` | One request body, one key: `price`. A positive amount in whole cents, or no request. |
+| Listing reader | `src/server/integrations/bigcommerce/listing-read.ts` | GET only: a product's or variant's SKU, price, sale price and base variant. Refuses an answer for another record. |
+| Rules | `src/server/services/pricing/supplier-price-send/rules.ts` | Pure decisions: write, already there, skip or refuse; and the same for putting a price back. |
+| Send service | `.../supplier-price-send/send.ts` | The gates, the lease, the loop, the log, the audit entry. The only importer of the writer. |
+| Read side | `.../supplier-price-send/send-read.ts` | Counts, flags and lists for the page. No route to a store. |
+| Page and actions | `src/app/(dashboard)/products/pricing/supplier-sends/` | "Send prices to the store", reached from an approved update. Separate from the review pages, whose guard tests still forbid them any route to a store. |
+
+Controls, as built:
+
+1. Three flags must be on: `pricing.intelligence`, `pricing.supplier_price_writes` (new, off by default, in the kill-switch set and the health probe) and `external.writebacks`. The switch is the owner's.
+2. The `pricing.writeback_bigcommerce` permission, checked in the action and again in the service. Approving is not enough.
+3. Only an approved update, and only its ready price lines for listings the store has. The listing must belong to the update's store. The approval record for this path is the update's own approval (who and when, on the update, with its audit entry); no separate `Approval` row is created, and each batch's audit entry names the approver it relied on. Whether that is enough is the owner's to say before the first live batch.
+4. Each line is read from the store first. Refused: a live SKU that differs from the one reviewed, or that cannot be compared; a price at or below cost; a listing the store no longer has; a listing with no regular price reviewed or none in the store, because it could not be put back; a product whose answer does not say whether it has a base variant. Skipped: a listing on sale; a live price that is no longer the price reviewed. A store that already shows the target price is marked sent with no write.
+5. A log row with the old price is written before the request. The store's answer must repeat the price sent, or the line is failed and the batch stops. A price the store rejects for one listing (400, 404, 409 or 422) sets that line aside and the batch carries on; it is not tried again. Three such rejections in a row stop the batch and leave those lines to be tried again, because that is more likely the request than the listings. When a write's outcome is unknown (no answer, an error on the store's side, an answer that did not repeat the price), the next batch reads that listing before any new line, and if the price is there it marks that attempt as sent. An attempt the store is known not to have taken is never marked sent, even if someone later sets the same price by hand.
+6. A batch is one press: 10, 50 or 200 lines, at most a minute of new lines, one batch per update at a time (a lease only its holder can release), and it stops at the first answer it does not expect. Before every request that changes a price it reads the flags and the update's status again, so the kill switch or a cancellation stops a batch that is already running. The form needs a ticked confirmation that it changes live prices.
+7. Rollback, per update and in the same batches, also after the update has been cancelled: the old price is put back only where the store still shows the price that was sent. It takes sent attempts and attempts of unknown outcome alike, so a price whose answer was lost can be put back without a send batch having read it first; where the store shows the old price, such an attempt is recorded as never having landed. A rollback the store rejects leaves the row as it was, to be tried again, and three in a row stop the batch. Not put back: a line the store already showed at the new price when it was read (this update did not write it); a price someone has changed since; a listing the store no longer has, or whose SKU has changed since. A listing put on sale after the send still has its regular price put back. Rollback needs the same three flags as sending, so the kill switch stops both: to stop sending and still put prices back, cancel the update and leave the switches on. A variant that took its price from its product is given that price explicitly, so the shopper's price is restored but the variant no longer follows its product.
+8. No scheduler, no background function, no AI. The local catalogue is not edited: the product sync reads the new price.
+
+What BigCommerce's own reference says, read on December 17, 2026, and what it leaves open:
+
+- A product carries `id`, `sku`, `name`, `price`, `sale_price` and `base_variant_id`, and an update answers with `{ data: product }`. `base_variant_id` is the base variant of a product without options and is null for a product with real variants. The code places a line by that: the product when the line's variant is the base variant, the variant when the product has none.
+- A variant's `price` that is null takes the product's price, and its `sale_price` likewise. The code reads both that way.
+- The reference does not say whether an update may carry `price` alone. It lists no required field for either update. The first live batch settles it.
+- Limits are per store and shared by every app on it: 150 requests in 30 seconds on some plans, 450 on others. A 200-line batch can make several hundred requests in a minute, so on a smaller plan it may be answered with 429. The batch then stops and says so; nothing is lost, and the next press carries on. Pacing by the limit headers, and BigCommerce's batch updates (10 products or 50 variants a request), are for the supervised background run.
+
+**Do not switch `pricing.supplier_price_writes` on yet.** A third independent review (of commit `1cc1e9e`) again cleared the merge with the switch off and again refused the switch itself. Open, each reproduced against a mocked store, none reachable while the switch is off:
+
+1. A price of unknown outcome can still be stranded if, before it is read again, the local listing is retired or its variant unlinked by a sync: the line is set aside without the store being read, and its row is relabelled as never having landed.
+2. Three rollback rows the store rejects every time block every row behind them: the batch stops at the third on each press.
+3. The page counts only sent rows as able to be put back and links only from an approved update, so it cannot start a rollback the service supports: a lone lost-answer price, or anything after a cancel.
+4. "Read before anything else" stops being true for a line of unknown outcome once one re-read of it fails: it drops behind the untried lines. Its row can still be put back.
+5. Of a hundred single-clause breakages of the service, twenty-six still pass its tests, among them the scoping of several queries to the line and the update.
+6. Smaller: a store-wide rejection can leave the last two lines of a batch refused for good; one unreadable listing blocks the retry of failed lines behind it; a rollback whose own answer is lost on a row of unknown outcome is recorded as never landed; one stop message misstates an unknown outcome; the action file's exports are not pinned.
+
+These are the next change to this code. Until it is merged and reviewed, the statements below about rollback describe the intent and the common path, not every path.
+
+The owner's decision on the approval record (item 3 above, and the project's rule that a write-back needs an Approval row) is also required before first use: today one person holding the upload, approve and write permissions could do all three.
+
+Review. Two earlier independent reviews. The second, of the fixes to the first, again returned GO for merge with the switch off and NO-GO for turning it on: a price whose answer was lost could still be stranded when more lines were waiting than a batch takes, or when a rollback or a cancellation came before the next send; a rollback the store rejected lost its way back for good; a store that rejected every request would have marked a whole batch refused; an attempt the store was known not to have taken could be marked sent after a manual change; and the service's tests passed with fourteen of twenty-two of its clauses broken one at a time, because the mock database ignored what it was asked. All of those are fixed, and the third review then found the items listed above. The tests now run on an in-memory database that evaluates each query, and of twenty-seven clauses broken one at a time twenty-six fail a test; the one that does not is a filter made redundant by another. The first independent review of this part returned GO for merge with the switch off and NO-GO for turning it on, on four points it reproduced against a mocked store: a write whose answer was lost left a live price with no usable rollback record; cancelling an update made its sent prices impossible to put back; the kill switch and a cancellation did not stop a batch already running; and a listing with no price could be written and then not put back. All four are fixed and each has a test that fails without the fix, along with the lease owner, the stranded open row, the rejected line that blocked the rest, and a base variant left out of an answer.
+
+Before the first live batch: use an update approved after the go-ahead, not one approved when the page still said nothing would be sent; do not merge to `main` or cancel the update while a batch runs (a deploy restarts the web process mid-loop; the next press recovers, but it is better not to); include one product with options and one on sale among the ten lines.
+
+Not verified, and to be said plainly: **no request from this code has reached a real store.** The clients are tested against a mocked `fetch` and the service against a mocked database and store. The first live batch should be ten lines on one store, checked by eye in BigCommerce, then put back and sent again, before anything larger. Whether BigCommerce's answer to a product or variant update carries `price` as these tests assume, how it treats a base variant, and its rate limits under a 200-line batch are all unproven until then. At about two requests and one write a line, a 200-line batch is some hundreds of requests; a catalogue of fifteen thousand lines is about seventy-five presses, which is slow on purpose for the first run and would need a supervised background run later.
 
 ## 6. Verification record
 
@@ -196,7 +254,7 @@ The owner's rule (December 17, 2026): for a SKU being added, all the information
 - **A new product** keeps the headed cells of its sheet line, as written, as an ordered list of heading and value pairs (`sheetDetails`): the columns this reader has a name for and the ones it does not, such as a suggested retail price, a tax marker or a size. The review page shows them under "Everything on the supplier's line", and the export carries them in one column. Whatever later creates the listing is to be built from this record.
 - **What is not kept**, so that this is not read as more than it is: columns past the fortieth; a cell under no heading; anything past the first 200 characters of a cell, cut without a mark, which would shorten a long description (the Best Buy Medical sheet has no such column); and anything past about 1,140 characters on one line, headings included, where the line then ends with a pair saying it was cut (1,200 with that pair). Control characters are removed from every cell and every heading, and half of a character pair left by a cut is dropped.
 - **Limits on one upload, over every store it is for:** 250,000 filled cells and 12 million characters of new products' details. The count is kept while lines are built, so an upload over either limit is refused the moment it passes it, before the rest of its details exist and before anything is stored. A real catalogue of 15,500 lines and eleven columns is about 170,000 cells if every line were new, so a sheet that wide with mostly new products is uploaded one store at a time. The limits bound what one upload costs the web process and the database.
-- **Lines are stored in statements of at most a thousand lines or about ten thousand details pairs**, whichever comes first. The fourth review of this change measured that a statement's cost follows the pairs it carries: a thousand lines of forty pairs in one statement cost about a hundred megabytes that the same lines without details did not, which left a wide, mostly new upload a thin margin on the web service. With statements of 250 such lines the reviewer measured the peak back near what the same upload costs without details.
+- **Lines are stored in statements of at most a thousand lines or about ten thousand details pairs**, whichever comes first. The fourth review of this change measured that a statement's cost follows the pairs it carries: a thousand lines of forty pairs in one statement cost about a hundred megabytes that the same lines without details did not, which left a wide, mostly new upload a thin margin on the web service. With statements of 250 such lines the reviewer measured the peak back near what the same upload costs without details (at a 128 MB heap). The review of the change measured it on the code as merged, locally: the wide upload at the limit peaks at about 300 MB against about 400 MB before at a 256 MB heap, takes about a second longer, and leaves the narrow fifty-thousand-line upload, which it does not change, as the worst case.
 - **The export reads a draft two thousand lines at a time and streams it**, so it never holds a whole draft. Before this, fifty thousand lines read at once could take the web process past its memory, with or without details (measured in review). The same fifty-thousand-line draft now exports in a few seconds with no growth in the process.
 - **Details are built only for a line that becomes a new product**, not for every row of the sheet.
 - **A new SKU is only a new product when the sheet is ticked as the full catalogue.** In a prices-only upload a SKU the store does not have is blocked as not found and keeps no details.

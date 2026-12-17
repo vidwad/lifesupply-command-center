@@ -1,0 +1,281 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+
+import { PageHeader } from "@/components/shell/PageHeader";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PERMISSIONS } from "@/lib/permissions";
+import { requirePermission, userHasPermission } from "@/server/permissions";
+import {
+  BATCH_SIZES,
+  SEND_REASON_LABELS,
+} from "@/server/services/pricing/supplier-price-send/rules";
+import {
+  flagsBlockingSupplierPriceSend,
+  getSupplierPriceSendSummary,
+  listSupplierPriceSendLogs,
+  listSupplierPriceSendProblems,
+} from "@/server/services/pricing/supplier-price-send/send-read";
+import { getSupplierPriceUpdate } from "@/server/services/pricing/supplier-price-update/service";
+
+import { RollbackBatchForm, SendBatchForm } from "../forms";
+
+export const metadata = { title: "Send prices to the store" };
+export const dynamic = "force-dynamic";
+
+type Props = { params: Promise<{ id: string }> };
+
+const REVIEW_BASE = "/products/pricing/supplier-updates";
+
+const money = (value: unknown): string => (value == null ? "—" : `$${Number(value).toFixed(2)}`);
+
+const NOTE_LABELS: Record<string, string> = {
+  ...SEND_REASON_LABELS,
+  no_store_listing: "The listing has no usable link to the store on record",
+  listing_not_found_in_store: "The store no longer has this listing",
+  read_failed: "The store could not be read",
+  write_failed: "The store would not take the price",
+  store_error: "The store had an error, so it is not known whether the price was taken",
+  did_not_land: "An earlier attempt was found not to have reached the store",
+  store_rejected_price: "The store rejected this price for this listing",
+  no_answer_from_store: "The store did not answer, so it is not known whether the price was taken",
+  confirmed_on_retry: "An earlier attempt was found to have landed",
+  store_did_not_confirm_price: "The store did not confirm the price",
+  not_confirmed: "An earlier attempt was never confirmed",
+  already_at_price: "The store already showed this price",
+};
+
+const note = (value: string | null): string => (value ? (NOTE_LABELS[value] ?? value) : "");
+
+export default async function SupplierPriceSendPage({ params }: Props): Promise<React.JSX.Element> {
+  const user = await requirePermission(PERMISSIONS.PRICING_VIEW);
+  const { id } = await params;
+  const detail = await getSupplierPriceUpdate(id);
+  if (!detail) notFound();
+  const update = detail.update;
+  const summary = await getSupplierPriceSendSummary(id);
+  if (!summary) notFound();
+  const flagsOff = await flagsBlockingSupplierPriceSend();
+  const problems = await listSupplierPriceSendProblems(id);
+  const logs = await listSupplierPriceSendLogs(id);
+
+  const canSend = userHasPermission(user, PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
+  const approved = update.status === "approved";
+  const unavailable = flagsOff.length > 0 || !canSend || summary.batchRunning;
+  const sendBlocked = !approved || unavailable;
+  // Prices already sent can be put back after the update is cancelled.
+  const rollbackBlocked = !(approved || update.status === "cancelled") || unavailable;
+
+  const tiles: { label: string; value: number }[] = [
+    { label: "Approved price lines", value: summary.total },
+    { label: "Waiting to be sent", value: summary.waiting },
+    { label: "Sent", value: summary.counts.sent },
+    { label: "Skipped", value: summary.counts.skipped },
+    { label: "Refused", value: summary.counts.refused },
+    { label: "Failed", value: summary.counts.failed },
+    { label: "Put back", value: summary.counts.rolled_back },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={`Send prices to ${update.store.name}`}
+        description="This page changes live regular prices in the store, a batch at a time. Only the regular price of a listing the store already has is written: nothing else on a listing is touched."
+        breadcrumb={
+          <Link
+            href={`${REVIEW_BASE}/${id}`}
+            className="inline-flex items-center gap-1 hover:underline"
+          >
+            <ArrowLeft className="h-3 w-3" /> Back to the reviewed update
+          </Link>
+        }
+        actions={<Badge variant={approved ? "success" : "secondary"}>{update.status}</Badge>}
+      />
+
+      {!approved ? (
+        <Card>
+          <CardContent className="pt-6 text-sm">
+            This update is {update.status}. Only an approved update can be sent to a store.
+            {update.status === "cancelled" && summary.canRollBack > 0
+              ? " Prices it already sent can still be put back below."
+              : ""}
+          </CardContent>
+        </Card>
+      ) : null}
+      {flagsOff.length > 0 ? (
+        <Card>
+          <CardContent className="space-y-1 pt-6 text-sm">
+            <p className="font-medium">Sending prices to a store is switched off.</p>
+            <p className="text-muted-foreground">
+              Off: {flagsOff.join(", ")}. These switches are the owner&apos;s, under Admin, Feature
+              Flags. Nothing on this page can change a price while any of them is off.
+            </p>
+          </CardContent>
+        </Card>
+      ) : null}
+      {!canSend ? (
+        <Card>
+          <CardContent className="pt-6 text-sm">
+            You can see this page, but sending prices needs the permission to write prices to
+            BigCommerce. Approving an update does not grant it.
+          </CardContent>
+        </Card>
+      ) : null}
+      {summary.batchRunning ? (
+        <Card>
+          <CardContent className="pt-6 text-sm">
+            A batch for this update is running. Reload this page in a minute to see its result.
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+        {tiles.map((tile) => (
+          <div key={tile.label} className="rounded-lg border p-3">
+            <div className="text-xs text-muted-foreground">{tile.label}</div>
+            <div className="text-xl font-semibold tabular-nums">
+              {tile.value.toLocaleString("en-CA")}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Send</CardTitle>
+            <CardDescription>
+              Each line is read from the store first. A line is written only when the store&apos;s
+              listing has the SKU that was reviewed and still shows the price that was reviewed. A
+              listing that is on sale is skipped. The batch stops at the first answer from the store
+              it does not expect. Start with a small batch and check those listings in the store
+              before sending more.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <SendBatchForm
+              updateId={id}
+              sizes={BATCH_SIZES}
+              storeName={update.store.name}
+              disabled={sendBlocked || summary.waiting === 0}
+            />
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Put prices back</CardTitle>
+            <CardDescription>
+              {summary.canRollBack.toLocaleString("en-CA")} sent line
+              {summary.canRollBack === 1 ? " holds" : "s hold"} the price the store had before. A
+              price is put back only where the store still shows the price that was sent; if someone
+              has changed it since, it is left alone and listed below. A line the store already
+              showed at the new price when it was read was not written by this update and has
+              nothing to put back.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <RollbackBatchForm
+              updateId={id}
+              sizes={BATCH_SIZES}
+              storeName={update.store.name}
+              disabled={rollbackBlocked || summary.canRollBack === 0}
+            />
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Lines left for a person</CardTitle>
+          <CardDescription>
+            Skipped, refused and failed lines, up to 200. A failed line is tried again by a later
+            batch; skipped and refused lines are not.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {problems.length === 0 ? (
+            <p className="text-sm text-muted-foreground">None.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="py-2 pr-4">SKU</th>
+                    <th className="py-2 pr-4">Listing</th>
+                    <th className="py-2 pr-4">Reviewed price</th>
+                    <th className="py-2 pr-4">Proposed</th>
+                    <th className="py-2 pr-4">Outcome</th>
+                    <th className="py-2">Why</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {problems.map((line) => (
+                    <tr key={line.id} className="border-t align-top">
+                      <td className="py-2 pr-4 font-mono text-xs">{line.sku}</td>
+                      <td className="py-2 pr-4">
+                        {line.productId ? (
+                          <Link href={`/products/${line.productId}`} className="hover:underline">
+                            {line.productName ?? "Unnamed listing"}
+                          </Link>
+                        ) : (
+                          (line.productName ?? "—")
+                        )}
+                      </td>
+                      <td className="py-2 pr-4 tabular-nums">{money(line.currentRegularPrice)}</td>
+                      <td className="py-2 pr-4 tabular-nums">{money(line.proposedPrice)}</td>
+                      <td className="py-2 pr-4">{line.sendStatus}</td>
+                      <td className="py-2">{note(line.sendNote)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Latest attempts</CardTitle>
+          <CardDescription>
+            The fifty most recent attempts to write a price, whatever their outcome. An attempt
+            marked failed for want of a clear answer may still have reached the store: the next
+            batch reads that listing before anything else and corrects the record, and such a price
+            can be put back in the meantime.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {logs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing has been sent.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="py-2 pr-4">SKU</th>
+                    <th className="py-2 pr-4">Price before</th>
+                    <th className="py-2 pr-4">Price sent</th>
+                    <th className="py-2 pr-4">Outcome</th>
+                    <th className="py-2">Note</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {logs.map((log) => (
+                    <tr key={log.id} className="border-t align-top">
+                      <td className="py-2 pr-4 font-mono text-xs">{log.sku}</td>
+                      <td className="py-2 pr-4 tabular-nums">{money(log.oldPrice)}</td>
+                      <td className="py-2 pr-4 tabular-nums">{money(log.newPrice)}</td>
+                      <td className="py-2 pr-4">{log.status.replace("_", " ")}</td>
+                      <td className="py-2">{note(log.rollbackNote ?? log.reason)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
