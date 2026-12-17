@@ -26,6 +26,7 @@ import { SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import { PricingValidationError } from "../validation";
 import {
+  knownMarkersForSupplier,
   listingsMissingFromSheet,
   proposeItems,
   summariseProposal,
@@ -246,12 +247,7 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
     throw new PricingValidationError("Give a multiplier for at least one store.");
   }
   const fullCatalogue = args.fullCatalogue === true;
-  const markers = [...(args.supplierMarkers ?? [])];
-  if (fullCatalogue && markers.length === 0) {
-    throw new PricingValidationError(
-      "For a full catalogue, give the supplier marker that identifies this supplier's listings.",
-    );
-  }
+  let markers = [...(args.supplierMarkers ?? [])];
   const storeIds = args.targets.map((target) => target.storeId);
   if (new Set(storeIds).size !== storeIds.length) {
     throw new PricingValidationError("Each store can appear once per upload.");
@@ -266,9 +262,16 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
   if (args.supplierId) {
     const supplier = await prisma.supplier.findFirst({
       where: { id: args.supplierId, deletedAt: null },
-      select: { id: true },
+      select: { id: true, code: true },
     });
     if (!supplier) throw new PricingValidationError("The chosen supplier no longer exists.");
+    // No marker typed: use the ones the owner has given for this supplier.
+    if (fullCatalogue && markers.length === 0) markers = knownMarkersForSupplier(supplier.code);
+  }
+  if (fullCatalogue && markers.length === 0) {
+    throw new PricingValidationError(
+      "For a full catalogue, give the supplier marker that identifies this supplier's listings, for example BBM, or choose a supplier whose markers are known.",
+    );
   }
 
   // Every store's proposal is worked out before anything is stored, and all

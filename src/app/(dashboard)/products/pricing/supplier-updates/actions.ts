@@ -101,11 +101,8 @@ export async function createSupplierPriceUpdateAction(
     const supplierMarkers = fullCatalogue
       ? parseSupplierMarkers(text(formData, "supplierMarkers"))
       : [];
-    if (fullCatalogue && supplierMarkers.length === 0) {
-      throw new PricingValidationError(
-        "For a full catalogue, give the supplier marker that identifies this supplier's listings, for example BBM.",
-      );
-    }
+    // An empty marker box is settled by the service: it uses the markers
+    // known for the chosen supplier, and refuses when there are none.
 
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) {

@@ -142,7 +142,8 @@ export function SupplierPriceUpdateUploadForm({
           />
           <p className="text-xs text-muted-foreground">
             The start of the Bin Picking Number that marks this supplier&apos;s listings in the
-            store, such as BBM for BBM01 and BBM01-No Image. Separate several with commas. A listing
+            store, such as BBM for BBM01 and BBM01-No Image. Separate several with commas. Leave it
+            empty when Best Buy Medical is chosen above: BBM, BB and Best Buy are used. A listing
             marked for another supplier, or not marked at all, is never raised as missing.
           </p>
         </div>

@@ -13,6 +13,7 @@ import {
   changePct,
   costPlusPrice,
   CostPlusInputError,
+  knownMarkersForSupplier,
   landedCost,
   listingNeedsImages,
   listingsMissingFromSheet,
@@ -439,6 +440,32 @@ describe("a listing the store marks for another supplier", () => {
       settings,
     );
     expect(item).toMatchObject({ status: "ready", reason: null });
+  });
+
+  it("knows Best Buy Medical by any of the ways the stores write it", () => {
+    const markers = knownMarkersForSupplier("bbm01");
+    expect(markers).toEqual(["bbm", "bb", "best buy", "bestbuy"]);
+    for (const tag of [
+      "BBM",
+      "BB",
+      "BBM01",
+      "BBM01-No Image",
+      "bbm 01",
+      "BB01",
+      "BB - no image",
+      "Best Buy",
+      "Best Buy Medical",
+      "BestBuy Medical",
+    ]) {
+      expect(tagMatchesMarkers(tag, markers), tag).toBe(true);
+    }
+    // Other suppliers whose names begin the same way are not taken for it.
+    for (const tag of ["BBraun", "BBX", "Bestway", "Best Medical", "BBMedix", "Silverts", ""]) {
+      expect(tagMatchesMarkers(tag, markers), tag).toBe(false);
+    }
+    // A supplier with no known markers gives none, so the upload asks for one.
+    expect(knownMarkersForSupplier("MEDD01")).toEqual([]);
+    expect(knownMarkersForSupplier(null)).toEqual([]);
   });
 
   it("matches a marker that ends in a digit exactly, with no further digits", () => {
@@ -1550,9 +1577,12 @@ describe("this stage cannot reach a store", () => {
     const build = code.slice(start, code.indexOf("\nexport ", start + 1));
     expect(build).toContain("tagMatchesMarkers(listing.supplierTag, markers)");
     // A full catalogue with no marker is refused before anything is read.
-    expect(build.indexOf("fullCatalogue && markers.length === 0")).toBeGreaterThan(-1);
-    expect(build.indexOf("fullCatalogue && markers.length === 0")).toBeLessThan(
-      build.indexOf("loadStoreCatalogue("),
+    const refusal = build.lastIndexOf("fullCatalogue && markers.length === 0");
+    expect(refusal).toBeGreaterThan(-1);
+    expect(refusal).toBeLessThan(build.indexOf("loadStoreCatalogue("));
+    // The markers known for a supplier are used only when none was typed.
+    expect(build).toContain(
+      "if (fullCatalogue && markers.length === 0) markers = knownMarkersForSupplier(supplier.code);",
     );
   });
 

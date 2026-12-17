@@ -286,6 +286,22 @@ export function listingNeedsImages(match: {
 }
 
 /**
+ * Markers the owner has said identify a supplier's listings, by the
+ * supplier's code in the Command Center. Used when a full-catalogue upload
+ * names the supplier and leaves the marker box empty.
+ *
+ * Best Buy Medical (owner, December 17, 2026): "BBM or BB or BBM01 or
+ * anything like that is Best Buy Medical."
+ */
+export const KNOWN_SUPPLIER_MARKERS: Readonly<Record<string, readonly string[]>> = {
+  BBM01: ["bbm", "bb", "best buy", "bestbuy"],
+};
+
+export function knownMarkersForSupplier(code: string | null | undefined): string[] {
+  return [...(KNOWN_SUPPLIER_MARKERS[(code ?? "").trim().toUpperCase()] ?? [])];
+}
+
+/**
  * Supplier markers as typed: "BBM, BB" gives ["bbm", "bb"]. Letters, digits
  * and the few separators a marker carries; anything else is refused, so a
  * slip cannot turn into a pattern that matches every listing.
