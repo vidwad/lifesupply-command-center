@@ -539,8 +539,9 @@ function eachElement(part: Buffer, name: string, visit: (element: string) => voi
 /**
  * A numeric cell written in scientific notation, as plain digits. Excel
  * stores 0.07 as 7.0000000000000007E-2: read as written, a cost under ten
- * cents would not look like an amount and its line would be blocked. Only a
- * numeric cell comes through here, so "1.5E1" typed as text stays text.
+ * cents would not look like an amount and its line would be blocked. The
+ * caller passes only a numeric cell: "1.5E1" typed as text, or produced as
+ * text by a formula, stays as written.
  * Anything that is not such a number, or is too large or small to write
  * plainly, is returned unchanged.
  */
@@ -550,9 +551,10 @@ export function plainNumber(text: string): string {
   const value = Number(trimmed);
   if (!Number.isFinite(value) || Math.abs(value) >= 1e15) return text;
   if (value !== 0 && Math.abs(value) < 1e-9) return text;
-  // Twelve significant digits is more than any price list carries and drops
-  // the binary noise at the end of 7.0000000000000007E-2.
-  const plain = String(Number(value.toPrecision(12)));
+  // Fifteen significant digits is every digit a spreadsheet number holds, so
+  // a thirteen-digit barcode keeps its digits, and it still drops the binary
+  // noise at the end of 7.0000000000000007E-2.
+  const plain = String(Number(value.toPrecision(15)));
   return /e/i.test(plain) ? value.toFixed(12).replace(/\.?0+$/, "") : plain;
 }
 
@@ -701,8 +703,11 @@ export function readXlsxGrid(
         } else if (type === "e") {
           text = "";
         } else {
-          // A number, or a formula's cached string or number.
-          text = plainNumber(decodeXmlText(value.length > rawCap ? value.slice(0, rawCap) : value));
+          // A number, or a formula's cached string or number. Only a number
+          // (no type, or "n") is rewritten: a formula's text result such as
+          // an item number "12E3" is text and stays as written.
+          const raw = decodeXmlText(value.length > rawCap ? value.slice(0, rawCap) : value);
+          text = type === undefined || type === "n" ? plainNumber(raw) : raw;
         }
       }
       const kept = clip(text);

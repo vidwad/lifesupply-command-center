@@ -1415,6 +1415,10 @@ describe("the workbook reader", () => {
     expect(plainNumber("1.2345E4")).toBe("12345");
     expect(plainNumber("-5e-1")).toBe("-0.5");
     expect(plainNumber("0E0")).toBe("0");
+    // Every digit of a long number is kept: a barcode must not change.
+    expect(plainNumber("1.234567890123E12")).toBe("1234567890123");
+    expect(plainNumber("1.23456789012345E14")).toBe("123456789012345");
+    expect(plainNumber("9.99999999999999E14")).toBe("999999999999999");
     // Not a number in that form, or beyond what is written plainly: unchanged.
     for (const text of ["165.77", "20045", "ABC", "1E", "E5", "1e400", "1e-30", "0x10", ""]) {
       expect(plainNumber(text), text).toBe(text);
@@ -1422,7 +1426,8 @@ describe("the workbook reader", () => {
     const rows =
       `<row r="1"><c r="A1" t="inlineStr"><is><t>SKU</t></is></c><c r="B1" t="inlineStr"><is><t>Cost</t></is></c></row>` +
       `<row r="2"><c r="A2" t="inlineStr"><is><t>A-1</t></is></c><c r="B2"><v>7.0000000000000007E-2</v></c></row>` +
-      // Typed as text, it stays as typed: only a numeric cell is a number.
+      // Typed as text, or a formula's text result, it stays as written: only
+      // a numeric cell is a number.
       `<row r="3"><c r="A3" t="inlineStr"><is><t>1.5E1</t></is></c><c r="B3" t="str"><v>1.5E1</v></c></row>`;
     const grid = readXlsxGrid(
       workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(rows) }),
@@ -1432,7 +1437,7 @@ describe("the workbook reader", () => {
     expect(grid).toEqual([
       ["SKU", "Cost"],
       ["A-1", "0.07"],
-      ["1.5E1", "15"],
+      ["1.5E1", "1.5E1"],
     ]);
     expect(readPriceSheet(grid).rows[0]).toMatchObject({ sku: "A-1", cost: 0.07 });
   });
