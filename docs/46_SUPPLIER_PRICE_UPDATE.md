@@ -1,7 +1,7 @@
 # 46 — Supplier Price Update
 
 **Opened:** December 17, 2026 (UTC), at the product owner's instruction.
-**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2, first part, built behind a switch that is off (§5.1: sending approved regular prices to a store, with rollback). Archiving off-list listings and creating new products in a store are not built. While `pricing.supplier_price_writes` is off, no part of this feature changes anything in a store.
+**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2, first part, built behind a switch that is off and must stay off until the open items in §5.1 are closed (sending approved regular prices to a store, with rollback). Archiving off-list listings and creating new products in a store are not built. While `pricing.supplier_price_writes` is off, no part of this feature changes anything in a store.
 
 ## 1. What the owner asked for
 
@@ -84,7 +84,7 @@ Costs are read strictly. A comma is a thousands separator only when exactly thre
 - It does not follow a listing that changes after the draft is built. If the sync removes a matched variant, the line keeps its status and loses its link; stage 2 must refuse a ready line with no listing.
 - It does not stop the person who uploaded a sheet from approving it, and anyone who may upload may cancel an approved update. Both are the owner's to tighten.
 
-## 5. Stage 2: sending approved prices to a store (not built)
+## 5. Stage 2: sending approved prices to a store (design; see §5.1 for what is built)
 
 Stage 2 would be the first bulk price write the platform makes and the first write of a regular price. Today's rules, enforced by tests, are that exactly one module can change a storefront price, that it writes `sale_price` only, and that it writes one recommendation per button press with no loop, batch or background job. Stage 2 widens all three on purpose, so its design is set out here for the owner before any of it is built.
 
@@ -106,7 +106,7 @@ Open decisions for the owner before stage 2:
 - **Batch size and pace** for the first live run, and which store goes first.
 - **Variants.** Listings with options hold prices per variant; the first run should say whether those are included.
 
-### 5.1 Stage 2, first part: sending regular prices (built, switched off)
+### 5.1 Stage 2, first part: sending regular prices (built, switched off, not yet fit to switch on)
 
 The owner asked for stage 2 on December 17, 2026 and decided the open points:
 
@@ -145,7 +145,20 @@ What BigCommerce's own reference says, read on December 17, 2026, and what it le
 - The reference does not say whether an update may carry `price` alone. It lists no required field for either update. The first live batch settles it.
 - Limits are per store and shared by every app on it: 150 requests in 30 seconds on some plans, 450 on others. A 200-line batch can make several hundred requests in a minute, so on a smaller plan it may be answered with 429. The batch then stops and says so; nothing is lost, and the next press carries on. Pacing by the limit headers, and BigCommerce's batch updates (10 products or 50 variants a request), are for the supervised background run.
 
-Review. Two independent reviews. The second, of the fixes to the first, again returned GO for merge with the switch off and NO-GO for turning it on: a price whose answer was lost could still be stranded when more lines were waiting than a batch takes, or when a rollback or a cancellation came before the next send; a rollback the store rejected lost its way back for good; a store that rejected every request would have marked a whole batch refused; an attempt the store was known not to have taken could be marked sent after a manual change; and the service's tests passed with fourteen of twenty-two of its clauses broken one at a time, because the mock database ignored what it was asked. All are fixed. The tests now run on an in-memory database that evaluates each query, and of twenty-seven clauses broken one at a time twenty-six fail a test; the one that does not is a filter made redundant by another. The first independent review of this part returned GO for merge with the switch off and NO-GO for turning it on, on four points it reproduced against a mocked store: a write whose answer was lost left a live price with no usable rollback record; cancelling an update made its sent prices impossible to put back; the kill switch and a cancellation did not stop a batch already running; and a listing with no price could be written and then not put back. All four are fixed and each has a test that fails without the fix, along with the lease owner, the stranded open row, the rejected line that blocked the rest, and a base variant left out of an answer.
+**Do not switch `pricing.supplier_price_writes` on yet.** A third independent review (of commit `1cc1e9e`) again cleared the merge with the switch off and again refused the switch itself. Open, each reproduced against a mocked store, none reachable while the switch is off:
+
+1. A price of unknown outcome can still be stranded if, before it is read again, the local listing is retired or its variant unlinked by a sync: the line is set aside without the store being read, and its row is relabelled as never having landed.
+2. Three rollback rows the store rejects every time block every row behind them: the batch stops at the third on each press.
+3. The page counts only sent rows as able to be put back and links only from an approved update, so it cannot start a rollback the service supports: a lone lost-answer price, or anything after a cancel.
+4. "Read before anything else" stops being true for a line of unknown outcome once one re-read of it fails: it drops behind the untried lines. Its row can still be put back.
+5. Of a hundred single-clause breakages of the service, twenty-six still pass its tests, among them the scoping of several queries to the line and the update.
+6. Smaller: a store-wide rejection can leave the last two lines of a batch refused for good; one unreadable listing blocks the retry of failed lines behind it; a rollback whose own answer is lost on a row of unknown outcome is recorded as never landed; one stop message misstates an unknown outcome; the action file's exports are not pinned.
+
+These are the next change to this code. Until it is merged and reviewed, the statements below about rollback describe the intent and the common path, not every path.
+
+The owner's decision on the approval record (item 3 above, and the project's rule that a write-back needs an Approval row) is also required before first use: today one person holding the upload, approve and write permissions could do all three.
+
+Review. Two earlier independent reviews. The second, of the fixes to the first, again returned GO for merge with the switch off and NO-GO for turning it on: a price whose answer was lost could still be stranded when more lines were waiting than a batch takes, or when a rollback or a cancellation came before the next send; a rollback the store rejected lost its way back for good; a store that rejected every request would have marked a whole batch refused; an attempt the store was known not to have taken could be marked sent after a manual change; and the service's tests passed with fourteen of twenty-two of its clauses broken one at a time, because the mock database ignored what it was asked. All of those are fixed, and the third review then found the items listed above. The tests now run on an in-memory database that evaluates each query, and of twenty-seven clauses broken one at a time twenty-six fail a test; the one that does not is a filter made redundant by another. The first independent review of this part returned GO for merge with the switch off and NO-GO for turning it on, on four points it reproduced against a mocked store: a write whose answer was lost left a live price with no usable rollback record; cancelling an update made its sent prices impossible to put back; the kill switch and a cancellation did not stop a batch already running; and a listing with no price could be written and then not put back. All four are fixed and each has a test that fails without the fix, along with the lease owner, the stranded open row, the rejected line that blocked the rest, and a base variant left out of an answer.
 
 Before the first live batch: use an update approved after the go-ahead, not one approved when the page still said nothing would be sent; do not merge to `main` or cancel the update while a batch runs (a deploy restarts the web process mid-loop; the next press recovers, but it is better not to); include one product with options and one on sale among the ten lines.
 
