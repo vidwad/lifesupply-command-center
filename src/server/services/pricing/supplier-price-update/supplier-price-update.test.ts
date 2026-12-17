@@ -23,7 +23,8 @@ import {
   parseReviewThreshold,
   parseRoundingMode,
   proposeItems,
-  draftDetailsChars,
+  draftDetailsSize,
+  MAX_DRAFT_DETAIL_PAIRS,
   MAX_DRAFT_DETAILS_CHARS,
   sheetDetailEntries,
   storedSheetDetails,
@@ -383,7 +384,7 @@ describe("a new product keeps its sheet line; an existing listing only a price",
 
   it("reads every headed cell of a line in column order, including columns it has no name for", () => {
     const sheet = readPriceSheet(grid);
-    expect(sheet.rows[0]!.details).toEqual([
+    expect(sheet.rows[0]!.details()).toEqual([
       ["Manufacturer", "Acme"],
       ["Category", "Mobility"],
       ["ItemNo", "N-1"],
@@ -395,8 +396,8 @@ describe("a new product keeps its sheet line; an existing listing only a price",
       ["Size", "Large"],
     ]);
     // An empty cell and a cell under no heading are not details.
-    expect(sheet.rows[1]!.details.map(([heading]) => heading)).not.toContain("Size");
-    expect(JSON.stringify(sheet.rows[0]!.details)).not.toContain("stray");
+    expect(sheet.rows[1]!.details().map(([heading]) => heading)).not.toContain("Size");
+    expect(JSON.stringify(sheet.rows[0]!.details())).not.toContain("stray");
   });
 
   it("keeps number-like and awkward headings in order and loses none", () => {
@@ -404,7 +405,7 @@ describe("a new product keeps its sheet line; an existing listing only a price",
       ["SKU", "Cost", "10", "2", "__proto__", "constructor", "Note", "Note", "Note (2)"],
       ["A-1", "10.00", "ten", "two", "proto", "ctor", "first", "second", "third"],
     ]);
-    expect(sheet.rows[0]!.details).toEqual([
+    expect(sheet.rows[0]!.details()).toEqual([
       ["SKU", "A-1"],
       ["Cost", "10.00"],
       ["10", "ten"],
@@ -425,13 +426,15 @@ describe("a new product keeps its sheet line; an existing listing only a price",
       headers,
       ["A-1", "10.00", ...Array.from({ length: 30 }, () => long)],
     ]);
-    const details = wide.rows[0]!.details;
+    const details = wide.rows[0]!.details();
     const size = details.reduce((n, [heading, value]) => n + heading.length + value.length, 0);
     expect(size).toBeLessThanOrEqual(MAX_DETAILS_CHARS);
     expect(details.at(-1)![0]).toBe(DETAILS_CUT_HEADING);
     // A line that fits carries no such mark.
     expect(
-      readPriceSheet(grid).rows[0]!.details.some(([heading]) => heading === DETAILS_CUT_HEADING),
+      readPriceSheet(grid)
+        .rows[0]!.details()
+        .some(([heading]) => heading === DETAILS_CUT_HEADING),
     ).toBe(false);
     // Very long headings cannot push a line past the bound either.
     const headed = readPriceSheet([
@@ -439,7 +442,10 @@ describe("a new product keeps its sheet line; an existing listing only a price",
       ["A-1", "10.00", ...Array.from({ length: 30 }, () => long)],
     ]);
     expect(
-      headed.rows[0]!.details.reduce((n, [heading, value]) => n + heading.length + value.length, 0),
+      headed.rows[0]!.details().reduce(
+        (n, [heading, value]) => n + heading.length + value.length,
+        0,
+      ),
     ).toBeLessThanOrEqual(MAX_DETAILS_CHARS);
   });
 
@@ -451,12 +457,12 @@ describe("a new product keeps its sheet line; an existing listing only a price",
       // The cut lands inside the last emoji.
       ["A-2", "10.00", "y".repeat(1109) + emoji + emoji],
     ]);
-    expect(sheet.rows[0]!.details.at(-1)).toEqual(["Note", "abc"]);
+    expect(sheet.rows[0]!.details().at(-1)).toEqual(["Note", "abc"]);
     for (const row of sheet.rows) {
-      const text = JSON.stringify(row.details);
+      const text = JSON.stringify(row.details());
       expect(text).not.toMatch(/\\u0000|\\u0007/);
       // Well formed: every high half is followed by a low half.
-      expect(row.details.every(([, value]) => value === value.toWellFormed())).toBe(true);
+      expect(row.details().every(([, value]) => value === value.toWellFormed())).toBe(true);
     }
   });
 
@@ -476,7 +482,7 @@ describe("a new product keeps its sheet line; an existing listing only a price",
     const added = items.find((item) => item.sku === "N-1")!;
     const priced = items.find((item) => item.sku === "E-1")!;
     expect(added.kind).toBe("new_product");
-    expect(added.sheetDetails).toEqual(sheet.rows[0]!.details);
+    expect(added.sheetDetails).toEqual(sheet.rows[0]!.details());
     // The listing the store has keeps the store's name and carries no details:
     // the only thing proposed for it is a price.
     expect(priced.kind).toBe("price_update");
@@ -501,27 +507,60 @@ describe("a new product keeps its sheet line; an existing listing only a price",
     expect(source).not.toMatch(/sheetDetails:\s*item\.sheetDetails/);
   });
 
-  it("measures a draft's details and has a limit the upload checks", () => {
+  it("builds a line's details only when asked, so a row that is not new costs nothing", () => {
+    const sheet = readPriceSheet(grid);
+    expect(typeof sheet.rows[0]!.details).toBe("function");
+    const source = readFileSync(join(__dirname, "price-sheet.ts"), "utf8");
+    expect(source).toContain("details: () => rowDetails(row, keys)");
+    // proposeItems asks in one place, the new-product branch.
+    const rules = readFileSync(join(__dirname, "cost-plus.ts"), "utf8");
+    expect(rules.match(/row\.details\?\.\(\)/g)).toHaveLength(1);
+  });
+
+  it("measures a draft's details in pairs and text, and the upload checks both first", () => {
     const pairs: [string, string][] = [
       ["SRP", "39.99"],
       ["Size", "Large"],
     ];
     expect(
-      draftDetailsChars([
+      draftDetailsSize([
         { kind: "new_product", sheetDetails: pairs },
         { kind: "price_update", sheetDetails: pairs },
         { kind: "new_product", sheetDetails: null },
       ]),
-    ).toBe(17);
-    expect(MAX_DRAFT_DETAILS_CHARS).toBeLessThanOrEqual(20_000_000);
+    ).toEqual({ pairs: 2, chars: 17 });
+    // A realistic catalogue fits even if every line of it were new; fifty thousand lines of
+    // forty cells, the shape that hurt in review, does not.
+    expect(MAX_DRAFT_DETAIL_PAIRS).toBeGreaterThanOrEqual(15_500 * 11);
+    expect(MAX_DRAFT_DETAIL_PAIRS).toBeLessThanOrEqual(250_000);
+    expect(MAX_DRAFT_DETAIL_PAIRS).toBeLessThan(50_000 * 40);
+    expect(MAX_DRAFT_DETAILS_CHARS).toBe(12_000_000);
     const source = readFileSync(join(__dirname, "service.ts"), "utf8");
     expect(source).toMatch(
-      /draftDetailsChars\(proposal\.items\)[\s\S]{0,80}MAX_DRAFT_DETAILS_CHARS/,
+      /size\.pairs > MAX_DRAFT_DETAIL_PAIRS \|\| size\.chars > MAX_DRAFT_DETAILS_CHARS/,
     );
-    // The check comes before anything is stored.
-    expect(source.indexOf("draftDetailsChars(proposal.items)")).toBeLessThan(
+    expect(source.indexOf("draftDetailsSize(proposal.items)")).toBeLessThan(
       source.indexOf("prisma.$transaction("),
     );
+  });
+
+  it("exports a page at a time and never reads a whole draft", () => {
+    const service = readFileSync(join(__dirname, "service.ts"), "utf8");
+    const page = service.slice(
+      service.indexOf("export async function exportSupplierPriceUpdateItemsPage"),
+    );
+    expect(page.slice(0, page.indexOf("\n}\n"))).toContain("take: EXPORT_PAGE_SIZE");
+    const size = Number(/EXPORT_PAGE_SIZE = ([\d_]+);/.exec(service)?.[1]?.replace(/_/g, ""));
+    expect(size).toBeGreaterThan(0);
+    expect(size).toBeLessThanOrEqual(2_000);
+    const route = readFileSync(
+      join(__dirname, "../../../../app/api/exports/pricing/supplier-updates/[id]/route.ts"),
+      "utf8",
+    );
+    expect(route).toContain("new ReadableStream");
+    expect(route).toContain("exportSupplierPriceUpdateItemsPage(id, after)");
+    // The whole-draft read the export used to make is gone.
+    expect(service).not.toMatch(/export async function exportSupplierPriceUpdateItems\(/);
   });
 
   it("reads stored details back as pairs and ignores anything else", () => {

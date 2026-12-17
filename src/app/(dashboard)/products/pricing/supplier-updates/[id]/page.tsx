@@ -554,12 +554,14 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                                   Everything on the supplier&apos;s line
                                 </summary>
                                 <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
-                                  {sheetDetailEntries(item.sheetDetails).map(([key, text]) => (
-                                    <div key={key} className="contents">
-                                      <dt className="font-medium">{key}</dt>
-                                      <dd className="break-words">{text}</dd>
-                                    </div>
-                                  ))}
+                                  {sheetDetailEntries(item.sheetDetails).map(
+                                    ([key, text], index) => (
+                                      <div key={index} className="contents">
+                                        <dt className="font-medium">{key}</dt>
+                                        <dd className="break-words">{text}</dd>
+                                      </div>
+                                    ),
+                                  )}
                                 </dl>
                               </details>
                             ) : null}

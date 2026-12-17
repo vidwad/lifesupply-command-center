@@ -219,7 +219,7 @@ export type MatchedRow = {
   category?: string | null;
   upc?: string | null;
   /** Every headed cell of the sheet line, by heading. */
-  details?: readonly (readonly [string, string])[] | null;
+  details?: (() => readonly (readonly [string, string])[]) | null;
   /** Catalogue rows in this store carrying the SKU. */
   matches: readonly CatalogueMatch[];
   /** The cost this supplier's last approved list recorded for the SKU. */
@@ -310,24 +310,31 @@ export function storedSheetDetails(item: {
 }
 
 /**
- * The most details text one store's draft may hold. The export reads a whole
- * draft into the web process, whose memory is small: measured, fifty thousand
- * lines of full-width details took it past its limit. A real catalogue of
- * fifteen thousand lines and eleven columns comes to about three million.
+ * The most a store's draft may hold of new products' details: so many pairs
+ * and so much text. The export pages through a draft and streams it, so these
+ * do not protect the export; they bound what one upload asks the small
+ * database to store in a single transaction. A real catalogue of fifteen
+ * thousand lines and eleven columns is about 170,000 pairs and three million
+ * characters, if every line of it were new. Measured locally with the server
+ * held to a 256 MB heap: fifty thousand new lines carrying 600,000 pairs took
+ * the process from 228 MB to 464 MB during the upload, too near the web
+ * service's 512 MB, so the bound is set well under that.
  */
+export const MAX_DRAFT_DETAIL_PAIRS = 250_000;
 export const MAX_DRAFT_DETAILS_CHARS = 12_000_000;
 
-/** The details text a draft's lines would store, headings included. */
-export function draftDetailsChars(
+/** The details a draft's lines would store: pairs, and text with headings. */
+export function draftDetailsSize(
   items: readonly { kind: ItemKind; sheetDetails: readonly (readonly [string, string])[] | null }[],
-): number {
-  let total = 0;
+): { pairs: number; chars: number } {
+  let pairs = 0;
+  let chars = 0;
   for (const item of items) {
-    for (const [heading, value] of storedSheetDetails(item) ?? []) {
-      total += heading.length + value.length;
-    }
+    if (item.kind !== "new_product" || !item.sheetDetails) continue;
+    pairs += item.sheetDetails.length;
+    for (const [heading, value] of item.sheetDetails) chars += heading.length + value.length;
   }
-  return total;
+  return { pairs, chars };
 }
 
 /**
@@ -492,10 +499,12 @@ export function proposeItems(
 
     if (row.matches.length === 0) {
       if (!settings.fullCatalogue) return { ...base, reason: "unmatched_sku" };
+      // Built here, for this line only: see SheetRow.details.
+      const details = row.details?.() ?? [];
       return {
         ...base,
         kind: "new_product",
-        sheetDetails: row.details && row.details.length > 0 ? row.details : null,
+        sheetDetails: details.length > 0 ? details : null,
         proposedPrice: proposed,
         status: "needs_review",
         reason: "new_on_supplier_list",

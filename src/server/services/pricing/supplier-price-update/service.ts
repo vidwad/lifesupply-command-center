@@ -28,7 +28,8 @@ import { PricingValidationError } from "../validation";
 import {
   knownMarkersForSupplier,
   listingsMissingFromSheet,
-  draftDetailsChars,
+  draftDetailsSize,
+  MAX_DRAFT_DETAIL_PAIRS,
   MAX_DRAFT_DETAILS_CHARS,
   proposeItems,
   storedSheetDetails,
@@ -344,10 +345,10 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
   }
 
   for (const proposal of proposals) {
-    const chars = draftDetailsChars(proposal.items);
-    if (chars > MAX_DRAFT_DETAILS_CHARS) {
+    const size = draftDetailsSize(proposal.items);
+    if (size.pairs > MAX_DRAFT_DETAIL_PAIRS || size.chars > MAX_DRAFT_DETAILS_CHARS) {
       throw new PricingValidationError(
-        `The new products on this sheet carry more column text than one draft can hold (${Math.round(chars / 1_000_000).toLocaleString("en-CA")} million characters; the limit is ${(MAX_DRAFT_DETAILS_CHARS / 1_000_000).toLocaleString("en-CA")} million). Remove columns the store does not need, or split the sheet, and upload again.`,
+        `The new products on this sheet carry more columns of text than one draft can hold (${size.pairs.toLocaleString("en-CA")} filled cells and ${size.chars.toLocaleString("en-CA")} characters; the limits are ${MAX_DRAFT_DETAIL_PAIRS.toLocaleString("en-CA")} and ${MAX_DRAFT_DETAILS_CHARS.toLocaleString("en-CA")}). Remove columns the store does not need, or split the sheet, and upload again.`,
       );
     }
   }
@@ -535,12 +536,39 @@ export async function listSupplierPriceUpdateItems(args: {
   return { items, matching, page, pages: Math.max(1, Math.ceil(matching / ITEMS_PAGE_SIZE)) };
 }
 
-/** Every line of one update, for the export. */
-export async function exportSupplierPriceUpdateItems(updateId: string) {
+/** Lines the export reads at a time. */
+export const EXPORT_PAGE_SIZE = 2_000;
+
+/**
+ * One page of an update's lines for the export, after the line given. The
+ * export never holds a whole draft: fifty thousand lines read at once took
+ * the web process past its memory (measured in review), with or without the
+ * new products' details.
+ */
+export async function exportSupplierPriceUpdateItemsPage(
+  updateId: string,
+  after: { uploadRow: number; id: string } | null,
+) {
   return prisma.supplierPriceUpdateItem.findMany({
-    where: { supplierPriceUpdateId: updateId },
-    orderBy: [{ kind: "asc" }, { uploadRow: "asc" }, { sku: "asc" }, { id: "asc" }],
+    where: {
+      supplierPriceUpdateId: updateId,
+      ...(after
+        ? {
+            OR: [
+              { uploadRow: { gt: after.uploadRow } },
+              { uploadRow: after.uploadRow, id: { gt: after.id } },
+            ],
+          }
+        : {}),
+    },
+    orderBy: [{ uploadRow: "asc" }, { id: "asc" }],
+    take: EXPORT_PAGE_SIZE,
   });
+}
+
+/** How many lines an update holds, for the export's audit entry. */
+export async function countSupplierPriceUpdateItems(updateId: string): Promise<number> {
+  return prisma.supplierPriceUpdateItem.count({ where: { supplierPriceUpdateId: updateId } });
 }
 
 export type ItemDecision = "include" | "exclude" | "restore";

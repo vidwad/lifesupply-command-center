@@ -38,14 +38,18 @@ export type SheetRow = {
    * is added from this, so the columns this reader has no name for (a
    * suggested retail price, a tax marker, a size) are kept too. A list of
    * pairs, not an object: an object reorders number-like headings and loses
-   * one called `__proto__`. Bounded: see MAX_DETAILS_CHARS.
+   * one called `__proto__`. Bounded: see MAX_DETAILS_CHARS. Built when asked
+   * for, not for every row: only a new product's line is ever stored, and a
+   * sheet of fifty thousand wide rows would otherwise cost the upload
+   * hundreds of megabytes it never uses.
    */
-  details: [string, string][];
+  details: () => [string, string][];
 };
 
 /**
- * The most text one line's details may hold, headings included. A line that
- * would hold more is cut there and says so in a last pair.
+ * The most text one line's details may hold, headings included. Room for the
+ * closing pair is set aside, so a line is cut once its own text passes this
+ * less that pair (about 1,140 characters), and then says so in a last pair.
  */
 export const MAX_DETAILS_CHARS = 1_200;
 /** The heading of the pair that marks a line whose details were cut. */
@@ -66,17 +70,14 @@ function detailKeys(headers: readonly string[]): (string | null)[] {
 }
 
 /**
- * Text fit to store: no control characters, which the database's JSON type
- * refuses, and no half of a character pair left at a cut.
+ * Text cut to fit, never leaving half of a character pair at the cut. The
+ * cell it is given has been cleaned by `cell` already.
  */
-function storable(text: string, room: number): string {
-  // eslint-disable-next-line no-control-regex
-  const clean = text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "");
-  const cut = clean.length > room ? clean.slice(0, room) : clean;
+function fitted(text: string, room: number): string {
+  if (text.length <= room) return text;
+  const cut = text.slice(0, room);
   const last = cut.charCodeAt(cut.length - 1);
-  const whole = last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
-  // A low half with no high half before it cannot be stored either.
-  return whole.replace(/(^|[^\ud800-\udbff])[\udc00-\udfff]/g, "$1");
+  return last >= 0xd800 && last <= 0xdbff ? cut.slice(0, -1) : cut;
 }
 
 function rowDetails(row: readonly string[], keys: readonly (string | null)[]): [string, string][] {
@@ -88,14 +89,14 @@ function rowDetails(row: readonly string[], keys: readonly (string | null)[]): [
     const key = keys[index];
     const value = cell(row, index);
     if (!key || !value) continue;
-    const heading = storable(key, 200);
+    const heading = fitted(key, 200);
     const room = budget - used - heading.length;
     if (!heading || room <= 0) {
       cut = true;
       break;
     }
-    const kept = storable(value, room);
-    if (kept.length < storable(value, value.length).length) cut = true;
+    const kept = fitted(value, room);
+    if (kept.length < value.length) cut = true;
     if (kept) {
       details.push([heading, kept]);
       used += heading.length + kept.length;
@@ -246,8 +247,22 @@ export function parseMoney(raw: string | null | undefined): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
-const cell = (row: readonly string[], index: number): string =>
-  index >= 0 && index < row.length ? String(row[index] ?? "").trim() : "";
+/**
+ * One cell as text that can be stored: trimmed, with no control character
+ * (the database refuses a NUL in text) and no half of a character pair, which
+ * the reader's 200-character clip can leave at the end of a cell and which
+ * fails an insert. A stray half elsewhere becomes the replacement character.
+ */
+const cell = (row: readonly string[], index: number): string => {
+  if (index < 0 || index >= row.length) return "";
+  const text = String(row[index] ?? "").replace(
+    /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,
+    "",
+  );
+  const last = text.charCodeAt(text.length - 1);
+  const whole = last >= 0xd800 && last <= 0xdbff ? text.slice(0, -1) : text;
+  return whole.toWellFormed().trim();
+};
 
 const NO_FEE = new Set(["-", "\u2013", "\u2014", "n/a", "na", "none", "nil", "no"]);
 
@@ -342,7 +357,7 @@ export function readPriceSheet(
       manufacturer: cell(row, manufacturerIndex) || null,
       category: cell(row, categoryIndex) || null,
       upc: cell(row, upcIndex) || null,
-      details: rowDetails(row, keys),
+      details: () => rowDetails(row, keys),
     });
   }
 
