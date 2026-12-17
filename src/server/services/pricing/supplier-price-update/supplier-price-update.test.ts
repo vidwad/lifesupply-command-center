@@ -3,10 +3,10 @@
  * and the source-level guarantees that this stage cannot reach a store.
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
 import { join } from "node:path";
 
 import ExcelJS from "exceljs";
+import { strToU8, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -26,8 +26,15 @@ import {
   type CatalogueMatch,
   type MatchedRow,
 } from "./cost-plus";
-import { loadSheetGrid, streamWorkbook, withSheetSlot } from "./load-sheet";
+import { loadSheetGrid, withSheetSlot } from "./load-sheet";
 import { parseMoney, PriceSheetError, readPriceSheet } from "./price-sheet";
+import {
+  columnIndex,
+  crc32,
+  decodeXmlText,
+  MAX_UNCOMPRESSED_BYTES,
+  readXlsxGrid,
+} from "./xlsx-reader";
 
 const settings = { multiplier: 1.6, rounding: "cent" as const, reviewThresholdPct: 25 };
 
@@ -713,90 +720,6 @@ describe("loadSheetGrid", () => {
     ).rejects.toThrow(/"Notes", "Prices"/);
   });
 
-  /**
-   * The same workbook with its parts in the order Excel writes them: the part
-   * naming the worksheets first. The library used to write the fixture puts
-   * it last, which is the order the stream cannot read.
-   */
-  async function inExcelOrder(buffer: ArrayBuffer, namesLast = false): Promise<ArrayBuffer> {
-    type Zip = {
-      files: Record<string, { dir: boolean; async(type: "uint8array"): Promise<Uint8Array> }>;
-      file(name: string, data: Uint8Array): void;
-      generateAsync(options: { type: "uint8array" }): Promise<Uint8Array>;
-    };
-    const JSZip = createRequire(createRequire(import.meta.url).resolve("exceljs"))("jszip") as {
-      new (): Zip;
-      loadAsync(data: ArrayBuffer): Promise<Zip>;
-    };
-    const source = await JSZip.loadAsync(buffer);
-    const names = Object.keys(source.files).filter((name) => !source.files[name]!.dir);
-    const rank = (name: string) =>
-      name === "xl/_rels/workbook.xml.rels"
-        ? 0
-        : name === "xl/workbook.xml"
-          ? 1
-          : name === "xl/sharedStrings.xml"
-            ? 2
-            : name.startsWith("xl/worksheets/")
-              ? 4
-              : 3;
-    const target = new JSZip();
-    // namesLast puts the two parts that name the worksheets after everything
-    // else: the order the stream cannot read, fixed so the test does not
-    // depend on how the fixture's writer happened to order them.
-    const order = (name: string) => (namesLast && rank(name) <= 1 ? 9 : rank(name));
-    for (const name of [...names].sort((a, b) => order(a) - order(b) || a.localeCompare(b))) {
-      target.file(name, await source.files[name]!.async("uint8array"));
-    }
-    const out = await target.generateAsync({ type: "uint8array" });
-    return out.slice().buffer as ArrayBuffer;
-  }
-
-  async function priceWorkbook(): Promise<ArrayBuffer> {
-    const workbook = new ExcelJS.Workbook();
-    const hidden = workbook.addWorksheet("Hidden first");
-    hidden.state = "hidden";
-    hidden.addRow(["SKU", "Cost"]);
-    hidden.addRow(["WRONG", 1]);
-    const sheet = workbook.addWorksheet("Catalog");
-    sheet.addRow(["DISCLAIMER"]);
-    sheet.addRow(["ITEMNO", "ITEM", "Price"]);
-    sheet.addRow([]);
-    sheet.addRow(["AB 100", "EA/1 RESUSCITATOR", "165.77"]);
-    sheet.addRow([20045, "BX/30 SPONGE", 21.67]);
-    const buffer = await workbook.xlsx.writeBuffer();
-    return new Uint8Array(buffer as ArrayBuffer).slice().buffer as ArrayBuffer;
-  }
-
-  it("streams a workbook laid out as Excel writes it, skipping a hidden first sheet", async () => {
-    const bytes = await inExcelOrder(await priceWorkbook());
-    const streamed = await streamWorkbook(bytes, null);
-    expect(streamed, "the streaming path must take this workbook").not.toBeNull();
-    const read = readPriceSheet(streamed!);
-    expect(read.headerLine).toBe(2);
-    expect(read.rows).toMatchObject([
-      { line: 4, sku: "AB 100", productName: "EA/1 RESUSCITATOR", cost: 165.77, costText: null },
-      { line: 5, sku: "20045", productName: "BX/30 SPONGE", cost: 21.67, costText: null },
-    ]);
-    // By name, in any case, including the hidden one when asked for outright.
-    const named = await streamWorkbook(bytes, "hidden first");
-    expect(readPriceSheet(named!).rows[0]).toMatchObject({ sku: "WRONG", cost: 1 });
-    await expect(streamWorkbook(bytes, "missing")).rejects.toThrow(/"Hidden first", "Catalog"/);
-    // The whole pipeline gives the same answer as the stream alone.
-    expect(await loadSheetGrid({ fileName: "list.xlsx", bytes })).toEqual(streamed);
-  });
-
-  it("falls back to reading whole when the stream cannot name the sheets, with the same result", async () => {
-    const original = await priceWorkbook();
-    const bytes = await inExcelOrder(original, true);
-    expect(await streamWorkbook(bytes, null)).toBeNull();
-    const grid = await loadSheetGrid({ fileName: "list.xlsx", bytes });
-    expect(readPriceSheet(grid).rows.map((line) => line.sku)).toEqual(["AB 100", "20045"]);
-    expect(grid).toEqual(await streamWorkbook(await inExcelOrder(original), null));
-    // Whatever order the fixture's own writer chose, the answer is the same.
-    expect(await loadSheetGrid({ fileName: "list.xlsx", bytes: original })).toEqual(grid);
-  });
-
   it("reads one price sheet at a time", async () => {
     let release: () => void = () => {};
     const first = withSheetSlot(
@@ -834,6 +757,279 @@ describe("loadSheetGrid", () => {
     await expect(
       loadSheetGrid({ fileName: "big.csv", bytes: new ArrayBuffer(5_000_001) }),
     ).rejects.toThrow(/larger than 5 MB/);
+  });
+});
+
+describe("the workbook reader", () => {
+  const limits = {
+    maxRows: 1000,
+    maxColumns: 40,
+    maxCellChars: 200,
+    maxUncompressedBytes: MAX_UNCOMPRESSED_BYTES,
+  };
+  const xml = (body: string) => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n${body}`;
+  const sheetXml = (rows: string) =>
+    xml(
+      `<worksheet xmlns="x"><sheetViews/><cols><col min="1" max="1"/></cols><sheetData>${rows}</sheetData><rowBreaks count="0"/></worksheet>`,
+    );
+
+  type Parts = Record<string, string>;
+  const CATALOG = sheetXml(
+    [
+      `<row r="1"><c r="A1" t="s"><v>0</v></c></row>`,
+      `<row r="2" spans="1:4"><c r="A2" t="s"><v>1</v></c><c r="B2" t="s"><v>2</v></c><c r="C2" t="s"><v>3</v></c></row>`,
+      // Row 3 is absent from the file: an empty line in the sheet.
+      `<row r="4"><c r="A4" t="s"><v>4</v></c><c r="B4" t="s"><v>5</v></c><c r="C4"><v>165.77</v></c></row>`,
+      `<row r="5"><c r="A5"><v>20045</v></c><c r="B5" t="inlineStr"><is><t>BX/30 </t><r><t>SPONGE</t></r></is></c><c r="C5" t="str"><f>1+2</f><v>21.67</v></c><c r="D5" t="b"><v>1</v></c><c r="E5" t="e"><v>#N/A</v></c><c r="F5" s="3"/></row>`,
+    ].join(""),
+  );
+  const STRINGS = xml(
+    `<sst xmlns="x" count="6" uniqueCount="6">` +
+      `<si><t>DISCLAIMER</t></si><si><t>ITEMNO</t></si><si><t xml:space="preserve"> ITEM </t></si><si><t>Price</t></si>` +
+      `<si><t>AB 100</t></si>` +
+      `<si><r><t>EA/1 R&amp;D </t></r><r><rPr><b/></rPr><t>&lt;MASK&gt;_x0041_</t></r><rPh sb="0" eb="1"><t>phonetic</t></rPh></si>` +
+      `</sst>`,
+  );
+  const base: Parts = {
+    "[Content_Types].xml": xml("<Types/>"),
+    "_rels/.rels": xml("<Relationships/>"),
+    "xl/workbook.xml": xml(
+      `<workbook xmlns="x" xmlns:r="y"><sheets>` +
+        `<sheet name="Hidden first" sheetId="1" state="hidden" r:id="rId1"/>` +
+        `<sheet name="Catalog &amp; Prices" sheetId="2" r:id="rId2"/>` +
+        `</sheets></workbook>`,
+    ),
+    "xl/_rels/workbook.xml.rels": xml(
+      `<Relationships xmlns="z">` +
+        `<Relationship Id="rId1" Type="t/worksheet" Target="worksheets/sheet1.xml"/>` +
+        `<Relationship Id="rId2" Type="t/worksheet" Target="/xl/worksheets/sheet2.xml"/>` +
+        `<Relationship Id="rId3" Type="t/sharedStrings" Target="sharedStrings.xml"/>` +
+        `</Relationships>`,
+    ),
+    "xl/worksheets/sheet1.xml": sheetXml(
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>SKU</t></is></c><c r="B1" t="inlineStr"><is><t>Cost</t></is></c></row>` +
+        `<row r="2"><c r="A2" t="inlineStr"><is><t>WRONG</t></is></c><c r="B2"><v>1</v></c></row>`,
+    ),
+    "xl/worksheets/sheet2.xml": CATALOG,
+    "xl/sharedStrings.xml": STRINGS,
+  };
+  /** A workbook with its parts in the given order; nothing fixes the order in a real one. */
+  const workbook = (parts: Parts, order = Object.keys(parts)): Uint8Array => {
+    const entries: Record<string, Uint8Array> = {};
+    for (const name of order) entries[name] = strToU8(parts[name]!);
+    return zipSync(entries, { level: 6 });
+  };
+  const EXPECTED = [
+    ["DISCLAIMER"],
+    ["ITEMNO", "ITEM", "Price"],
+    [],
+    ["AB 100", "EA/1 R&D <MASK>A", "165.77"],
+    ["20045", "BX/30 SPONGE", "21.67", "TRUE"],
+  ];
+
+  it("reads text, numbers, inline and rich strings, cached formulas and booleans", () => {
+    expect(readXlsxGrid(workbook(base), null, limits)).toEqual(EXPECTED);
+    const sheet = readPriceSheet(readXlsxGrid(workbook(base), null, limits));
+    expect(sheet.headerLine).toBe(2);
+    expect(sheet.rows).toMatchObject([
+      { line: 4, sku: "AB 100", productName: "EA/1 R&D <MASK>A", cost: 165.77 },
+      { line: 5, sku: "20045", productName: "BX/30 SPONGE", cost: 21.67 },
+    ]);
+  });
+
+  it("gives the same grid whatever order the workbook's parts are in, every time", () => {
+    const names = Object.keys(base);
+    const orders = [
+      names,
+      [...names].reverse(),
+      // As Excel writes it: the workbook part early, worksheets, then shared strings.
+      [
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "xl/workbook.xml",
+        "xl/_rels/workbook.xml.rels",
+        "xl/worksheets/sheet1.xml",
+        "xl/worksheets/sheet2.xml",
+        "xl/sharedStrings.xml",
+      ],
+      // Shared strings first, the part that names the sheets last.
+      [
+        "xl/sharedStrings.xml",
+        "xl/worksheets/sheet2.xml",
+        "xl/worksheets/sheet1.xml",
+        "[Content_Types].xml",
+        "_rels/.rels",
+        "xl/_rels/workbook.xml.rels",
+        "xl/workbook.xml",
+      ],
+    ];
+    for (const order of orders) {
+      const bytes = workbook(base, order);
+      for (let read = 0; read < 25; read += 1) {
+        expect(readXlsxGrid(bytes, null, limits), order.join(",")).toEqual(EXPECTED);
+      }
+    }
+  });
+
+  it("skips a hidden first sheet, and takes a sheet by name in any case", () => {
+    expect(readXlsxGrid(workbook(base), "hidden FIRST", limits)).toEqual([
+      ["SKU", "Cost"],
+      ["WRONG", "1"],
+    ]);
+    expect(readXlsxGrid(workbook(base), " catalog & prices ", limits)).toEqual(EXPECTED);
+    expect(() => readXlsxGrid(workbook(base), "Missing", limits)).toThrow(
+      /No worksheet named "Missing"\. The workbook has: "Hidden first", "Catalog & Prices"/,
+    );
+    const allHidden = {
+      ...base,
+      "xl/workbook.xml": base["xl/workbook.xml"]!.replace(
+        'sheetId="2"',
+        'sheetId="2" state="veryHidden"',
+      ),
+    };
+    expect(() => readXlsxGrid(workbook(allHidden), null, limits)).toThrow(/no visible worksheet/);
+  });
+
+  it("reads a workbook with no shared strings part, and cells with no reference", () => {
+    const parts: Parts = { ...base };
+    delete parts["xl/sharedStrings.xml"];
+    parts["xl/worksheets/sheet2.xml"] = sheetXml(
+      `<row><c t="inlineStr"><is><t>SKU</t></is></c><c t="inlineStr"><is><t>Cost</t></is></c></row>` +
+        `<row><c t="inlineStr"><is><t>A-1</t></is></c><c><v>2.5</v></c></row>`,
+    );
+    expect(readXlsxGrid(workbook(parts), null, limits)).toEqual([
+      ["SKU", "Cost"],
+      ["A-1", "2.5"],
+    ]);
+  });
+
+  it("counts rows itself instead of believing the file's row numbers", () => {
+    const repeated = Array.from({ length: 30 }, () => `<row r="3"><c r="A3"><v>1</v></c></row>`);
+    const parts = { ...base, "xl/worksheets/sheet2.xml": sheetXml(repeated.join("")) };
+    // Thirty rows all numbered 3 are thirty rows.
+    expect(readXlsxGrid(workbook(parts), null, { ...limits, maxRows: 40 })).toHaveLength(32);
+    expect(() => readXlsxGrid(workbook(parts), null, { ...limits, maxRows: 20 })).toThrow(
+      /more than 20 rows/,
+    );
+    // A row numbered far ahead is refused, not padded out to.
+    const far = {
+      ...base,
+      "xl/worksheets/sheet2.xml": sheetXml(`<row r="999999"><c r="A999999"><v>1</v></c></row>`),
+    };
+    expect(() => readXlsxGrid(workbook(far), null, limits)).toThrow(/more than 1,000 rows/);
+  });
+
+  it("keeps to the column and cell limits", () => {
+    const wide = Array.from({ length: 60 }, (_, index) => `<c><v>${index}</v></c>`).join("");
+    const long = `<c r="A2" t="inlineStr"><is><t>${"x".repeat(500)}</t></is></c>`;
+    const parts = {
+      ...base,
+      "xl/worksheets/sheet2.xml": sheetXml(`<row r="1">${wide}</row><row r="2">${long}</row>`),
+    };
+    const grid = readXlsxGrid(workbook(parts), null, {
+      ...limits,
+      maxColumns: 10,
+      maxCellChars: 50,
+    });
+    expect(grid[0]).toHaveLength(10);
+    expect(grid[1]?.[0]).toHaveLength(50);
+    // A reference far to the right is dropped, not padded out to.
+    const farRight = {
+      ...base,
+      "xl/worksheets/sheet2.xml": sheetXml(
+        `<row r="1"><c r="XFD1"><v>9</v></c><c r="A1"><v>1</v></c></row>`,
+      ),
+    };
+    expect(readXlsxGrid(workbook(farRight), null, limits)).toEqual([["1"]]);
+  });
+
+  it("refuses a workbook that unpacks to more than the limit, before unpacking it", () => {
+    const parts = {
+      ...base,
+      "xl/worksheets/sheet2.xml": sheetXml(
+        `<row r="1"><c r="A1" t="inlineStr"><is><t>${"A".repeat(2_000_000)}</t></is></c></row>`,
+      ),
+    };
+    const bytes = workbook(parts);
+    // Two megabytes of one letter compress to a few kilobytes.
+    expect(bytes.length).toBeLessThan(20_000);
+    expect(() => readXlsxGrid(bytes, null, { ...limits, maxUncompressedBytes: 1_000_000 })).toThrow(
+      /unpacks to more than/,
+    );
+    // The limit counts the shared strings with the worksheet.
+    const sharedHeavy = {
+      ...base,
+      "xl/sharedStrings.xml": xml(`<sst><si><t>${"B".repeat(900_000)}</t></si></sst>`),
+    };
+    expect(() =>
+      readXlsxGrid(workbook(sharedHeavy), null, { ...limits, maxUncompressedBytes: 500_000 }),
+    ).toThrow(/unpacks to more than/);
+    // Another worksheet's size is not this one's concern, and it is never unpacked.
+    const otherHeavy = { ...base, "xl/worksheets/sheet1.xml": sheetXml("<row/>".repeat(400_000)) };
+    expect(
+      readXlsxGrid(workbook(otherHeavy), null, { ...limits, maxUncompressedBytes: 100_000 }),
+    ).toEqual(EXPECTED);
+  });
+
+  it("refuses a damaged workbook instead of reading it as a shorter list", () => {
+    const rows = Array.from(
+      { length: 400 },
+      (_, index) =>
+        `<row r="${index + 1}"><c r="A${index + 1}" t="inlineStr"><is><t>SKU-${index}-${(index * 7919) % 1000}</t></is></c><c r="B${index + 1}"><v>${index}.5</v></c></row>`,
+    ).join("");
+    const good = workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(rows) });
+    expect(readXlsxGrid(good, null, limits)).toHaveLength(400);
+
+    // Flip one byte at a time through the middle of the file: every result is
+    // either the whole list or a refusal, never part of it.
+    let refused = 0;
+    for (let at = Math.floor(good.length * 0.3); at < Math.floor(good.length * 0.8); at += 97) {
+      const bad = good.slice();
+      bad[at] = bad[at]! ^ 0x5a;
+      try {
+        expect(readXlsxGrid(bad, null, limits)).toHaveLength(400);
+      } catch (error) {
+        expect(error).toBeInstanceOf(PriceSheetError);
+        refused += 1;
+      }
+    }
+    expect(refused).toBeGreaterThan(0);
+
+    for (const cut of [10, Math.floor(good.length / 2), good.length - 30]) {
+      expect(() => readXlsxGrid(good.slice(0, cut), null, limits)).toThrow(PriceSheetError);
+    }
+    expect(() => readXlsxGrid(strToU8("not a zip at all, just text"), null, limits)).toThrow(
+      PriceSheetError,
+    );
+    const noWorkbook: Parts = { ...base };
+    delete noWorkbook["xl/workbook.xml"];
+    expect(() => readXlsxGrid(workbook(noWorkbook), null, limits)).toThrow(PriceSheetError);
+    const noSheet: Parts = { ...base };
+    delete noSheet["xl/worksheets/sheet2.xml"];
+    expect(() => readXlsxGrid(workbook(noSheet), null, limits)).toThrow(PriceSheetError);
+  });
+
+  it("decodes references and escapes, and maps cell references to columns", () => {
+    expect(
+      decodeXmlText("R&amp;D &lt;b&gt; &quot;x&quot; &apos;y&apos; &#65;&#x42; &unknown;"),
+    ).toBe("R&D <b> \"x\" 'y' AB &unknown;");
+    expect(decodeXmlText("line_x000A_break tab_x0009_ bell_x0007_")).toBe("line break tab  bell");
+    expect(columnIndex("A1")).toBe(0);
+    expect(columnIndex("Z9")).toBe(25);
+    expect(columnIndex("AA10")).toBe(26);
+    expect(columnIndex("XFD1")).toBe(16383);
+    expect(columnIndex("12")).toBe(-1);
+    expect(columnIndex(null)).toBe(-1);
+    expect(crc32(strToU8("123456789"))).toBe(0xcbf43926);
+  });
+
+  it("reads through the loader, with the loader's own limits", async () => {
+    const bytes = workbook(base);
+    const copy = bytes.slice().buffer as ArrayBuffer;
+    expect(await loadSheetGrid({ fileName: "Catalogue.XLSX", bytes: copy })).toEqual(EXPECTED);
+    expect(
+      await loadSheetGrid({ fileName: "c.xlsx", bytes: copy, sheetName: "hidden first" }),
+    ).toHaveLength(2);
   });
 });
 
@@ -902,23 +1098,108 @@ describe("this stage cannot reach a store", () => {
     });
   }
 
+  /**
+   * Every module the feature may import. The word-matching above can be
+   * walked around by a path that happens not to contain the watched words;
+   * a list of what is allowed cannot. Adding a module here is a decision,
+   * and a module that reaches a store does not belong on it.
+   */
+  const ALLOWED_IMPORTS = new Set([
+    "react",
+    "next/cache",
+    "next/link",
+    "next/navigation",
+    "lucide-react",
+    "papaparse",
+    "fflate",
+    "@prisma/client",
+    "@/components/shell/PageHeader",
+    "@/components/ui/badge",
+    "@/components/ui/button",
+    "@/components/ui/card",
+    "@/components/ui/input",
+    "@/components/ui/label",
+    "@/lib/feature-flags",
+    "@/lib/permissions",
+    "@/server/audit",
+    "@/server/db/client",
+    "@/server/permissions",
+    "@/server/services/exports/csv",
+    "@/server/services/feature-flags",
+    "@/server/services/orders/sale-rule",
+    "@/server/services/pricing/validation",
+    "@/server/services/pricing/supplier-price-update/cost-plus",
+    "@/server/services/pricing/supplier-price-update/load-sheet",
+    "@/server/services/pricing/supplier-price-update/price-sheet",
+    "@/server/services/pricing/supplier-price-update/service",
+  ]);
+  /** Relative imports: a file beside it, or the one pricing module named. */
+  const ALLOWED_RELATIVE = new Set([
+    "./actions",
+    "./bulk-form",
+    "./cost-plus",
+    "./price-sheet",
+    "./xlsx-reader",
+    "../bulk-form",
+    "../forms",
+    "../validation",
+  ]);
+
+  it("imports nothing outside a fixed list of modules", () => {
+    const seen = new Set<string>();
+    for (const file of files) {
+      const code = read(file);
+      const specifiers = [
+        ...code.matchAll(/\bfrom\s*["']([^"']+)["']/g),
+        ...code.matchAll(/\bimport\s*["']([^"']+)["']/g),
+        ...code.matchAll(/\b(?:import|require)\s*\(\s*["'`]([^"'`]+)["'`]/g),
+      ].map((match) => match[1] ?? "");
+      for (const specifier of specifiers) {
+        seen.add(specifier);
+        const allowed = specifier.startsWith(".")
+          ? ALLOWED_RELATIVE.has(specifier)
+          : ALLOWED_IMPORTS.has(specifier);
+        expect(allowed, `${file} imports ${specifier}`).toBe(true);
+      }
+      // A module name that is computed cannot be checked, so there is none.
+      expect(code, file).not.toMatch(/\b(?:import|require)\s*\(\s*[^"'`\s)]/);
+      // The request function by any spelling, and the global object it hangs on.
+      expect(stripComments(code), file).not.toMatch(/\bfetch\b|\bglobalThis\b|\bXMLHttpRequest\b/);
+    }
+    expect(seen.has("@/server/db/client")).toBe(true);
+    // The pricing module's index gathers the whole feature area; the one
+    // thing wanted from it is imported from its own file instead.
+    expect(seen.has("@/server/services/pricing")).toBe(false);
+  });
+
   it("writes only its own two tables, and the audit log through writeAudit", () => {
-    const WRITE =
-      /\.(create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)\s*\(/;
+    // Every Prisma write method, including the forms that return rows.
+    const METHODS =
+      "create|createMany|createManyAndReturn|update|updateMany|updateManyAndReturn|upsert|delete|deleteMany";
     const own = new Set(["supplierPriceUpdate", "supplierPriceUpdateItem"]);
     let seen = 0;
     for (const file of files) {
-      const code = stripComments(read(file));
-      // Any object's model write, whatever the Prisma handle is called.
+      // Whitespace and line breaks around the dots are closed up first, so a
+      // call the formatter has broken across lines reads the same.
+      const code = stripComments(read(file)).replace(/\s*\.\s*/g, ".");
       for (const match of code.matchAll(
-        /\b\w+\.(\w+)\.(?:create|createMany|createManyAndReturn|update|updateMany|upsert|delete|deleteMany)\s*\(/g,
+        new RegExp(`\\b(\\w+)\\.(\\w+)\\.(?:${METHODS})\\s*\\(`, "g"),
       )) {
         seen += 1;
-        expect(own.has(match[1] ?? ""), `${file} writes ${match[1]}`).toBe(true);
+        // Only through the two handles the service uses, never a delegate
+        // held under another name.
+        expect(["prisma", "tx"], `${file}: ${match[0]}`).toContain(match[1]);
+        expect(own.has(match[2] ?? ""), `${file} writes ${match[2]}`).toBe(true);
       }
-      // Only the service holds database writes at all.
+      // A write method called on anything else, such as a delegate kept in a
+      // variable, is not a shape this feature uses.
+      for (const match of code.matchAll(new RegExp(`(\\S+)\\.(?:${METHODS})\\s*\\(`, "g"))) {
+        expect(match[1], `${file}: ${match[0]}`).toMatch(
+          /(?:^|[^\w.])(?:prisma|tx)\.supplierPriceUpdate(?:Item)?$/,
+        );
+      }
       if (file !== `${SERVICE_DIR}/service.ts`) {
-        expect(WRITE.test(code), `${file} writes to the database`).toBe(false);
+        expect(new RegExp(`\\.(?:${METHODS})\\s*\\(`).test(code), `${file} writes`).toBe(false);
       }
     }
     expect(seen).toBeGreaterThan(5);

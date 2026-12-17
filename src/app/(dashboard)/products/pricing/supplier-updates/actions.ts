@@ -12,7 +12,7 @@ import { redirect } from "next/navigation";
 
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission } from "@/server/permissions";
-import { PricingValidationError } from "@/server/services/pricing";
+import { PricingValidationError } from "@/server/services/pricing/validation";
 import {
   CostPlusInputError,
   ITEM_KINDS,
@@ -44,7 +44,24 @@ export type SupplierUpdateActionState = { error?: string; ok?: string } | undefi
 const BASE = "/products/pricing/supplier-updates";
 const MULTIPLIER_PREFIX = "multiplier:";
 
+/**
+ * The interactive transaction ran out of time (Prisma P2028), or the
+ * connection gave up waiting for it. Everything in it was rolled back, so
+ * nothing was stored; the operator is told that in words instead of being
+ * shown an error page.
+ */
+function isTransactionTimeout(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === "P2028" || code === "P2024" || code === "P1008";
+}
+
 function actionError(error: unknown): SupplierUpdateActionState {
+  if (isTransactionTimeout(error)) {
+    return {
+      error:
+        "The database took too long and nothing was saved. Try again in a few minutes; if it happens again, upload the sheet for one store at a time.",
+    };
+  }
   if (
     error instanceof PricingValidationError ||
     error instanceof CostPlusInputError ||

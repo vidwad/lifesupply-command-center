@@ -49,6 +49,15 @@ const num = (value: unknown): number | null => {
 const skuKey = (sku: string | null | undefined): string => (sku ?? "").trim().toLowerCase();
 
 const INSERT_CHUNK = 1000;
+/**
+ * The most lines one upload may store, across all its stores. A real
+ * catalogue of 15,500 lines for two stores is about 31,000, stored locally in
+ * under ten seconds; the production database has a tenth of a CPU and this
+ * has not been timed there, so the ceiling is set near the known case rather
+ * than at what the sheet limits would allow. Past it, the operator is asked
+ * to upload one store at a time.
+ */
+export const MAX_DRAFT_LINES = 50_000;
 export const ITEMS_PAGE_SIZE = 100;
 
 /**
@@ -321,6 +330,13 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
     });
   }
 
+  const totalLines = proposals.reduce((sum, proposal) => sum + proposal.items.length, 0);
+  if (totalLines > MAX_DRAFT_LINES) {
+    throw new PricingValidationError(
+      `This upload would store ${totalLines.toLocaleString("en-CA")} lines; the limit is ${MAX_DRAFT_LINES.toLocaleString("en-CA")} at a time. Upload the sheet for one store at a time.`,
+    );
+  }
+
   const built = await prisma.$transaction(
     async (tx) => {
       const created: BuiltUpdate[] = [];
@@ -570,10 +586,12 @@ export async function decideSupplierPriceUpdateItems(args: {
       ? { id: { in: ids } }
       : { reason: args.reason ?? undefined, ...(args.kind ? { kind: args.kind } : {}) }),
   };
-  const stamp = { decidedById: args.actorUserId, decidedAt: new Date() };
 
   const changed = await prisma.$transaction(async (tx) => {
     await lockDraft(tx, args.updateId);
+    // Taken once the lock is held, so a decision is never stamped later than
+    // an approval that went ahead of it.
+    const stamp = { decidedById: args.actorUserId, decidedAt: new Date() };
     if (args.decision === "include") {
       return (
         await tx.supplierPriceUpdateItem.updateMany({
@@ -645,7 +663,7 @@ export async function approveSupplierPriceUpdate(args: {
   const result = await prisma.$transaction(async (tx) => {
     const approved = await tx.supplierPriceUpdate.updateMany({
       where: { id: args.updateId, status: "draft" },
-      data: { status: "approved", approvedById: args.actorUserId, approvedAt: new Date() },
+      data: { status: "approved", approvedById: args.actorUserId },
     });
     if (approved.count !== 1) {
       const update = await tx.supplierPriceUpdate.findUnique({
@@ -667,6 +685,11 @@ export async function approveSupplierPriceUpdate(args: {
     if (ready === 0) {
       throw new PricingValidationError("There are no ready lines to approve.");
     }
+    // Stamped while the lock is held, after the wait for it if there was one.
+    await tx.supplierPriceUpdate.update({
+      where: { id: args.updateId },
+      data: { approvedAt: new Date() },
+    });
     const byKind = await tx.supplierPriceUpdateItem.groupBy({
       by: ["kind"],
       where: { supplierPriceUpdateId: args.updateId, status: "ready" },

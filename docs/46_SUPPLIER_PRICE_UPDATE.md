@@ -41,11 +41,21 @@ Blocked lines are kept, with their reason. A list that silently drops what it co
 
 Listings the store no longer has (retired products, docs/27 §5.5.1) are never matched.
 
-### 2.4 Size limits, and where they come from
+### 2.4 Reading a workbook, and the limits
 
-A workbook is read as a stream, one row at a time, one worksheet only. Loading it whole costs hundreds of times its size on disk: independent review measured about 850 MB for a 2.6 MB workbook, on a web service with 512 MB that idles near 270 MB. Streamed, a real supplier catalogue of about 15,500 lines (1.0 MB on disk) added about 40 MB, a made-up 0.9 MB workbook about 80 MB, and a 1.9 MB one about 180 MB; a 4.8 MB CSV of 52,000 lines added about 65 MB. Hence 1.5 MB for a workbook and 5 MB for a CSV, and one sheet read at a time in the process: a second upload while one is being read is told to try again.
+A workbook is read by this feature's own reader, not by the general spreadsheet library the application uses to write exports. Two independent reviews found that library unfit for the job on a web service with 512 MB that idles near 270 MB: loaded whole, a 2.6 MB workbook took about 850 MB; and its streaming reader returned blank text for most reads of a small workbook saved by Excel, depending on timing.
 
-A workbook is a zip, and nothing fixes the order of its parts. Excel writes the part naming the worksheets first, and those workbooks stream. Some generators write it last; the stream cannot tell their worksheets apart, so those are read whole, and only when the file is under 250 KB. A larger one is refused with a request for CSV.
+The reader is short and strict. A workbook is a zip of XML parts, and it:
+
+- reads the zip's own directory first, and refuses the file before unpacking anything when the worksheet and the shared strings together declare more than 40 MB, so a small file that unpacks enormously is turned away on its own description;
+- unpacks only the list of sheets, the shared strings and the one worksheet asked for; another worksheet is never unpacked, whatever its size;
+- checks each part it unpacked against the length and the checksum the zip records, so a damaged file is refused and never read as a shorter list;
+- walks the worksheet a row at a time, counts the rows itself instead of believing the row numbers written in the file, keeps the first 40 columns and the first 200 characters of a cell;
+- is synchronous and uses no temporary files, so the same bytes give the same grid every time.
+
+Limits: a workbook up to 1.5 MB on disk, a CSV up to 5 MB, about 60,000 lines, and at most 50,000 stored lines per upload across its stores; past that the operator is asked to upload one store at a time. One sheet is read at a time in the process.
+
+Measured with this reader, as memory added at the peak in a fresh process: the real supplier catalogue (about 15,500 lines, 1.0 MB on disk) about 55 MB in a third of a second; a made-up workbook of 18,000 lines at the 1.5 MB limit about 50 MB; a 4.8 MB CSV of 52,000 lines about 57 MB. The second review's adversarial files (a 400 MB cell in a 0.4 MB file, 3.4 million rows all carrying the same row number, 250,000 unique long strings, a huge second worksheet, files cut short or corrupted) were each refused within a few milliseconds or read for under 20 MB.
 
 Costs are read strictly. A comma is a thousands separator only when exactly three digits follow it; `12,50` is refused, not read as 1,250.
 
@@ -56,7 +66,7 @@ Costs are read strictly. A comma is a thousands separator only when exactly thre
 - **Audit.** Creation, each decision (with the count of lines and the reason or line ids), approval, cancellation and each export write an audit entry. The export carries supplier costs, so who took it out is recorded.
 - **One thing at a time.** A line decision, an approval and a cancellation on the same update each take that update's row lock inside a transaction and re-check that it is still a draft, so a line cannot change under an approval already recorded, and the count of lines written to the audit entry is the count approved. All the drafts from one upload are stored under one transaction: a failure on the second store leaves nothing behind for a retry to duplicate.
 - **Export.** Text that came from the supplier's sheet (SKU, name) is written as plain text when it starts with `=`, `+`, `-` or `@`, so opening the export in a spreadsheet cannot run it as a formula.
-- **No route to a store.** The feature's modules import no BigCommerce client, import no HTTP client and call no `fetch`, use no raw SQL, name neither write-back flag, and write only their own two tables, plus audit entries through the shared audit writer. A test walks every source file under the feature's three directories and fails if any of that changes.
+- **No route to a store.** The feature's modules import only from a fixed list of modules, none of which reaches a store; they call no `fetch`, use no raw SQL, name neither write-back flag, and write only their own two tables, plus audit entries through the shared audit writer. A test walks every source file under the feature's three directories and fails if a file imports anything off the list or writes to another table. The test reads source text, so it is a tripwire for an honest change, not proof against a determined one; the review of each change is the other half.
 - **Data.** Two tables, `supplier_price_updates` and `supplier_price_update_items` (migration `20261217040000_supplier_price_update`). Supplier costs live in the database only. The repository is public: a supplier's sheet is never committed to it, and no cost appears in these documents.
 
 ## 4. What stage 1 does not do
@@ -93,15 +103,19 @@ Open decisions for the owner before stage 2:
 
 ## 6. Verification record
 
-**Checks.** Type check, lint, format, the unit suite and the production build, run locally on the branch and again by CI.
+**Checks.** Type check, lint, format, the unit suite and the production build, run locally on the branch. CI's result is read from GitHub before any merge, and is not assumed from the local run: it was red once on this work when the local run was green.
 
-**Independent review.** The first review returned NO-GO on one point, that a workbook within the size limit could exhaust the web service's memory, and confirmed it found no path from the feature to a store. Its findings were addressed in a second commit: the streamed reader and measured limits (§2.4), the row lock (§3), a ceiling on costs and on the stored percent change, plain-text export cells, a wider source-reading test, strict reading of commas, and the smaller points listed in §4.
+**Independent review.** Three rounds so far.
 
-**The real sheet, read locally.** The supplier's catalogue was read from a copy outside the repository: one visible worksheet, headings on the second row under a disclaimer, about 15,500 lines, every one with an item number and a cost, no item number repeated. The reader chose the item number, the cost (not the suggested retail price beside it) and the description without being told. The sheet also carries manufacturer, category, barcode, suggested retail price, a heavy-item fee on a few hundred lines and a taxable flag, none of which stage 1 uses.
+- The first returned NO-GO on one point, that a workbook within the size limit could exhaust the web service's memory, and reported finding no path from the feature to a store. A second commit addressed it and the review's other findings: the row lock (§3), a ceiling on costs and on the stored percent change, plain-text export cells, a wider source-reading test, strict reading of commas.
+- The second returned NO-GO on that second commit. CI was red on it: a test passed or failed by chance, which the local runs had not shown. Behind that, the spreadsheet library's streaming reader, which the second commit had moved to, returned blank text for most reads of a small workbook saved by Excel, and a crafted workbook could still take the process past its memory. It confirmed the lock, the numeric ceilings and the migration, and found the source-reading test still possible to walk around.
+- The third commit replaces the reader (§2.4), replaces its tests with ones built from hand-made workbooks in several part orders, including Excel's, lists the modules the feature may import, reports a database timeout in words, caps the lines one upload may store, and takes timestamps under the lock.
+
+**The real sheet, read locally.** The supplier's catalogue was read from a copy outside the repository: one visible worksheet, headings on the second row under a disclaimer, about 15,500 lines, every one with an item number and a cost, no item number repeated. The reader chose the item number, the cost (not the suggested retail price beside it) and the description without being told, and every one of about 123,000 cells agreed with the spreadsheet library's own whole-file read of the same workbook, apart from a title merged across the first row, which the library repeats in each merged cell. The sheet also carries manufacturer, category, barcode, suggested retail price, a heavy-item fee on a few hundred lines and a taxable flag, none of which stage 1 uses.
 
 **Match rate, sampled.** A sample of 240 item numbers, every sixty-fifth in sorted order, was looked up in the production catalogue with one read-only query: 93% matched a live listing on WellmartMedical.com and 85% on LifeSupply.ca. A sample, not the full match; the draft gives the exact figures.
 
-**At full size, locally.** Uploading the real sheet for both stores on the built application, against a local database, stored both drafts (about 31,000 lines) in about nine seconds, added about 125 MB to the server process at its peak, and the review pages answered in about a third of a second. The local catalogue holds a handful of test listings, so every line was "not found" there: this measured size, not pricing.
+**At full size, locally.** Uploading the real sheet as a full catalogue for both stores on the built application, against a local database, with the reader described in §2.4, stored both drafts (about 31,000 lines) in about eleven seconds and added about 135 MB to the server process at its peak; the review pages answered in about a quarter of a second and the export in about a second. The local catalogue holds a handful of test listings, so every line was a new product there: this measured size, not pricing.
 
 **The flow, locally.** Upload, review, include by reason, leave out, restore, approve, cancel and export were driven in a browser with a made-up eleven-line workbook whose SKUs do exist locally. Counts and prices matched hand calculation, the pages had no sideways overflow at 1440 or 390 wide, and no script error was raised. That run was before the review fixes; after them the unit suite and the full-size run above were repeated, not the eleven-line flow.
 
