@@ -58,9 +58,11 @@ import {
   BATCH_TIME_BUDGET_MS,
   decideRollback,
   decideSend,
+  JUDGED_NOT_LANDED_REASONS,
   LISTING_REJECTION_STATUSES,
   MAX_BATCH,
   MAX_CONSECUTIVE_REJECTIONS,
+  MAX_CONSECUTIVE_RETRY_REJECTIONS,
   READ_FAILED_NOTE,
   REJECTED_NOTE,
   resolveSendTarget,
@@ -482,6 +484,7 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
     const lines = [...unsettled, ...fresh, ...triedBefore];
     /** Prices the store rejected one after another in this batch. */
     let rejections = 0;
+    let retryRejections = 0;
 
     for (const line of lines) {
       if (Date.now() - started > BATCH_TIME_BUDGET_MS) {
@@ -590,6 +593,15 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
             OR: [
               { status: "queued" },
               { status: "failed", reason: { in: [...UNKNOWN_OUTCOME_REASONS] } },
+              // A store can apply a write after answering it with an error:
+              // an attempt judged from one reading not to have landed, at
+              // this price and from the price that was reviewed, is taken to
+              // be how the price got there.
+              {
+                status: "failed",
+                reason: { in: [...JUDGED_NOT_LANDED_REASONS] },
+                oldPrice: num(line.currentRegularPrice),
+              },
             ],
           },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -660,6 +672,7 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         await mark("sent", null);
         result.written += 1;
         rejections = 0;
+        retryRejections = 0;
         continue;
       }
       if (reason === REJECTED_NOTE) {
@@ -671,7 +684,12 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         // A line being tried again after an earlier rejection says nothing
         // new by being rejected again, and must not stop the others behind
         // it from having their retry: the batch's size bounds the cost.
-        if (retrying.has(line.id)) continue;
+        if (retrying.has(line.id)) {
+          retryRejections += 1;
+          if (retryRejections < MAX_CONSECUTIVE_RETRY_REJECTIONS) continue;
+          result.stopped = `The store rejected ${retryRejections} prices in a row that it had rejected before. Nothing further was sent; those lines will be tried again.`;
+          break;
+        }
         rejections += 1;
         if (rejections < MAX_CONSECUTIVE_REJECTIONS) continue;
         // Several running is more likely the request than the listings.
@@ -730,6 +748,7 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         : [];
     const logs = [...untried, ...again];
     let rejections = 0;
+    let retryRejections = 0;
 
     for (const log of logs) {
       if (Date.now() - started > BATCH_TIME_BUDGET_MS) {
@@ -761,7 +780,12 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
       const neverLanded = async () => {
         await prisma.supplierPriceSendLog.update({
           where: { id: log.id },
-          data: { status: "failed", reason: "did_not_land", completedAt: new Date() },
+          data: {
+            status: "failed",
+            reason: "did_not_land",
+            completedAt: new Date(),
+            rollbackNote: null,
+          },
         });
         if (log.supplierPriceUpdateItemId) {
           await prisma.supplierPriceUpdateItem.updateMany({
@@ -845,6 +869,7 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         await restored();
         result.written += 1;
         rejections = 0;
+        retryRejections = 0;
         continue;
       }
       result.failed += 1;
@@ -858,7 +883,12 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         // A row already being tried again does not count toward the stop: a
         // few rows the store will never take back must not starve the retry
         // of the rows behind them.
-        if (wasRetry) continue;
+        if (wasRetry) {
+          retryRejections += 1;
+          if (retryRejections < MAX_CONSECUTIVE_RETRY_REJECTIONS) continue;
+          result.stopped = `The store rejected ${retryRejections} prices in a row that it had rejected before. Nothing further was put back; those lines will be tried again.`;
+          break;
+        }
         rejections += 1;
         if (rejections < MAX_CONSECUTIVE_REJECTIONS) continue;
         result.stopped = `The store rejected ${rejections} prices in a row (${wrote.ok ? "" : wrote.message}). Nothing further was put back; those lines will be tried again after the others.`;
