@@ -38,7 +38,10 @@ const NOTE_LABELS: Record<string, string> = {
   write_failed: "The store would not take the price",
   store_error: "The store had an error, so it is not known whether the price was taken",
   did_not_land: "An earlier attempt was found not to have reached the store",
-  store_rejected_price: "The store rejected this price for this listing",
+  store_rejected_price:
+    "The store rejected this price for this listing; it is tried again after the other lines",
+  retry_after_store_rejection: "The store rejected putting this price back; it will be tried again",
+  confirmed_on_rollback: "Found in the store when it was put back",
   no_answer_from_store: "The store did not answer, so it is not known whether the price was taken",
   confirmed_on_retry: "An earlier attempt was found to have landed",
   store_did_not_confirm_price: "The store did not confirm the price",
@@ -65,7 +68,8 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
   const unavailable = flagsOff.length > 0 || !canSend || summary.batchRunning;
   const sendBlocked = !approved || unavailable;
   // Prices already sent can be put back after the update is cancelled.
-  const rollbackBlocked = !(approved || update.status === "cancelled") || unavailable;
+  const rollbackBlocked =
+    !(approved || (update.status === "cancelled" && update.approvedAt != null)) || unavailable;
 
   const tiles: { label: string; value: number }[] = [
     { label: "Approved price lines", value: summary.total },
@@ -166,12 +170,12 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
           <CardHeader>
             <CardTitle>Put prices back</CardTitle>
             <CardDescription>
-              {summary.canRollBack.toLocaleString("en-CA")} sent line
-              {summary.canRollBack === 1 ? " holds" : "s hold"} the price the store had before. A
-              price is put back only where the store still shows the price that was sent; if someone
-              has changed it since, it is left alone and listed below. A line the store already
-              showed at the new price when it was read was not written by this update and has
-              nothing to put back.
+              {summary.canRollBack.toLocaleString("en-CA")} attempt
+              {summary.canRollBack === 1 ? " holds" : "s hold"} the price the store had before,
+              counting those whose answer from the store was unclear. A price is put back only where
+              the store still shows the price that was sent; if someone has changed it since, it is
+              left alone and listed below. A line the store already showed at the new price when it
+              was read was not written by this update and has nothing to put back.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -190,7 +194,8 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
           <CardTitle>Lines left for a person</CardTitle>
           <CardDescription>
             Skipped, refused and failed lines, up to 200. A failed line is tried again by a later
-            batch; skipped and refused lines are not.
+            batch; skipped and refused lines are not. A line the store could not be read for keeps
+            its place at the front until it can be.
           </CardDescription>
         </CardHeader>
         <CardContent>

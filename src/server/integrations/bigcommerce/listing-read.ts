@@ -28,6 +28,12 @@ export type LiveProduct = {
   salePrice: number | null;
   /** The variant BigCommerce keeps for a product without options. */
   baseVariantId: string | null;
+  /**
+   * Whether the answer carried the field at all. An answer that leaves it out
+   * says nothing about where a price belongs, and must not be read as "the
+   * product has no base variant".
+   */
+  baseVariantStated: boolean;
 };
 
 export type LiveVariant = {
@@ -115,16 +121,6 @@ export async function readLiveProduct(args: {
   if (id !== args.productId) {
     return { ok: false, status: "shape", message: "BigCommerce answered with another product." };
   }
-  // The base variant decides whether a price belongs on the product or on a
-  // variant. An answer that leaves the field out says nothing either way, and
-  // guessing could reprice the wrong record, so it is not taken as "none".
-  if (!("base_variant_id" in read.record)) {
-    return {
-      ok: false,
-      status: "shape",
-      message: "BigCommerce did not say whether the product has a base variant.",
-    };
-  }
   return {
     ok: true,
     product: {
@@ -134,6 +130,7 @@ export async function readLiveProduct(args: {
       price: numberOrNull(read.record.price),
       salePrice: numberOrNull(read.record.sale_price),
       baseVariantId: idOrNull(read.record.base_variant_id),
+      baseVariantStated: "base_variant_id" in read.record,
     },
   };
 }
