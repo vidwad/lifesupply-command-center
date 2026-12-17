@@ -10,7 +10,33 @@
 import { prisma } from "@/server/db/client";
 import { isFeatureOn } from "@/server/services/feature-flags";
 
-import { REQUIRED_SEND_FLAGS } from "./rules";
+import type { Prisma } from "@prisma/client";
+
+import { REQUIRED_SEND_FLAGS, ROLLBACK_RETRY_NOTE, UNKNOWN_OUTCOME_REASONS } from "./rules";
+
+/**
+ * The attempts of one update whose price may be live in the store and has
+ * not been put back or set aside: those confirmed sent, and those whose
+ * outcome is unknown (left open, or answered unclearly). One definition,
+ * used by the rollback itself and by the page's count, so the page can never
+ * say there is nothing to put back when the rollback would find something.
+ */
+export function rollbackEligibleWhere(updateId: string): Prisma.SupplierPriceSendLogWhereInput {
+  return {
+    supplierPriceUpdateId: updateId,
+    rolledBackAt: null,
+    AND: [
+      { OR: [{ rollbackNote: null }, { rollbackNote: ROLLBACK_RETRY_NOTE }] },
+      {
+        OR: [
+          { status: "sent" },
+          { status: "queued" },
+          { status: "failed", reason: { in: [...UNKNOWN_OUTCOME_REASONS] } },
+        ],
+      },
+    ],
+  };
+}
 
 /** Which of the required flags are off. Shared by the page and the service. */
 export async function flagsBlockingSupplierPriceSend(): Promise<string[]> {
@@ -30,7 +56,7 @@ export type SupplierPriceSendSummary = {
   /** Not yet tried, or to be tried again. */
   waiting: number;
   counts: Record<SendState, number>;
-  /** Sent lines that hold an earlier price and have not been put back. */
+  /** Attempts whose price may be live in the store and has not been put back. */
   canRollBack: number;
   batchRunning: boolean;
 };
@@ -59,12 +85,7 @@ export async function getSupplierPriceSendSummary(
   }
   const total = untried + SEND_STATES.reduce((sum, state) => sum + counts[state], 0);
   const canRollBack = await prisma.supplierPriceSendLog.count({
-    where: {
-      supplierPriceUpdateId: updateId,
-      status: "sent",
-      rolledBackAt: null,
-      rollbackNote: null,
-    },
+    where: rollbackEligibleWhere(updateId),
   });
   return {
     total,

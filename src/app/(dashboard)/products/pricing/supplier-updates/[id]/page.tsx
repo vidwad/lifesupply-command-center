@@ -223,10 +223,13 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={UPDATE_VARIANT[update.status]}>{update.status}</Badge>
-            {update.status === "approved" ? (
+            {update.status === "approved" ||
+            (update.status === "cancelled" && update.approvedAt != null) ? (
               <Button asChild variant="outline">
                 <Link href={`/products/pricing/supplier-sends/${update.id}`}>
-                  Send prices to the store
+                  {update.status === "approved"
+                    ? "Send prices to the store"
+                    : "Prices sent to the store"}
                 </Link>
               </Button>
             ) : null}

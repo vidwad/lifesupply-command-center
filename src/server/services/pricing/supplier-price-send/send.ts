@@ -61,13 +61,15 @@ import {
   LISTING_REJECTION_STATUSES,
   MAX_BATCH,
   MAX_CONSECUTIVE_REJECTIONS,
+  REJECTED_NOTE,
   resolveSendTarget,
+  ROLLBACK_RETRY_NOTE,
   SEND_LEASE_MS,
   SEND_PERMISSION,
   UNKNOWN_OUTCOME_REASONS,
   type LiveListing,
 } from "./rules";
-import { flagsBlockingSupplierPriceSend } from "./send-read";
+import { flagsBlockingSupplierPriceSend, rollbackEligibleWhere } from "./send-read";
 
 const num = (value: unknown): number | null => {
   if (value == null) return null;
@@ -319,6 +321,17 @@ async function readLine(args: {
   const product = await readLiveProduct({ credentials: args.credentials, productId });
   if (!product.ok) return readFailure(product);
 
+  // Where a price belongs is decided by the product's base variant. An
+  // answer that leaves the field out decides nothing, so a line is not
+  // placed on a guess. A rollback already knows where it wrote.
+  if (!args.knownScope && !product.product.baseVariantStated) {
+    return {
+      ok: false,
+      gone: false,
+      unplaced: false,
+      message: "BigCommerce did not say whether the product has a base variant.",
+    };
+  }
   const knownVariantId = args.variantSourceId?.trim() ?? "";
   const target: RegularPriceTarget | null =
     args.knownScope === "product"
@@ -382,6 +395,8 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
     const select = {
       id: true,
       sku: true,
+      sendStatus: true,
+      sendNote: true,
       matchedSku: true,
       costPrice: true,
       heavyFee: true,
@@ -420,7 +435,16 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
             where: {
               ...ready,
               id: { notIn: unsettled.map((line) => line.id) },
-              OR: [{ sendStatus: null }, { sendStatus: "failed" }],
+              OR: [
+                { sendStatus: null },
+                {
+                  sendStatus: "failed",
+                  OR: [
+                    { sendNote: null },
+                    { sendNote: { notIn: [...UNKNOWN_OUTCOME_REASONS, REJECTED_NOTE] } },
+                  ],
+                },
+              ],
             },
             orderBy: [
               { sendStatus: { sort: "asc", nulls: "first" } },
@@ -431,9 +455,20 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
             select,
           })
         : [];
-    const lines = [...unsettled, ...fresh];
-    /** Lines the store rejected one after another, most recent last. */
-    let rejectedRun: string[] = [];
+    // Last, and only when there is room, lines the store rejected before:
+    // they are tried again, but never ahead of a line that has had no turn.
+    const rejectedBefore =
+      unsettled.length + fresh.length < take
+        ? await prisma.supplierPriceUpdateItem.findMany({
+            where: { ...ready, sendStatus: "failed", sendNote: REJECTED_NOTE },
+            orderBy: [{ uploadRow: "asc" }, { id: "asc" }],
+            take: take - unsettled.length - fresh.length,
+            select,
+          })
+        : [];
+    const lines = [...unsettled, ...fresh, ...rejectedBefore];
+    /** Prices the store rejected one after another in this batch. */
+    let rejections = 0;
 
     for (const line of lines) {
       if (Date.now() - started > BATCH_TIME_BUDGET_MS) {
@@ -449,9 +484,20 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
           where: { id: line.id },
           data: { sendStatus, sendNote, sentAt: sendStatus === "sent" ? new Date() : null },
         });
-      /** The line is left for a person: nothing is written and nothing stays open. */
-      const setAside = async (sendStatus: "skipped" | "refused", sendNote: string) => {
-        await closeOpenLogs(line.id);
+      /**
+       * The line is left for a person and nothing is written. Earlier
+       * attempts on it are closed only when the store was read and the price
+       * found not to be there: a line set aside without that reading (no
+       * usable link to the store, or the listing gone) says nothing about
+       * whether an earlier attempt landed, and its rows are left for a
+       * rollback to settle from the ids they hold.
+       */
+      const setAside = async (
+        sendStatus: "skipped" | "refused",
+        sendNote: string,
+        priceWasRead: boolean,
+      ) => {
+        if (priceWasRead) await closeOpenLogs(line.id);
         await mark(sendStatus, sendNote);
         if (sendStatus === "skipped") result.skipped += 1;
         else result.refused += 1;
@@ -465,7 +511,7 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         line.product.sourceSystem === "bigcommerce" &&
         line.productVariant?.sourceSystem === "bigcommerce";
       if (!mapped) {
-        await setAside("refused", "no_store_listing");
+        await setAside("refused", "no_store_listing", false);
         continue;
       }
 
@@ -476,14 +522,19 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
       });
       if (!read.ok) {
         if (read.gone) {
-          await setAside("refused", "listing_not_found_in_store");
+          await setAside("refused", "listing_not_found_in_store", false);
           continue;
         }
         if (read.unplaced) {
-          await setAside("refused", "no_store_listing");
+          await setAside("refused", "no_store_listing", false);
           continue;
         }
-        await mark("failed", "read_failed");
+        // A line whose last attempt may have landed keeps that standing when
+        // it cannot be read: it must stay first in line to be read again.
+        const unsettledLine =
+          line.sendStatus === "queued" ||
+          (line.sendStatus === "failed" && unknownOutcome(line.sendNote ?? ""));
+        if (!unsettledLine) await mark("failed", "read_failed");
         result.failed += 1;
         result.stopped = `The store did not answer as expected (${read.message}). Nothing further was sent.`;
         break;
@@ -501,11 +552,14 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         read.live,
       );
       if (verdict.action === "refuse") {
-        await setAside("refused", verdict.reason);
+        // An identity that could not be confirmed is not a reading of the price.
+        const read_ =
+          verdict.reason !== "sku_mismatch" && verdict.reason !== "listing_identity_unverifiable";
+        await setAside("refused", verdict.reason, read_);
         continue;
       }
       if (verdict.action === "skip") {
-        await setAside("skipped", verdict.reason);
+        await setAside("skipped", verdict.reason, true);
         continue;
       }
       if (proposed == null) continue; // decideSend has refused this already.
@@ -592,32 +646,26 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
       if (confirmed) {
         await mark("sent", null);
         result.written += 1;
-        rejectedRun = [];
+        rejections = 0;
         continue;
       }
-      if (reason === "store_rejected_price") {
+      if (reason === REJECTED_NOTE) {
         // The store said no to this price for this listing. That is about
-        // the line, not the batch: it is left for a person and not retried.
-        await mark("refused", reason);
+        // the line, not the batch: the batch carries on, and the line is
+        // tried again only after every other line has had its turn.
+        await mark("failed", reason);
         result.refused += 1;
-        rejectedRun.push(line.id);
-        if (rejectedRun.length < MAX_CONSECUTIVE_REJECTIONS) continue;
-        // Several running is more likely the request than the listings. The
-        // lines are put back to be tried again, and the batch stops.
-        await prisma.supplierPriceUpdateItem.updateMany({
-          where: { id: { in: rejectedRun }, sendStatus: "refused", sendNote: reason },
-          data: { sendStatus: "failed" },
-        });
-        result.refused -= rejectedRun.length;
-        result.failed += rejectedRun.length;
-        result.stopped = `The store rejected ${rejectedRun.length} prices in a row (${wrote.ok ? "" : wrote.message}). That is more likely the request than the listings, so nothing further was sent and those lines were left to be tried again.`;
+        rejections += 1;
+        if (rejections < MAX_CONSECUTIVE_REJECTIONS) continue;
+        // Several running is more likely the request than the listings.
+        result.stopped = `The store rejected ${rejections} prices in a row (${wrote.ok ? "" : wrote.message}). That is more likely the request than the listings, so nothing further was sent. Those lines will be tried again.`;
         break;
       }
       await mark("failed", reason);
       result.failed += 1;
       result.stopped =
         reason && unknownOutcome(reason)
-          ? `The store did not answer clearly (${wrote.ok ? "it did not confirm the price" : wrote.message}), so it is not known whether that price was taken. Nothing further was sent; the next batch reads that listing before anything else.`
+          ? `The store did not answer clearly (${wrote.ok ? "it did not confirm the price" : wrote.message}), so it is not known whether that price was taken. Nothing further was sent; the next batch reads that listing before anything new.`
           : `The store would not take a price (${wrote.ok ? "" : wrote.message}). Nothing further was sent.`;
       break;
     }
@@ -646,24 +694,24 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
   const started = Date.now();
   try {
     const take = Math.max(1, Math.min(MAX_BATCH, Math.trunc(args.batchSize) || 1));
-    const logs = await prisma.supplierPriceSendLog.findMany({
-      where: {
-        supplierPriceUpdateId: args.updateId,
-        storeId,
-        rolledBackAt: null,
-        rollbackNote: null,
-        // Sent rows, and rows whose outcome is unknown: an attempt left open
-        // or one whose answer was lost may be a live price, and putting it
-        // back must not depend on a send batch having read it first.
-        OR: [
-          { status: "sent" },
-          { status: "queued" },
-          { status: "failed", reason: { in: [...UNKNOWN_OUTCOME_REASONS] } },
-        ],
-      },
-      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    // Rows whose rollback the store has not rejected come first; those it
+    // has are tried again after them, so they can never hold up the rest.
+    const eligible = { ...rollbackEligibleWhere(args.updateId), storeId };
+    const order = [{ createdAt: "asc" as const }, { id: "asc" as const }];
+    const untried = await prisma.supplierPriceSendLog.findMany({
+      where: { ...eligible, rollbackNote: null },
+      orderBy: order,
       take,
     });
+    const again =
+      untried.length < take
+        ? await prisma.supplierPriceSendLog.findMany({
+            where: { ...eligible, rollbackNote: ROLLBACK_RETRY_NOTE },
+            orderBy: order,
+            take: take - untried.length,
+          })
+        : [];
+    const logs = [...untried, ...again];
     let rejections = 0;
 
     for (const log of logs) {
@@ -742,6 +790,17 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         result.stopped = stop;
         break;
       }
+      if (log.status !== "sent") {
+        // The store shows the price this attempt sent: it landed. That is
+        // recorded before the old price goes out, so that if this request's
+        // own answer is lost, the next reading (old price in the store) is
+        // understood as a rollback done and not as a price that never came.
+        await prisma.supplierPriceSendLog.update({
+          where: { id: log.id },
+          data: { status: "sent", reason: "confirmed_on_rollback", completedAt: new Date() },
+        });
+        log.status = "sent";
+      }
       const wrote = await writeBigCommerceRegularPrice({
         credentials,
         target: read.target,
@@ -754,21 +813,22 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         continue;
       }
       result.failed += 1;
-      if (!wrote.ok && rejectedByStore(wrote.status)) {
-        // The row is left as it is, to be tried again: a price that is live
-        // in the store must never lose its way back over one refusal.
+      const why = failureReason(wrote);
+      if (why === REJECTED_NOTE) {
+        // The row stays eligible: a price that is live in the store must
+        // never lose its way back over a refusal. It goes behind the rows
+        // not yet rejected.
+        await setAside(ROLLBACK_RETRY_NOTE);
         rejections += 1;
         if (rejections < MAX_CONSECUTIVE_REJECTIONS) continue;
-        result.stopped = `The store rejected ${rejections} prices in a row (${wrote.message}). Nothing further was put back; those lines can be tried again.`;
+        result.stopped = `The store rejected ${rejections} prices in a row (${wrote.ok ? "" : wrote.message}). Nothing further was put back; those lines will be tried again after the others.`;
         break;
       }
       // Left as it was: the next batch reads the listing again, and if the
       // old price did land it is marked put back then.
-      result.stopped = wrote.ok
-        ? "The store accepted a price but did not confirm it. Nothing further was put back; the next batch reads that listing again."
-        : wrote.status === "network"
-          ? `The store did not answer (${wrote.message}), so it is not known whether that price was put back. Nothing further was put back; the next batch reads that listing again.`
-          : `The store would not take a price (${wrote.message}). Nothing further was put back.`;
+      result.stopped = unknownOutcome(why)
+        ? `The store did not answer clearly (${wrote.ok ? "it did not confirm the price" : wrote.message}), so it is not known whether that price was put back. Nothing further was put back; the next batch reads that listing again.`
+        : `The store would not take a price (${wrote.ok ? "" : wrote.message}). Nothing further was put back.`;
       break;
     }
   } finally {

@@ -53,6 +53,16 @@ export const UNKNOWN_OUTCOME_REASONS = [
 export const MAX_CONSECUTIVE_REJECTIONS = 3;
 
 /**
+ * The note on a rollback the store rejected. The row stays eligible and is
+ * tried again, but after every row that has not been rejected, so that a
+ * few listings the store will not take back can never hold up the rest.
+ */
+export const ROLLBACK_RETRY_NOTE = "retry_after_store_rejection";
+
+/** The note on a line whose price the store rejected for that listing. */
+export const REJECTED_NOTE = "store_rejected_price";
+
+/**
  * Statuses the store answers when it will not take a price for one listing.
  * Anything else that is not a success is about the request, the access or
  * the pace, or leaves the outcome unknown, and stops the batch.
