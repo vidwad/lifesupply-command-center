@@ -71,6 +71,23 @@ export const READ_FAILED_NOTE = "read_failed";
 export const REJECTED_NOTE = "store_rejected_price";
 
 /**
+ * Rejections in a row, among lines or rows already being tried again, after
+ * which a batch stops. They do not count toward the stop above, so that a
+ * few the store will never take cannot starve the rest; but a store that
+ * rejects everything must not be sent a whole batch of two hundred either.
+ */
+export const MAX_CONSECUTIVE_RETRY_REJECTIONS = 10;
+
+/**
+ * Reasons on an attempt that was judged, from one reading of the store, not
+ * to have landed. A store can apply a write after answering it with an error
+ * or after our wait ran out, so that judgement can be overtaken: if the same
+ * price is later found on the listing, the attempt is taken to have landed
+ * after all, and its old price can be put back.
+ */
+export const JUDGED_NOT_LANDED_REASONS = ["did_not_land", "not_confirmed"] as const;
+
+/**
  * Statuses the store answers when it will not take a price for one listing.
  * Anything else that is not a success is about the request, the access or
  * the pace, or leaves the outcome unknown, and stops the batch.
