@@ -1,7 +1,7 @@
 # 46 — Supplier Price Update
 
 **Opened:** December 17, 2026 (UTC), at the product owner's instruction.
-**Status:** Stage 1 built (upload, match, propose, review, approve). Stage 2 (sending approved prices to a store) is not built. No part of this feature changes a price in a store today.
+**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2 (sending approved decisions to a store) is not built. No part of this feature changes anything in a store today.
 
 ## 1. What the owner asked for
 
@@ -106,3 +106,79 @@ Open decisions for the owner before stage 2:
 **The flow, locally.** Upload, review, include by reason, leave out, restore, approve, cancel and export were driven in a browser with a made-up eleven-line workbook whose SKUs do exist locally. Counts and prices matched hand calculation, the pages had no sideways overflow at 1440 or 390 wide, and no script error was raised. That run was before the review fixes; after them the unit suite and the full-size run above were repeated, not the eleven-line flow.
 
 **Not verified.** The upload on production: the production database has a tenth of a CPU, and storing about 31,000 lines in one transaction there has not been timed. Prices against the production catalogue, which only the first real draft will show. A phone. The browser runs were one-off scripts, not part of the Playwright suite.
+
+## 7. The full-catalogue stage
+
+Added December 17, 2026 (UTC), at the product owner's instruction, after the supplier's real catalogue had been read.
+
+### 7.1 The owner's decisions
+
+- **Heavy-item fee.** Where the sheet carries a heavy-item fee for a line, it is added to the cost before the multiplier: price = (cost + fee) × multiplier. The fee is stored on the line as its own figure and shown beside the cost.
+- **Suggested retail price.** Ignored. The sheet's SRP column is not read.
+- **Listings no longer on the supplier's list.** Only a listing clearly marked as this supplier's is considered. A listing marked for another supplier, or not marked at all, is disregarded: its absence from this supplier's catalogue says nothing about whether it can still be bought.
+- **Existing products.** Only the price changes. Descriptions, names and images are not part of an update.
+- **New products without photos** are to be recommended for images.
+
+### 7.2 The supplier marker
+
+The stores mark a listing's supplier in BigCommerce's Bin Picking Number: `BBM01` and `BBM01-No Image` for Best Buy Medical, and other suppliers' names on theirs. The Command Center held that value only inside each product's stored raw record, which the production database cannot search at a useful speed, so the product sync now keeps it as `Product.supplierTag`, indexed with the store.
+
+**The field is empty until a sync has read each listing since the migration.** The daily incremental sync only reads listings the store has changed, so filling it for the whole catalogue takes one full catalogue sync from the Products page, which is the owner's to start. A full-catalogue draft built before that sees few or no marked listings; the review page says so in a warning, with the counts, rather than showing an empty tab that would read as "nothing is missing".
+
+At upload the operator gives the marker as the start of the tag, for example `BBM`. A tag matches when it is the marker alone, or the marker followed by digits and then, if anything, a separator and a note: `BBM` matches `BBM01` and `BBM01-No Image`; `BB` matches `BB` and `BB2`; neither matches `BBraun`. A full-catalogue upload with no marker is refused.
+
+### 7.3 Three kinds of line
+
+A full-catalogue draft has three tabs. All three use the same statuses and the same decisions underneath, so every bulk action serves all of them; the page words each for what it means.
+
+| Kind | What it is | Waiting | Decided to go ahead | Set aside |
+|---|---|---|---|---|
+| Price changes | A product on the sheet that the store lists. | Needs review | Ready | Left out |
+| New products | A product on the sheet that the store does not list, with the price the markup would give. | To decide | To add | Ignored |
+| No longer on the list | A listing marked as this supplier's that the sheet does not have, with its stock and its units sold in the last ninety days. | To decide | To archive | Kept |
+
+A listing off the list always waits for a person. Its reason carries a recommendation: no stock and no sales in ninety days suggests archiving; stock on hand or recent sales suggests keeping it until that is dealt with. Units sold are counted through the sale rule, like every other order figure. The ninety days and the two-way split are a default the owner was offered and has not yet confirmed.
+
+Without the full-catalogue tick, a sheet is treated as a partial price list: a line the store does not have is blocked as "not found", as in stage 1, and no listing is raised as missing.
+
+### 7.4 Abnormal lines
+
+Two more reasons hold a price line for a person, ahead of the percentage threshold:
+
+- **The new cost is at or above the current selling price.** The clearest sign that the sheet's unit is not the listing's, a case cost against a listing sold by the box.
+- **The cost moved sharply since this supplier's last list**, by more than the review threshold either way. The previous cost is read from the supplier's last approved update for the same store, so it applies from the second list on and only when the supplier is recorded at upload.
+
+### 7.5 Deciding in bulk
+
+- **By reason:** every group of waiting lines has "all" buttons, within the open tab.
+- **By tick box:** each page of a hundred lines has tick boxes and a bar to apply one decision to the ticked lines, with "tick all on this page".
+- **Line by line**, as before.
+
+Approval covers every ready line across the three tabs, and the approval panel says how many of each. It records the decisions and changes nothing in a store.
+
+### 7.6 Photos
+
+A matched listing with no image, or whose marker says it has none, is flagged, and the draft has a "Listings without photos" filter and a column in the export. Sending those to Product Studio as projects is not wired: it would start image work that costs money, so it waits for the owner's word.
+
+### 7.7 What this stage does not do
+
+- It does not create a product, hide a listing or change a price in a store. "To add" and "To archive" are recorded decisions.
+- It does not check whether another supplier could provide a listing that is off this supplier's list. The marker says whose a listing is; the catalogue holds one marker per listing.
+- It does not use the sheet's barcode to match. Matching is by SKU only; the barcode, manufacturer and category are kept on the line for the new-product stage.
+- It does not treat a multi-variant product as one decision: each variant is its own line.
+
+### 7.8 Stage 2 and after, revised
+
+Stage 2 (§5) now has three parts, each a store write that does not exist today and each the owner's to switch on:
+
+1. **Prices:** set the regular price on approved price lines, and nothing else on the listing.
+2. **Archive:** hide approved off-list listings and stop them being bought. Never delete; keep the address.
+3. **New products:** create approved new products as hidden drafts through Product Studio, with content and images, published only on approval.
+
+### 7.9 Verification record for this stage
+
+**Checks.** Type check, lint, format, the unit suite and the production build.
+
+**The flow, locally.** A made-up six-line catalogue was uploaded as a full catalogue against local listings carrying markers. The draft showed four price lines (one with a heavy fee, priced on cost plus fee; one held for a cost above the selling price; one for a large decrease), two new products priced at the markup, and three off-list listings, all marked for the supplier. A listing marked for another supplier and several unmarked ones, also absent from the sheet, were not raised. Tick-all and bulk add, keep one by tick, archive the rest by reason, the photos filter, approval across the three kinds, and the export were exercised; the pages had no sideways overflow at 1440 or 390 wide and raised no script error. A full-catalogue upload with no marker was refused.
+
+**Not verified.** The marker on production data beyond a 4% sample read to find it. A full-catalogue draft on production: it needs the migration, then a full catalogue sync to fill the marker. The off-list check at production size, where it also counts ninety days of sales for a few thousand listings. A phone.

@@ -141,6 +141,25 @@ export function changePct(current: number | null, proposed: number | null): numb
 
 export type ItemStatus = "ready" | "needs_review" | "unchanged" | "blocked" | "excluded";
 
+/**
+ * What a line is.
+ *
+ * price_update: a product on the sheet that the store lists; the line carries
+ *   a proposed regular price.
+ * new_product: a product on the sheet that the store does not list. Only
+ *   raised when the sheet is the supplier's full catalogue.
+ * not_on_list: a listing marked as this supplier's that the sheet no longer
+ *   has. Only raised when the sheet is the supplier's full catalogue.
+ *
+ * All three move through the same statuses, so the same decisions and bulk
+ * actions serve them: a line that waits is included or left out. What
+ * "included" means differs by kind, and the review page says so in words:
+ * change the price, add the product, archive the listing.
+ */
+export type ItemKind = "price_update" | "new_product" | "not_on_list";
+
+export const ITEM_KINDS: readonly ItemKind[] = ["price_update", "new_product", "not_on_list"];
+
 /** Why a row cannot be priced at all. */
 export type BlockedReason =
   | "missing_sku"
@@ -150,13 +169,18 @@ export type BlockedReason =
   | "ambiguous_sku"
   | "duplicate_sku";
 
-/** Why a priced row waits for a person before it may be approved. */
+/** Why a line waits for a person before it may be approved. */
 export type ReviewReason =
+  | "cost_above_current_price"
+  | "cost_changed_sharply"
   | "large_increase"
   | "large_decrease"
   | "no_current_price"
   | "sale_price_not_below_new_price"
-  | "sale_price_below_cost";
+  | "sale_price_below_cost"
+  | "new_on_supplier_list"
+  | "not_on_list_no_stock_or_sales"
+  | "not_on_list_has_stock_or_sales";
 
 export const REASON_LABELS: Record<BlockedReason | ReviewReason, string> = {
   missing_sku: "No SKU on the row",
@@ -165,11 +189,16 @@ export const REASON_LABELS: Record<BlockedReason | ReviewReason, string> = {
   unmatched_sku: "SKU not found in this store",
   ambiguous_sku: "SKU matches more than one listing in this store",
   duplicate_sku: "SKU appears more than once in the sheet",
+  cost_above_current_price: "New cost is at or above the current selling price",
+  cost_changed_sharply: "Cost moved sharply since this supplier's last list",
   large_increase: "Increase above the review threshold",
   large_decrease: "Decrease above the review threshold",
   no_current_price: "Listing has no current price to compare with",
   sale_price_not_below_new_price: "Existing sale price would not be below the new price",
   sale_price_below_cost: "Existing sale price is below the new cost",
+  new_on_supplier_list: "On the supplier's list, not in this store",
+  not_on_list_no_stock_or_sales: "No longer on the supplier's list: no stock, no sales in 90 days",
+  not_on_list_has_stock_or_sales: "No longer on the supplier's list: has stock or recent sales",
 };
 
 /** One sheet row after the store's catalogue has been consulted. */
@@ -178,8 +207,15 @@ export type MatchedRow = {
   sku: string | null;
   productName: string | null;
   cost: number | null;
+  /** The supplier's heavy-item fee for the line, when the sheet carries one. */
+  heavyFee?: number | null;
+  manufacturer?: string | null;
+  category?: string | null;
+  upc?: string | null;
   /** Catalogue rows in this store carrying the SKU. */
   matches: readonly CatalogueMatch[];
+  /** The cost this supplier's last approved list recorded for the SKU. */
+  previousCost?: number | null;
 };
 
 export type CatalogueMatch = {
@@ -189,9 +225,13 @@ export type CatalogueMatch = {
   productName: string | null;
   regularPrice: number | null;
   salePrice: number | null;
+  supplierTag?: string | null;
+  imageCount?: number | null;
+  stockLevel?: number | null;
 };
 
 export type ProposedItem = {
+  kind: ItemKind;
   line: number;
   sku: string;
   productName: string | null;
@@ -199,18 +239,94 @@ export type ProposedItem = {
   productVariantId: string | null;
   matchedSku: string | null;
   cost: number | null;
+  heavyFee: number | null;
+  previousCost: number | null;
   currentRegularPrice: number | null;
   currentSalePrice: number | null;
   proposedPrice: number | null;
   changePct: number | null;
+  manufacturer: string | null;
+  category: string | null;
+  upc: string | null;
+  supplierTag: string | null;
+  stockLevel: number | null;
+  unitsSold90d: number | null;
+  needsImages: boolean;
   status: ItemStatus;
   reason: BlockedReason | ReviewReason | null;
 };
 
 const skuKey = (sku: string | null): string => (sku ?? "").trim().toLowerCase();
 
-const positive = (value: number | null): value is number =>
+const positive = (value: number | null | undefined): value is number =>
   value != null && Number.isFinite(value) && value > 0;
+
+/**
+ * The cost the multiplier applies to: the unit cost plus the supplier's
+ * heavy-item fee (owner decision, December 17, 2026). A fee that is absent,
+ * zero or negative adds nothing.
+ */
+export function landedCost(cost: number, heavyFee: number | null | undefined): number {
+  return (toCents(cost) + (positive(heavyFee) ? toCents(heavyFee) : 0)) / 100;
+}
+
+/** A listing with no photo, or one the business has marked as having none. */
+export function listingNeedsImages(match: {
+  imageCount?: number | null;
+  supplierTag?: string | null;
+}): boolean {
+  if (match.imageCount === 0) return true;
+  return /no\s*image/i.test(match.supplierTag ?? "");
+}
+
+/**
+ * Supplier markers as typed: "BBM, BB" gives ["bbm", "bb"]. Letters, digits
+ * and the few separators a marker carries; anything else is refused, so a
+ * slip cannot turn into a pattern that matches every listing.
+ */
+export function parseSupplierMarkers(raw: unknown): string[] {
+  const parts = String(raw ?? "")
+    .split(/[,;\n]/)
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+  for (const part of parts) {
+    if (!/^[a-z0-9][a-z0-9 ._-]{1,39}$/.test(part)) {
+      throw new CostPlusInputError(
+        `"${part}" is not a supplier marker. Use the marker as it appears on the listings, for example BBM01, at least two characters.`,
+      );
+    }
+  }
+  return [...new Set(parts)];
+}
+
+/**
+ * Whether a listing's supplier marker is one of the given markers.
+ *
+ * The marker must be the whole tag, or be followed only by digits and then,
+ * if anything, a separator and a note: "bbm" matches "BBM01" and
+ * "BBM01-No Image", and "bb" matches "BB" and "BB2", but neither matches
+ * "BBraun". A listing that is not clearly marked is never taken for the
+ * supplier's.
+ */
+export function tagMatchesMarkers(
+  tag: string | null | undefined,
+  markers: readonly string[],
+): boolean {
+  const value = (tag ?? "").trim().toLowerCase();
+  if (!value) return false;
+  return markers.some((marker) => {
+    if (!value.startsWith(marker)) return false;
+    return /^\d*([^a-z0-9].*)?$/.test(value.slice(marker.length));
+  });
+}
+
+export type ProposalSettings = {
+  multiplier: number;
+  rounding: RoundingMode;
+  reviewThresholdPct: number;
+  /** The sheet is the supplier's whole catalogue. */
+  fullCatalogue?: boolean;
+};
 
 /**
  * Turns matched rows into proposals.
@@ -220,10 +336,13 @@ const positive = (value: number | null): value is number =>
  * the product. A SKU that appears twice is blocked on every occurrence, not
  * only the later ones, because two rows for one listing usually carry two
  * costs and nothing here can say which is right.
+ *
+ * When the sheet is the supplier's full catalogue, a line the store does not
+ * list is a new-product candidate waiting for a decision, not a blocked line.
  */
 export function proposeItems(
   rows: readonly MatchedRow[],
-  settings: { multiplier: number; rounding: RoundingMode; reviewThresholdPct: number },
+  settings: ProposalSettings,
 ): ProposedItem[] {
   const occurrences = new Map<string, number>();
   for (const row of rows) {
@@ -234,7 +353,9 @@ export function proposeItems(
   return rows.map((row) => {
     const key = skuKey(row.sku);
     const match = row.matches.length === 1 ? row.matches[0] : null;
+    const heavyFee = positive(row.heavyFee) ? row.heavyFee : null;
     const base: ProposedItem = {
+      kind: "price_update",
       line: row.line,
       sku: (row.sku ?? "").trim(),
       productName: match?.productName ?? row.productName,
@@ -242,10 +363,19 @@ export function proposeItems(
       productVariantId: match?.productVariantId ?? null,
       matchedSku: match?.sku ?? null,
       cost: positive(row.cost) ? row.cost : null,
+      heavyFee,
+      previousCost: positive(row.previousCost) ? row.previousCost : null,
       currentRegularPrice: match?.regularPrice ?? null,
       currentSalePrice: match?.salePrice ?? null,
       proposedPrice: null,
       changePct: null,
+      manufacturer: row.manufacturer?.trim() || null,
+      category: row.category?.trim() || null,
+      upc: row.upc?.trim() || null,
+      supplierTag: match?.supplierTag?.trim() || null,
+      stockLevel: match?.stockLevel ?? null,
+      unitsSold90d: null,
+      needsImages: match ? listingNeedsImages(match) : false,
       status: "blocked",
       reason: null,
     };
@@ -253,37 +383,116 @@ export function proposeItems(
     if (!key) return { ...base, reason: "missing_sku" };
     if ((occurrences.get(key) ?? 0) > 1) return { ...base, reason: "duplicate_sku" };
     if (!positive(row.cost)) return { ...base, reason: "missing_cost" };
-    if (row.cost > MAX_COST) return { ...base, cost: null, reason: "cost_out_of_range" };
-    if (row.matches.length === 0) return { ...base, reason: "unmatched_sku" };
+    if (row.cost > MAX_COST || (heavyFee ?? 0) > MAX_COST) {
+      return { ...base, cost: null, heavyFee: null, reason: "cost_out_of_range" };
+    }
     if (row.matches.length > 1) return { ...base, reason: "ambiguous_sku" };
 
-    const proposed = costPlusPrice(row.cost, settings.multiplier, settings.rounding);
+    const landed = landedCost(row.cost, heavyFee);
+    const proposed = costPlusPrice(landed, settings.multiplier, settings.rounding);
     if (proposed == null) return { ...base, reason: "missing_cost" };
+
+    if (row.matches.length === 0) {
+      if (!settings.fullCatalogue) return { ...base, reason: "unmatched_sku" };
+      return {
+        ...base,
+        kind: "new_product",
+        proposedPrice: proposed,
+        status: "needs_review",
+        reason: "new_on_supplier_list",
+      };
+    }
 
     const current = positive(base.currentRegularPrice) ? base.currentRegularPrice : null;
     const change = changePct(current, proposed);
     const priced = { ...base, proposedPrice: proposed, changePct: change };
+    const held = (reason: ReviewReason): ProposedItem => ({
+      ...priced,
+      status: "needs_review",
+      reason,
+    });
 
-    if (current == null) return { ...priced, status: "needs_review", reason: "no_current_price" };
+    if (current == null) return held("no_current_price");
     if (toCents(current) === toCents(proposed)) {
       return { ...priced, status: "unchanged", reason: null };
     }
-    if (positive(base.currentSalePrice) && toCents(base.currentSalePrice) >= toCents(proposed)) {
-      return { ...priced, status: "needs_review", reason: "sale_price_not_below_new_price" };
+    // The clearest sign that the sheet's unit is not the listing's: a case
+    // cost against a listing sold by the box.
+    if (toCents(landed) >= toCents(current)) return held("cost_above_current_price");
+    if (base.previousCost != null) {
+      const moved = Math.abs((row.cost - base.previousCost) / base.previousCost) * 100;
+      if (moved > settings.reviewThresholdPct) return held("cost_changed_sharply");
     }
-    if (positive(base.currentSalePrice) && toCents(base.currentSalePrice) < toCents(row.cost)) {
+    if (positive(base.currentSalePrice) && toCents(base.currentSalePrice) >= toCents(proposed)) {
+      return held("sale_price_not_below_new_price");
+    }
+    if (positive(base.currentSalePrice) && toCents(base.currentSalePrice) < toCents(landed)) {
       // The regular price is not what the customer pays while a sale price
       // stands, and this one is now under cost.
-      return { ...priced, status: "needs_review", reason: "sale_price_below_cost" };
+      return held("sale_price_below_cost");
     }
-    if (change != null && change > settings.reviewThresholdPct) {
-      return { ...priced, status: "needs_review", reason: "large_increase" };
-    }
-    if (change != null && change < -settings.reviewThresholdPct) {
-      return { ...priced, status: "needs_review", reason: "large_decrease" };
-    }
+    if (change != null && change > settings.reviewThresholdPct) return held("large_increase");
+    if (change != null && change < -settings.reviewThresholdPct) return held("large_decrease");
     return { ...priced, status: "ready", reason: null };
   });
+}
+
+/** A listing in the store, for the "no longer on the list" check. */
+export type StoreListing = CatalogueMatch & { unitsSold90d?: number | null };
+
+/**
+ * The supplier's listings that the sheet no longer has.
+ *
+ * Only listings clearly marked as this supplier's are considered (owner
+ * decision, December 17, 2026): a listing marked for another supplier, or not
+ * marked at all, is disregarded, because its absence from this supplier's
+ * catalogue says nothing about whether it can still be bought.
+ *
+ * Every such listing waits for a person. The reason carries the
+ * recommendation: nothing in stock and nothing sold in ninety days suggests
+ * archiving; stock on hand or recent sales suggests keeping it until that is
+ * dealt with. Nothing is archived by being listed here.
+ */
+export function listingsMissingFromSheet(
+  listings: readonly StoreListing[],
+  sheetSkus: ReadonlySet<string>,
+  markers: readonly string[],
+): ProposedItem[] {
+  const missing: ProposedItem[] = [];
+  for (const listing of listings) {
+    if (!tagMatchesMarkers(listing.supplierTag, markers)) continue;
+    const key = skuKey(listing.sku);
+    if (!key || sheetSkus.has(key)) continue;
+    const stock = listing.stockLevel ?? 0;
+    const sold = listing.unitsSold90d ?? 0;
+    missing.push({
+      kind: "not_on_list",
+      line: 0,
+      sku: listing.sku.trim(),
+      productName: listing.productName,
+      productId: listing.productId,
+      productVariantId: listing.productVariantId,
+      matchedSku: listing.sku,
+      cost: null,
+      heavyFee: null,
+      previousCost: null,
+      currentRegularPrice: listing.regularPrice,
+      currentSalePrice: listing.salePrice,
+      proposedPrice: null,
+      changePct: null,
+      manufacturer: null,
+      category: null,
+      upc: null,
+      supplierTag: listing.supplierTag?.trim() || null,
+      stockLevel: listing.stockLevel ?? null,
+      unitsSold90d: sold,
+      needsImages: false,
+      status: "needs_review",
+      reason:
+        stock > 0 || sold > 0 ? "not_on_list_has_stock_or_sales" : "not_on_list_no_stock_or_sales",
+    });
+  }
+  return missing.sort((a, b) => a.sku.localeCompare(b.sku));
 }
 
 export type ProposalSummary = {
@@ -295,11 +504,14 @@ export type ProposalSummary = {
   excluded: number;
   increases: number;
   decreases: number;
+  newProducts: number;
+  notOnList: number;
+  needsImages: number;
   byReason: Partial<Record<BlockedReason | ReviewReason, number>>;
 };
 
 export function summariseProposal(
-  items: readonly Pick<ProposedItem, "status" | "reason" | "changePct">[],
+  items: readonly Pick<ProposedItem, "status" | "reason" | "changePct" | "kind" | "needsImages">[],
 ): ProposalSummary {
   const summary: ProposalSummary = {
     total: items.length,
@@ -310,6 +522,9 @@ export function summariseProposal(
     excluded: 0,
     increases: 0,
     decreases: 0,
+    newProducts: 0,
+    notOnList: 0,
+    needsImages: 0,
     byReason: {},
   };
   for (const item of items) {
@@ -318,7 +533,13 @@ export function summariseProposal(
     else if (item.status === "unchanged") summary.unchanged += 1;
     else if (item.status === "blocked") summary.blocked += 1;
     else summary.excluded += 1;
-    if (item.status === "ready" || item.status === "needs_review") {
+    if (item.kind === "new_product") summary.newProducts += 1;
+    if (item.kind === "not_on_list") summary.notOnList += 1;
+    if (item.needsImages) summary.needsImages += 1;
+    if (
+      item.kind === "price_update" &&
+      (item.status === "ready" || item.status === "needs_review")
+    ) {
       if ((item.changePct ?? 0) > 0) summary.increases += 1;
       else if ((item.changePct ?? 0) < 0) summary.decreases += 1;
     }

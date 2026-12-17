@@ -21,12 +21,25 @@ export type SheetRow = {
   cost: number | null;
   /** The cost cell as written, kept when it could not be read as a number. */
   costText: string | null;
+  /** The supplier's heavy-item fee, when the sheet has such a column. */
+  heavyFee: number | null;
+  manufacturer: string | null;
+  category: string | null;
+  upc: string | null;
 };
 
 export type SheetReadResult = {
   rows: SheetRow[];
   headerLine: number;
-  columns: { sku: string; cost: string; name: string | null };
+  columns: {
+    sku: string;
+    cost: string;
+    name: string | null;
+    heavyFee: string | null;
+    manufacturer: string | null;
+    category: string | null;
+    upc: string | null;
+  };
   headers: string[];
 };
 
@@ -94,6 +107,19 @@ const NAME_ALIASES = [
   // Last: a sheet with ITEMNO and ITEM uses the second for the description.
   "item",
 ];
+
+// A per-unit charge the supplier adds for heavy or oversized items.
+const HEAVY_FEE_ALIASES = [
+  "heavyfee",
+  "heavyitemfee",
+  "heavycharge",
+  "oversizefee",
+  "oversizecharge",
+  "heavy",
+];
+const MANUFACTURER_ALIASES = ["manufacturer", "mfr", "mfg", "brand", "make"];
+const CATEGORY_ALIASES = ["category", "productcategory", "department", "dept"];
+const UPC_ALIASES = ["upc", "upccode", "barcode", "gtin", "ean"];
 
 function findColumn(
   headers: readonly string[],
@@ -175,6 +201,13 @@ export function readPriceSheet(
 
   const headers = (grid[headerIndex] ?? []).map((header) => String(header ?? "").trim());
   const nameIndex = findColumn(headers, NAME_ALIASES, [skuIndex, costIndex]);
+  const taken = [skuIndex, costIndex, nameIndex];
+  const heavyIndex = findColumn(headers, HEAVY_FEE_ALIASES, taken);
+  const manufacturerIndex = findColumn(headers, MANUFACTURER_ALIASES, taken);
+  const categoryIndex = findColumn(headers, CATEGORY_ALIASES, taken);
+  const upcIndex = findColumn(headers, UPC_ALIASES, taken);
+  const headerAt = (index: number): string | null =>
+    index === -1 ? null : (headers[index] ?? null);
 
   const rows: SheetRow[] = [];
   for (let index = headerIndex + 1; index < grid.length; index += 1) {
@@ -193,6 +226,10 @@ export function readPriceSheet(
       productName: name || null,
       cost,
       costText: cost == null && costText ? costText : null,
+      heavyFee: parseMoney(cell(row, heavyIndex)),
+      manufacturer: cell(row, manufacturerIndex) || null,
+      category: cell(row, categoryIndex) || null,
+      upc: cell(row, upcIndex) || null,
     });
   }
 
@@ -206,7 +243,11 @@ export function readPriceSheet(
     columns: {
       sku: headers[skuIndex] ?? "",
       cost: headers[costIndex] ?? "",
-      name: nameIndex === -1 ? null : (headers[nameIndex] ?? null),
+      name: headerAt(nameIndex),
+      heavyFee: headerAt(heavyIndex),
+      manufacturer: headerAt(manufacturerIndex),
+      category: headerAt(categoryIndex),
+      upc: headerAt(upcIndex),
     },
     headers: headers.filter(Boolean),
   };

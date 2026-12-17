@@ -15,9 +15,12 @@ import { requirePermission } from "@/server/permissions";
 import { PricingValidationError } from "@/server/services/pricing";
 import {
   CostPlusInputError,
+  ITEM_KINDS,
   parseMultiplier,
   parseReviewThreshold,
   parseRoundingMode,
+  parseSupplierMarkers,
+  type ItemKind,
 } from "@/server/services/pricing/supplier-price-update/cost-plus";
 import {
   loadSheetGrid,
@@ -77,6 +80,15 @@ export async function createSupplierPriceUpdateAction(
     }
     const rounding = parseRoundingMode(text(formData, "rounding") || "cent");
     const reviewThresholdPct = parseReviewThreshold(text(formData, "reviewThresholdPct"));
+    const fullCatalogue = formData.get("fullCatalogue") === "on";
+    const supplierMarkers = fullCatalogue
+      ? parseSupplierMarkers(text(formData, "supplierMarkers"))
+      : [];
+    if (fullCatalogue && supplierMarkers.length === 0) {
+      throw new PricingValidationError(
+        "For a full catalogue, give the supplier marker that identifies this supplier's listings, for example BBM.",
+      );
+    }
 
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0) {
@@ -102,6 +114,8 @@ export async function createSupplierPriceUpdateAction(
         targets,
         rounding,
         reviewThresholdPct,
+        fullCatalogue,
+        supplierMarkers,
       });
     });
     destination = built.length === 1 ? `${BASE}/${built[0]!.id}` : BASE;
@@ -113,10 +127,12 @@ export async function createSupplierPriceUpdateAction(
 }
 
 const DECISIONS: readonly ItemDecision[] = ["include", "exclude", "restore"];
+// Worded for all three kinds of line: including a price, adding a product
+// and archiving a listing are one decision underneath.
 const DECISION_DONE: Record<ItemDecision, string> = {
-  include: "included",
-  exclude: "left out",
-  restore: "restored",
+  include: "marked to go ahead",
+  exclude: "set aside",
+  restore: "put back to be decided",
 };
 
 export async function decideSupplierPriceUpdateItemsAction(
@@ -126,6 +142,7 @@ export async function decideSupplierPriceUpdateItemsAction(
   const user = await requirePermission(PERMISSIONS.PRICING_REVIEW_RECOMMENDATIONS);
   const updateId = text(formData, "updateId");
   const decision = text(formData, "decision") as ItemDecision;
+  const kind = text(formData, "kind");
   try {
     if (!DECISIONS.includes(decision)) throw new PricingValidationError("Unknown decision.");
     const changed = await decideSupplierPriceUpdateItems({
@@ -134,6 +151,7 @@ export async function decideSupplierPriceUpdateItemsAction(
       decision,
       itemIds: formData.getAll("itemId").map(String),
       reason: text(formData, "reason") || null,
+      kind: (ITEM_KINDS as readonly string[]).includes(kind) ? (kind as ItemKind) : null,
     });
     revalidatePath(`${BASE}/${updateId}`);
     return {
@@ -159,7 +177,7 @@ export async function approveSupplierPriceUpdateAction(
     revalidatePath(BASE);
     return {
       ok:
-        `Approved ${result.ready.toLocaleString("en-CA")} line${result.ready === 1 ? "" : "s"}. No price has been changed in the store.` +
+        `Approved ${result.ready.toLocaleString("en-CA")} line${result.ready === 1 ? "" : "s"}. No price has been changed in the store and no listing has been added or archived.` +
         (result.waiting > 0
           ? ` ${result.waiting.toLocaleString("en-CA")} line${result.waiting === 1 ? " was" : "s were"} still waiting for review and ${result.waiting === 1 ? "is" : "are"} not part of the approval.`
           : ""),

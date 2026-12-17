@@ -51,11 +51,18 @@ export async function GET(
 
   const body = toCsv({
     headers: [
-      { key: "sheet_row", label: "sheet_row", get: (r: (typeof items)[number]) => r.uploadRow },
+      { key: "kind", label: "kind", get: (r: (typeof items)[number]) => r.kind },
+      { key: "sheet_row", label: "sheet_row", get: (r) => (r.uploadRow > 0 ? r.uploadRow : "") },
       { key: "sku", label: "sku", get: (r) => plainText(r.sku) },
       { key: "matched_sku", label: "matched_sku", get: (r) => plainText(r.matchedSku) },
       { key: "product_name", label: "product_name", get: (r) => plainText(r.productName) },
+      { key: "manufacturer", label: "manufacturer", get: (r) => plainText(r.manufacturer) },
+      { key: "category", label: "category", get: (r) => plainText(r.category) },
+      { key: "upc", label: "upc", get: (r) => plainText(r.upc) },
+      { key: "supplier_marker", label: "supplier_marker", get: (r) => plainText(r.supplierTag) },
       { key: "cost", label: "cost", get: (r) => money(r.costPrice) },
+      { key: "heavy_fee", label: "heavy_fee", get: (r) => money(r.heavyFee) },
+      { key: "previous_cost", label: "previous_cost", get: (r) => money(r.previousCost) },
       { key: "current_price", label: "current_price", get: (r) => money(r.currentRegularPrice) },
       {
         key: "current_sale_price",
@@ -64,6 +71,9 @@ export async function GET(
       },
       { key: "proposed_price", label: "proposed_price", get: (r) => money(r.proposedPrice) },
       { key: "change_pct", label: "change_pct", get: (r) => money(r.changePct) },
+      { key: "stock", label: "stock", get: (r) => r.stockLevel ?? "" },
+      { key: "units_sold_90d", label: "units_sold_90d", get: (r) => r.unitsSold90d ?? "" },
+      { key: "needs_images", label: "needs_images", get: (r) => (r.needsImages ? "yes" : "") },
       { key: "status", label: "status", get: (r) => r.status },
       { key: "reason", label: "reason", get: (r) => r.reason ?? "" },
       { key: "product_id", label: "product_id", get: (r) => r.productId ?? "" },

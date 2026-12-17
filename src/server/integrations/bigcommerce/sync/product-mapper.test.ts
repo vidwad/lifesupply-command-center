@@ -132,3 +132,24 @@ describe("the denormalised list columns (2026-10-27)", () => {
     expect(update.descriptionLength).toBe(12);
   });
 });
+
+describe("the supplier marker (2026-12-17)", () => {
+  const args = { storeId: "s", divisionId: null, categoryId: null, brandName: null };
+
+  it("keeps the store's Bin Picking Number on create and on update, trimmed", () => {
+    const { create, update } = mapBcProductToUpsert(
+      { ...base, bin_picking_number: " BBM01-No Image " },
+      args,
+    );
+    expect(create.supplierTag).toBe("BBM01-No Image");
+    expect(update.supplierTag).toBe("BBM01-No Image");
+  });
+
+  it("clears it when the store has none, so a marker removed there is removed here", () => {
+    for (const value of ["", "   ", null, undefined]) {
+      const { create, update } = mapBcProductToUpsert({ ...base, bin_picking_number: value }, args);
+      expect(create.supplierTag).toBeNull();
+      expect(update.supplierTag).toBeNull();
+    }
+  });
+});

@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
+import { BULK_FORM_ID } from "./bulk-form";
 import {
   approveSupplierPriceUpdateAction,
   cancelSupplierPriceUpdateAction,
@@ -121,6 +122,32 @@ export function SupplierPriceUpdateUploadForm({
         </div>
       </div>
 
+      <fieldset className="space-y-3 rounded-md border p-3">
+        <legend className="px-1 text-sm font-medium">Full catalogue</legend>
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="fullCatalogue" className="mt-1 h-4 w-4" />
+          <span>
+            This sheet is the supplier&apos;s whole catalogue. Products on it that a store does not
+            list are raised as new products, and the supplier&apos;s listings that are no longer on
+            it are raised for you to archive or keep.
+          </span>
+        </label>
+        <div className="space-y-1.5">
+          <Label htmlFor="supplierMarkers">Supplier marker on the listings</Label>
+          <Input
+            id="supplierMarkers"
+            name="supplierMarkers"
+            placeholder="e.g. BBM, BB"
+            autoComplete="off"
+          />
+          <p className="text-xs text-muted-foreground">
+            The start of the Bin Picking Number that marks this supplier&apos;s listings in the
+            store, such as BBM for BBM01 and BBM01-No Image. Separate several with commas. A listing
+            marked for another supplier, or not marked at all, is never raised as missing.
+          </p>
+        </div>
+      </fieldset>
+
       <details className="rounded-md border p-3 text-sm">
         <summary className="cursor-pointer font-medium">If the columns are not found</summary>
         <div className="mt-3 grid gap-4 sm:grid-cols-3">
@@ -167,6 +194,7 @@ export function DecisionForm({
   label,
   itemId,
   reason,
+  kind,
   variant = "outline",
 }: {
   updateId: string;
@@ -174,6 +202,7 @@ export function DecisionForm({
   label: string;
   itemId?: string;
   reason?: string;
+  kind?: string;
   variant?: "outline" | "ghost" | "default";
 }): React.JSX.Element {
   const [state, action, pending] = useActionState(decideSupplierPriceUpdateItemsAction, undefined);
@@ -184,9 +213,77 @@ export function DecisionForm({
       <input type="hidden" name="decision" value={decision} />
       {itemId ? <input type="hidden" name="itemId" value={itemId} /> : null}
       {reason ? <input type="hidden" name="reason" value={reason} /> : null}
+      {kind ? <input type="hidden" name="kind" value={kind} /> : null}
       <Button type="submit" size="sm" variant={variant} disabled={pending}>
         {pending ? <Loader2 className="animate-spin" /> : <Icon />}
         {label}
+      </Button>
+      <Feedback state={state} />
+    </form>
+  );
+}
+
+/**
+ * Applies one decision to every ticked line on the page. The tick boxes live
+ * in the table and are tied to this form by its id, so the table itself stays
+ * server-rendered.
+ */
+export function BulkDecisionBar({
+  updateId,
+  labels,
+}: {
+  updateId: string;
+  labels: { include: string; exclude: string; restore: string };
+}): React.JSX.Element {
+  const [state, action, pending] = useActionState(decideSupplierPriceUpdateItemsAction, undefined);
+  const tickAll = (checked: boolean) => {
+    for (const box of document.querySelectorAll<HTMLInputElement>(
+      `input[type="checkbox"][form="${BULK_FORM_ID}"]`,
+    )) {
+      box.checked = checked;
+    }
+  };
+  return (
+    <form
+      id={BULK_FORM_ID}
+      action={action}
+      className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2"
+    >
+      <input type="hidden" name="updateId" value={updateId} />
+      <label className="mr-2 flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          className="h-4 w-4"
+          aria-label="Tick every line on this page"
+          onChange={(event) => tickAll(event.currentTarget.checked)}
+        />
+        Tick all on this page
+      </label>
+      <Button type="submit" name="decision" value="include" size="sm" disabled={pending}>
+        {pending ? <Loader2 className="animate-spin" /> : <Check />}
+        {labels.include}
+      </Button>
+      <Button
+        type="submit"
+        name="decision"
+        value="exclude"
+        size="sm"
+        variant="outline"
+        disabled={pending}
+      >
+        <X />
+        {labels.exclude}
+      </Button>
+      <Button
+        type="submit"
+        name="decision"
+        value="restore"
+        size="sm"
+        variant="ghost"
+        disabled={pending}
+      >
+        <RotateCcw />
+        {labels.restore}
       </Button>
       <Feedback state={state} />
     </form>

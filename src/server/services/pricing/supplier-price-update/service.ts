@@ -22,12 +22,16 @@ import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { requireFeature } from "@/server/services/feature-flags";
+import { SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import { PricingValidationError } from "../validation";
 import {
+  listingsMissingFromSheet,
   proposeItems,
   summariseProposal,
+  tagMatchesMarkers,
   type CatalogueMatch,
+  type ItemKind,
   type ItemStatus,
   type MatchedRow,
   type ProposalSummary,
@@ -48,15 +52,17 @@ const INSERT_CHUNK = 1000;
 export const ITEMS_PAGE_SIZE = 100;
 
 /**
- * Every live listing in the store, keyed by SKU.
+ * Every live listing in the store, keyed by SKU, and as a list.
  *
  * Read whole rather than by `sku IN (...)`: the match ignores case and
  * surrounding space, which an index on the raw column cannot serve, and a
  * store's catalogue is a few tens of thousands of narrow rows read once per
  * upload. Products the store no longer lists are left out, so a retired
- * listing can never be proposed a price.
+ * listing can never be proposed a price or raised for archiving.
  */
-export async function loadStoreCatalogue(storeId: string): Promise<Map<string, CatalogueMatch[]>> {
+export async function loadStoreCatalogue(
+  storeId: string,
+): Promise<{ bySku: Map<string, CatalogueMatch[]>; listings: CatalogueMatch[] }> {
   const variants = await prisma.productVariant.findMany({
     where: { product: { storeId, deletedAt: null } },
     select: {
@@ -65,10 +71,12 @@ export async function loadStoreCatalogue(storeId: string): Promise<Map<string, C
       sku: true,
       price: true,
       salePrice: true,
-      product: { select: { name: true } },
+      stockLevel: true,
+      product: { select: { name: true, supplierTag: true, imageCount: true } },
     },
   });
   const bySku = new Map<string, CatalogueMatch[]>();
+  const listings: CatalogueMatch[] = [];
   for (const variant of variants) {
     const key = skuKey(variant.sku);
     if (!key) continue;
@@ -79,24 +87,95 @@ export async function loadStoreCatalogue(storeId: string): Promise<Map<string, C
       productName: variant.product.name,
       regularPrice: num(variant.price),
       salePrice: num(variant.salePrice),
+      supplierTag: variant.product.supplierTag,
+      imageCount: variant.product.imageCount,
+      stockLevel: variant.stockLevel,
     };
+    listings.push(match);
     const existing = bySku.get(key);
     if (existing) existing.push(match);
     else bySku.set(key, [match]);
   }
-  return bySku;
+  return { bySku, listings };
+}
+
+/**
+ * The unit cost this supplier's last approved list recorded for each SKU in
+ * the store, so a cost that has moved sharply since can be held for a person.
+ * Read from this feature's own approved updates: there is no other record of
+ * what a supplier charged last time.
+ */
+export async function loadPreviousCosts(args: {
+  storeId: string;
+  supplierId: string | null;
+}): Promise<Map<string, number>> {
+  const costs = new Map<string, number>();
+  if (!args.supplierId) return costs;
+  const last = await prisma.supplierPriceUpdate.findFirst({
+    where: { storeId: args.storeId, supplierId: args.supplierId, status: "approved" },
+    orderBy: { approvedAt: "desc" },
+    select: { id: true },
+  });
+  if (!last) return costs;
+  const lines = await prisma.supplierPriceUpdateItem.findMany({
+    where: { supplierPriceUpdateId: last.id, kind: "price_update", costPrice: { not: null } },
+    select: { sku: true, costPrice: true },
+  });
+  for (const line of lines) {
+    const cost = num(line.costPrice);
+    if (cost != null && cost > 0) costs.set(skuKey(line.sku), cost);
+  }
+  return costs;
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const SOLD_LOOKBACK_DAYS = 90;
+const VARIANT_CHUNK = 2000;
+
+/**
+ * Units sold in the last ninety days for the given listings, counted through
+ * the sale rule like every other order figure: a cancelled or refunded order
+ * is not a sale, and neither is one the store no longer has.
+ */
+export async function loadUnitsSold(args: {
+  storeId: string;
+  variantIds: readonly string[];
+  now?: Date;
+}): Promise<Map<string, number>> {
+  const sold = new Map<string, number>();
+  const since = new Date((args.now ?? new Date()).getTime() - SOLD_LOOKBACK_DAYS * DAY_MS);
+  for (let start = 0; start < args.variantIds.length; start += VARIANT_CHUNK) {
+    const rows = await prisma.orderItem.groupBy({
+      by: ["productVariantId"],
+      where: {
+        productVariantId: { in: args.variantIds.slice(start, start + VARIANT_CHUNK) },
+        order: { ...SALE_ORDER_WHERE, storeId: args.storeId, orderDate: { gte: since } },
+      },
+      _sum: { quantity: true },
+    });
+    for (const row of rows) {
+      if (row.productVariantId) sold.set(row.productVariantId, row._sum.quantity ?? 0);
+    }
+  }
+  return sold;
 }
 
 export function matchRows(
   rows: readonly SheetRow[],
   catalogue: ReadonlyMap<string, readonly CatalogueMatch[]>,
+  previousCosts: ReadonlyMap<string, number> = new Map(),
 ): MatchedRow[] {
   return rows.map((row) => ({
     line: row.line,
     sku: row.sku,
     productName: row.productName,
     cost: row.cost,
+    heavyFee: row.heavyFee,
+    manufacturer: row.manufacturer,
+    category: row.category,
+    upc: row.upc,
     matches: catalogue.get(skuKey(row.sku)) ?? [],
+    previousCost: previousCosts.get(skuKey(row.sku)) ?? null,
   }));
 }
 
@@ -110,6 +189,10 @@ export type BuildArgs = {
   targets: readonly StoreTarget[];
   rounding: RoundingMode;
   reviewThresholdPct: number;
+  /** The sheet is the supplier's whole catalogue. */
+  fullCatalogue?: boolean;
+  /** Markers that say a listing is this supplier's; required with fullCatalogue. */
+  supplierMarkers?: readonly string[];
 };
 
 export type BuiltUpdate = { id: string; storeId: string; summary: ProposalSummary };
@@ -120,6 +203,7 @@ function itemRow(
 ): Prisma.SupplierPriceUpdateItemCreateManyInput {
   return {
     supplierPriceUpdateId: updateId,
+    kind: item.kind,
     uploadRow: item.line,
     sku: item.sku,
     matchedSku: item.matchedSku,
@@ -127,6 +211,15 @@ function itemRow(
     productVariantId: item.productVariantId,
     productName: item.productName,
     costPrice: item.cost,
+    heavyFee: item.heavyFee,
+    previousCost: item.previousCost,
+    manufacturer: item.manufacturer,
+    category: item.category,
+    upc: item.upc,
+    supplierTag: item.supplierTag,
+    stockLevel: item.stockLevel,
+    unitsSold90d: item.unitsSold90d,
+    needsImages: item.needsImages,
     currentRegularPrice: item.currentRegularPrice,
     currentSalePrice: item.currentSalePrice,
     proposedPrice: item.proposedPrice,
@@ -141,6 +234,13 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   if (args.targets.length === 0) {
     throw new PricingValidationError("Give a multiplier for at least one store.");
+  }
+  const fullCatalogue = args.fullCatalogue === true;
+  const markers = [...(args.supplierMarkers ?? [])];
+  if (fullCatalogue && markers.length === 0) {
+    throw new PricingValidationError(
+      "For a full catalogue, give the supplier marker that identifies this supplier's listings.",
+    );
   }
   const storeIds = args.targets.map((target) => target.storeId);
   if (new Set(storeIds).size !== storeIds.length) {
@@ -164,21 +264,68 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
   // Every store's proposal is worked out before anything is stored, and all
   // the drafts go in under one transaction: a failure on the second store
   // must not leave the first one's draft behind for a retry to duplicate.
-  const proposals: { target: StoreTarget; items: ProposedItem[]; summary: ProposalSummary }[] = [];
+  const proposals: {
+    target: StoreTarget;
+    items: ProposedItem[];
+    summary: ProposalSummary;
+    markedListings: number;
+    taggedListings: number;
+    listings: number;
+  }[] = [];
+  const sheetSkus = new Set(args.sheet.rows.map((row) => skuKey(row.sku)).filter(Boolean));
   for (const target of args.targets) {
     const catalogue = await loadStoreCatalogue(target.storeId);
-    const items = proposeItems(matchRows(args.sheet.rows, catalogue), {
+    const previousCosts = await loadPreviousCosts({
+      storeId: target.storeId,
+      supplierId: args.supplierId,
+    });
+    const items = proposeItems(matchRows(args.sheet.rows, catalogue.bySku, previousCosts), {
       multiplier: target.multiplier,
       rounding: args.rounding,
       reviewThresholdPct: args.reviewThresholdPct,
+      fullCatalogue,
     });
-    proposals.push({ target, items, summary: summariseProposal(items) });
+
+    let markedListings = 0;
+    if (fullCatalogue) {
+      const marked = catalogue.listings.filter((listing) =>
+        tagMatchesMarkers(listing.supplierTag, markers),
+      );
+      markedListings = marked.length;
+      const absent = marked.filter((listing) => !sheetSkus.has(skuKey(listing.sku)));
+      const sold = await loadUnitsSold({
+        storeId: target.storeId,
+        variantIds: absent.map((listing) => listing.productVariantId),
+      });
+      items.push(
+        ...listingsMissingFromSheet(
+          absent.map((listing) => ({
+            ...listing,
+            unitsSold90d: sold.get(listing.productVariantId) ?? 0,
+          })),
+          sheetSkus,
+          markers,
+        ),
+      );
+    }
+    proposals.push({
+      target,
+      items,
+      summary: summariseProposal(items),
+      markedListings,
+      // How many listings carry any supplier marker at all: none means the
+      // product sync has not filled the field yet, and the check saw nothing.
+      taggedListings: catalogue.listings.filter((listing) => (listing.supplierTag ?? "").trim())
+        .length,
+      listings: catalogue.listings.length,
+    });
   }
 
   const built = await prisma.$transaction(
     async (tx) => {
       const created: BuiltUpdate[] = [];
-      for (const { target, items, summary } of proposals) {
+      for (const proposal of proposals) {
+        const { target, items, summary } = proposal;
         const update = await tx.supplierPriceUpdate.create({
           data: {
             storeId: target.storeId,
@@ -187,6 +334,8 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
             multiplier: target.multiplier,
             rounding: args.rounding,
             reviewThresholdPct: args.reviewThresholdPct,
+            fullCatalogue,
+            supplierMarkers: fullCatalogue ? markers.join(", ") : null,
             status: "draft",
             createdById: args.actorUserId,
             metadata: {
@@ -194,6 +343,9 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
               columns: args.sheet.columns,
               sheetRows: args.sheet.rows.length,
               builtSummary: summary,
+              storeListings: proposal.listings,
+              listingsWithAnyMarker: proposal.taggedListings,
+              listingsMarkedForSupplier: proposal.markedListings,
             },
           },
         });
@@ -223,6 +375,8 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
         multiplier: target?.multiplier ?? null,
         rounding: args.rounding,
         reviewThresholdPct: args.reviewThresholdPct,
+        fullCatalogue,
+        supplierMarkers: fullCatalogue ? markers : null,
         columns: args.sheet.columns,
         ...update.summary,
       },
@@ -246,6 +400,14 @@ export async function listSupplierPriceUpdates() {
 
 export type StatusCounts = Record<ItemStatus, number>;
 
+const emptyCounts = (): StatusCounts => ({
+  ready: 0,
+  needs_review: 0,
+  unchanged: 0,
+  blocked: 0,
+  excluded: 0,
+});
+
 export async function getSupplierPriceUpdate(id: string) {
   const update = await prisma.supplierPriceUpdate.findUnique({
     where: { id },
@@ -258,22 +420,42 @@ export async function getSupplierPriceUpdate(id: string) {
   });
   if (!update) return null;
 
-  // One grouped read, not two side by side: the production database has a
+  // One grouped read, not several side by side: the production database has a
   // tenth of a CPU and concurrent queries only slow each other (docs/44).
   const grouped = await prisma.supplierPriceUpdateItem.groupBy({
-    by: ["status", "reason"],
+    by: ["kind", "status", "reason"],
     where: { supplierPriceUpdateId: id },
     _count: { _all: true },
   });
-  const counts: StatusCounts = { ready: 0, needs_review: 0, unchanged: 0, blocked: 0, excluded: 0 };
-  for (const row of grouped) counts[row.status] += row._count._all;
+  const byKind: Record<ItemKind, StatusCounts> = {
+    price_update: emptyCounts(),
+    new_product: emptyCounts(),
+    not_on_list: emptyCounts(),
+  };
+  for (const row of grouped) byKind[row.kind][row.status] += row._count._all;
   const reasons = grouped
     .filter((row) => row.reason != null)
     .filter((row) => row.status === "blocked" || row.status === "needs_review")
-    .map((row) => ({ status: row.status, reason: row.reason ?? "", count: row._count._all }))
+    .map((row) => ({
+      kind: row.kind,
+      status: row.status,
+      reason: row.reason ?? "",
+      count: row._count._all,
+    }))
     .sort((a, b) => b.count - a.count);
-  const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
-  return { update, counts, reasons, total };
+  const kindTotals: Record<ItemKind, number> = {
+    price_update: 0,
+    new_product: 0,
+    not_on_list: 0,
+  };
+  for (const kind of Object.keys(byKind) as ItemKind[]) {
+    kindTotals[kind] = Object.values(byKind[kind]).reduce((sum, value) => sum + value, 0);
+  }
+  const needsImages = await prisma.supplierPriceUpdateItem.count({
+    where: { supplierPriceUpdateId: id, needsImages: true },
+  });
+  const ready = byKind.price_update.ready + byKind.new_product.ready + byKind.not_on_list.ready;
+  return { update, byKind, kindTotals, reasons, needsImages, ready };
 }
 
 export const ITEM_STATUSES: readonly ItemStatus[] = [
@@ -286,19 +468,28 @@ export const ITEM_STATUSES: readonly ItemStatus[] = [
 
 export async function listSupplierPriceUpdateItems(args: {
   updateId: string;
+  kind: ItemKind;
   status: ItemStatus | null;
   reason: string | null;
+  needsImages?: boolean;
   page: number;
 }) {
   const where: Prisma.SupplierPriceUpdateItemWhereInput = {
     supplierPriceUpdateId: args.updateId,
+    kind: args.kind,
     ...(args.status ? { status: args.status } : {}),
     ...(args.reason ? { reason: args.reason } : {}),
+    ...(args.needsImages ? { needsImages: true } : {}),
   };
   const page = Number.isInteger(args.page) && args.page > 0 ? args.page : 1;
+  // A listing the sheet does not have has no sheet row, so those sort by SKU.
+  const orderBy: Prisma.SupplierPriceUpdateItemOrderByWithRelationInput[] =
+    args.kind === "not_on_list"
+      ? [{ sku: "asc" }, { id: "asc" }]
+      : [{ uploadRow: "asc" }, { id: "asc" }];
   const items = await prisma.supplierPriceUpdateItem.findMany({
     where,
-    orderBy: [{ uploadRow: "asc" }, { id: "asc" }],
+    orderBy,
     skip: (page - 1) * ITEMS_PAGE_SIZE,
     take: ITEMS_PAGE_SIZE,
   });
@@ -310,11 +501,14 @@ export async function listSupplierPriceUpdateItems(args: {
 export async function exportSupplierPriceUpdateItems(updateId: string) {
   return prisma.supplierPriceUpdateItem.findMany({
     where: { supplierPriceUpdateId: updateId },
-    orderBy: [{ uploadRow: "asc" }, { id: "asc" }],
+    orderBy: [{ kind: "asc" }, { uploadRow: "asc" }, { sku: "asc" }, { id: "asc" }],
   });
 }
 
 export type ItemDecision = "include" | "exclude" | "restore";
+
+/** One page of ticked lines is a hundred; this bounds a hand-built request. */
+const MAX_DECISION_IDS = 500;
 
 /** Which statuses a decision may be taken from, and where it leads. */
 const DECISION_FROM: Record<ItemDecision, readonly ItemStatus[]> = {
@@ -361,16 +555,20 @@ export async function decideSupplierPriceUpdateItems(args: {
   decision: ItemDecision;
   itemIds?: readonly string[];
   reason?: string | null;
+  /** Narrows a by-reason decision to one kind of line. */
+  kind?: ItemKind | null;
 }): Promise<number> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
-  const ids = [...new Set(args.itemIds ?? [])].filter(Boolean);
+  const ids = [...new Set(args.itemIds ?? [])].filter(Boolean).slice(0, MAX_DECISION_IDS);
   if (ids.length === 0 && !args.reason) {
     throw new PricingValidationError("Choose at least one line.");
   }
   const scope: Prisma.SupplierPriceUpdateItemWhereInput = {
     supplierPriceUpdateId: args.updateId,
     status: { in: [...DECISION_FROM[args.decision]] },
-    ...(ids.length ? { id: { in: ids } } : { reason: args.reason ?? undefined }),
+    ...(ids.length
+      ? { id: { in: ids } }
+      : { reason: args.reason ?? undefined, ...(args.kind ? { kind: args.kind } : {}) }),
   };
   const stamp = { decidedById: args.actorUserId, decidedAt: new Date() };
 
@@ -422,6 +620,7 @@ export async function decideSupplierPriceUpdateItems(args: {
         decision: args.decision,
         lines: changed,
         byReason: ids.length ? null : (args.reason ?? null),
+        kind: ids.length ? null : (args.kind ?? null),
         itemIds: ids.length && ids.length <= 200 ? ids : null,
       },
     });
@@ -441,7 +640,7 @@ export async function decideSupplierPriceUpdateItems(args: {
 export async function approveSupplierPriceUpdate(args: {
   actorUserId: string;
   updateId: string;
-}): Promise<{ ready: number; waiting: number }> {
+}): Promise<{ ready: number; waiting: number; kinds: Record<ItemKind, number> }> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const result = await prisma.$transaction(async (tx) => {
     const approved = await tx.supplierPriceUpdate.updateMany({
@@ -468,7 +667,14 @@ export async function approveSupplierPriceUpdate(args: {
     if (ready === 0) {
       throw new PricingValidationError("There are no ready lines to approve.");
     }
-    return { ready, waiting };
+    const byKind = await tx.supplierPriceUpdateItem.groupBy({
+      by: ["kind"],
+      where: { supplierPriceUpdateId: args.updateId, status: "ready" },
+      _count: { _all: true },
+    });
+    const kinds = { price_update: 0, new_product: 0, not_on_list: 0 };
+    for (const row of byKind) kinds[row.kind] = row._count._all;
+    return { ready, waiting, kinds };
   });
   await writeAudit({
     actorUserId: args.actorUserId,
@@ -476,7 +682,14 @@ export async function approveSupplierPriceUpdate(args: {
     entityType: "SupplierPriceUpdate",
     entityId: args.updateId,
     beforeData: { status: "draft" },
-    afterData: { status: "approved", readyLines: result.ready, linesLeftWaiting: result.waiting },
+    afterData: {
+      status: "approved",
+      readyLines: result.ready,
+      linesLeftWaiting: result.waiting,
+      pricesToChange: result.kinds.price_update,
+      productsToAdd: result.kinds.new_product,
+      listingsToArchive: result.kinds.not_on_list,
+    },
   });
   return result;
 }

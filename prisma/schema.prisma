@@ -423,6 +423,10 @@ model Product {
   descriptionLength   Int               @default(0)
   status              ProductStatus     @default(active)
   productType         String?
+  /// The store's Bin Picking Number, which this business uses to mark a
+  /// listing's supplier ("BBM01", "BBM01-No Image", "Silverts"). From the
+  /// last sync (2026-12-17); null until a sync has read the listing since.
+  supplierTag         String?
   isFeatured          Boolean           @default(false)
   isRockstarCandidate Boolean           @default(false)
   metadata            Json?
@@ -452,6 +456,7 @@ model Product {
   @@index([status])
   @@index([imageCount])
   @@index([descriptionLength])
+  @@index([storeId, supplierTag])
   // The list's default order, featured first then by name, over the live catalogue (2026-10-30).
   @@index([deletedAt, isFeatured(sort: Desc), name, id])
   @@map("products")
@@ -2956,6 +2961,13 @@ model SupplierPriceUpdate {
   rounding           String                    @default("cent")
   /// Percent change, either way, past which a row waits for a person.
   reviewThresholdPct Decimal                   @default(25.00) @db.Decimal(6, 2)
+  /// True when the sheet is the supplier's whole catalogue: lines not in the
+  /// store become new-product candidates, and the supplier's listings missing
+  /// from the sheet are raised for a decision.
+  fullCatalogue      Boolean                   @default(false)
+  /// Supplier markers (Bin Picking Number prefixes) that say a listing is this
+  /// supplier's, comma separated, e.g. "BBM, BB". Only used when fullCatalogue.
+  supplierMarkers    String?
   status             SupplierPriceUpdateStatus @default(draft)
   createdById        String?
   approvedById       String?
@@ -2986,7 +2998,11 @@ enum SupplierPriceUpdateStatus {
 model SupplierPriceUpdateItem {
   id                    String                        @id @default(cuid())
   supplierPriceUpdateId String
-  /// Row number in the supplier's file.
+  /// What the line is: a price for a listing on the sheet, a product on the
+  /// sheet the store does not have, or a supplier's listing the sheet no
+  /// longer has.
+  kind                  SupplierPriceUpdateItemKind   @default(price_update)
+  /// Row number in the supplier's file; 0 for a listing the sheet does not have.
   uploadRow             Int
   /// SKU as written in the sheet.
   sku                   String
@@ -2995,11 +3011,28 @@ model SupplierPriceUpdateItem {
   productId             String?
   productVariantId      String?
   productName           String?
+  /// The supplier's unit cost as written on the sheet.
   costPrice             Decimal?                      @db.Decimal(12, 2)
+  /// The supplier's heavy-item fee for the line; added to the cost before the
+  /// multiplier (owner decision, 2026-12-17).
+  heavyFee              Decimal?                      @db.Decimal(12, 2)
+  /// The cost this supplier's last approved list recorded for the listing.
+  previousCost          Decimal?                      @db.Decimal(12, 2)
   currentRegularPrice   Decimal?                      @db.Decimal(12, 2)
   currentSalePrice      Decimal?                      @db.Decimal(12, 2)
   proposedPrice         Decimal?                      @db.Decimal(12, 2)
   changePct             Decimal?                      @db.Decimal(9, 2)
+  manufacturer          String?
+  category              String?
+  upc                   String?
+  /// The listing's supplier marker at build time.
+  supplierTag           String?
+  /// Stock on hand and units sold in the ninety days before the build, for a
+  /// listing the sheet no longer has.
+  stockLevel            Int?
+  unitsSold90d          Int?
+  /// The listing has no photo, or is marked as having none.
+  needsImages           Boolean                       @default(false)
   status                SupplierPriceUpdateItemStatus
   /// Why the row is blocked or waits for review; kept after a decision.
   reason                String?
@@ -3014,8 +3047,15 @@ model SupplierPriceUpdateItem {
 
   @@index([supplierPriceUpdateId, status, uploadRow])
   @@index([supplierPriceUpdateId, uploadRow])
+  @@index([supplierPriceUpdateId, kind, status, uploadRow])
   @@index([productVariantId])
   @@map("supplier_price_update_items")
+}
+
+enum SupplierPriceUpdateItemKind {
+  price_update
+  new_product
+  not_on_list
 }
 
 enum SupplierPriceUpdateItemStatus {

@@ -13,6 +13,11 @@ import {
   changePct,
   costPlusPrice,
   CostPlusInputError,
+  landedCost,
+  listingNeedsImages,
+  listingsMissingFromSheet,
+  parseSupplierMarkers,
+  tagMatchesMarkers,
   parseMultiplier,
   parseReviewThreshold,
   parseRoundingMode,
@@ -200,7 +205,7 @@ describe("proposeItems", () => {
   it("holds a change beyond the threshold for review, either way", () => {
     const [up, down, edge] = proposeItems(
       [
-        row({ line: 2, sku: "UP", matches: [listing({ regularPrice: 10 })] }),
+        row({ line: 2, sku: "UP", matches: [listing({ regularPrice: 12 })] }),
         row({ line: 3, sku: "DOWN", matches: [listing({ regularPrice: 40 })] }),
         // Exactly 25% up: at the threshold, not beyond it.
         row({ line: 4, sku: "EDGE", matches: [listing({ regularPrice: 12.8 })] }),
@@ -286,8 +291,219 @@ describe("proposeItems, lines a careful owner would want stopped", () => {
       [row({ cost: 1000, matches: [listing({ regularPrice: 0.01 })] })],
       settings,
     );
-    expect(item).toMatchObject({ status: "needs_review", reason: "large_increase" });
+    expect(item).toMatchObject({ status: "needs_review", reason: "cost_above_current_price" });
     expect(item?.changePct).toBe(999999.99);
+  });
+});
+
+describe("the heavy-item fee", () => {
+  it("is added to the cost before the multiplier", () => {
+    expect(landedCost(10, 2.5)).toBe(12.5);
+    expect(landedCost(10, 0)).toBe(10);
+    expect(landedCost(10, null)).toBe(10);
+    expect(landedCost(10, -3)).toBe(10);
+    expect(landedCost(0.1, 0.2)).toBe(0.3);
+
+    const [item] = proposeItems(
+      [row({ heavyFee: 2.5, matches: [listing({ regularPrice: 19 })] })],
+      settings,
+    );
+    // (10 + 2.50) x 1.6, not 10 x 1.6 + 2.50.
+    expect(item).toMatchObject({ cost: 10, heavyFee: 2.5, proposedPrice: 20, status: "ready" });
+  });
+
+  it("counts toward the cost the current price is compared with", () => {
+    const [item] = proposeItems(
+      [row({ cost: 10, heavyFee: 6, matches: [listing({ regularPrice: 15 })] })],
+      settings,
+    );
+    expect(item).toMatchObject({ status: "needs_review", reason: "cost_above_current_price" });
+  });
+
+  it("blocks a fee too large to be a fee", () => {
+    const [item] = proposeItems([row({ heavyFee: 51119882803 })], settings);
+    expect(item).toMatchObject({ status: "blocked", reason: "cost_out_of_range", heavyFee: null });
+  });
+});
+
+describe("abnormal lines", () => {
+  it("holds a line whose new cost is at or above the current selling price", () => {
+    const [equal, above, below] = proposeItems(
+      [
+        row({ line: 2, sku: "A", cost: 15, matches: [listing({ regularPrice: 15 })] }),
+        row({ line: 3, sku: "B", cost: 40, matches: [listing({ regularPrice: 15 })] }),
+        row({ line: 4, sku: "C", cost: 14.99, matches: [listing({ regularPrice: 20 })] }),
+      ],
+      settings,
+    );
+    expect(equal?.reason).toBe("cost_above_current_price");
+    expect(above?.reason).toBe("cost_above_current_price");
+    expect(below?.reason).not.toBe("cost_above_current_price");
+  });
+
+  it("holds a cost that moved sharply since the supplier's last list, either way", () => {
+    const priced = (cost: number, previousCost: number | null) =>
+      proposeItems(
+        [row({ cost, previousCost, matches: [listing({ regularPrice: cost * 1.5 })] })],
+        settings,
+      )[0];
+    expect(priced(10, 5)).toMatchObject({ reason: "cost_changed_sharply", previousCost: 5 });
+    expect(priced(10, 20)).toMatchObject({ reason: "cost_changed_sharply" });
+    // Exactly at the threshold, and with no earlier list, it is not held for this.
+    expect(priced(10, 8)?.reason).not.toBe("cost_changed_sharply");
+    expect(priced(10, null)?.reason).not.toBe("cost_changed_sharply");
+  });
+});
+
+describe("a full catalogue", () => {
+  const full = { ...settings, fullCatalogue: true };
+
+  it("raises a product the store does not list as a new product, priced at the markup", () => {
+    const [item] = proposeItems(
+      [row({ sku: "NEW-1", cost: 10, heavyFee: 1, matches: [], manufacturer: " Maker " })],
+      full,
+    );
+    expect(item).toMatchObject({
+      kind: "new_product",
+      status: "needs_review",
+      reason: "new_on_supplier_list",
+      proposedPrice: 17.6,
+      productId: null,
+      manufacturer: "Maker",
+    });
+  });
+
+  it("still blocks a new line that cannot be priced, and blocks it outright when not full", () => {
+    const [noCost] = proposeItems([row({ sku: "NEW-2", cost: null, matches: [] })], full);
+    expect(noCost).toMatchObject({
+      kind: "price_update",
+      status: "blocked",
+      reason: "missing_cost",
+    });
+    const [partial] = proposeItems([row({ sku: "NEW-3", matches: [] })], settings);
+    expect(partial).toMatchObject({
+      kind: "price_update",
+      status: "blocked",
+      reason: "unmatched_sku",
+    });
+  });
+
+  it("reads supplier markers as typed and refuses what could match everything", () => {
+    expect(parseSupplierMarkers(" BBM, bb ;BBM ")).toEqual(["bbm", "bb"]);
+    expect(parseSupplierMarkers("")).toEqual([]);
+    for (const value of ["B", "%", "bbm*", ".*", "a,b"]) {
+      expect(() => parseSupplierMarkers(value), value).toThrow(CostPlusInputError);
+    }
+  });
+
+  it("takes a listing for the supplier's only when it is clearly marked", () => {
+    const markers = ["bbm", "bb"];
+    for (const tag of ["BBM01", "bbm01-No Image", "BBM", "BB", "BB2", " BBM01 ", "BBM01 / spare"]) {
+      expect(tagMatchesMarkers(tag, markers), tag).toBe(true);
+    }
+    for (const tag of [
+      "BBraun",
+      "BBMX",
+      "Silverts",
+      "ABBM01",
+      "",
+      null,
+      undefined,
+      "Drive Medical",
+    ]) {
+      expect(tagMatchesMarkers(tag, markers), String(tag)).toBe(false);
+    }
+    expect(tagMatchesMarkers("BBM01", [])).toBe(false);
+  });
+
+  it("raises only the supplier's marked listings that the sheet no longer has", () => {
+    const store = [
+      listing({ productVariantId: "v1", sku: "ON-SHEET", supplierTag: "BBM01" }),
+      {
+        ...listing({
+          productVariantId: "v2",
+          sku: "GONE-IDLE",
+          supplierTag: "BBM01",
+          stockLevel: 0,
+        }),
+        unitsSold90d: 0,
+      },
+      {
+        ...listing({
+          productVariantId: "v3",
+          sku: "GONE-STOCK",
+          supplierTag: "BBM01-No Image",
+          stockLevel: 4,
+        }),
+        unitsSold90d: 0,
+      },
+      {
+        ...listing({
+          productVariantId: "v4",
+          sku: "GONE-SOLD",
+          supplierTag: "bbm01",
+          stockLevel: null,
+        }),
+        unitsSold90d: 3,
+      },
+      listing({ productVariantId: "v5", sku: "OTHER-SUPPLIER", supplierTag: "Silverts" }),
+      listing({ productVariantId: "v6", sku: "UNMARKED", supplierTag: null }),
+      listing({ productVariantId: "v7", sku: "BRAUN-1", supplierTag: "BBraun" }),
+    ];
+    const missing = listingsMissingFromSheet(store, new Set(["on-sheet"]), ["bbm"]);
+    expect(missing.map((item) => [item.sku, item.reason])).toEqual([
+      ["GONE-IDLE", "not_on_list_no_stock_or_sales"],
+      ["GONE-SOLD", "not_on_list_has_stock_or_sales"],
+      ["GONE-STOCK", "not_on_list_has_stock_or_sales"],
+    ]);
+    for (const item of missing) {
+      expect(item).toMatchObject({
+        kind: "not_on_list",
+        status: "needs_review",
+        line: 0,
+        proposedPrice: null,
+        cost: null,
+      });
+      expect(item.productVariantId).toBeTruthy();
+    }
+    // With no marker given, nothing is taken for the supplier's.
+    expect(listingsMissingFromSheet(store, new Set(), [])).toEqual([]);
+  });
+
+  it("marks a listing with no photo, by count or by the store's own marker", () => {
+    expect(listingNeedsImages({ imageCount: 0, supplierTag: "BBM01" })).toBe(true);
+    expect(listingNeedsImages({ imageCount: 3, supplierTag: "BBM01-No Image" })).toBe(true);
+    expect(listingNeedsImages({ imageCount: 2, supplierTag: "BBM01" })).toBe(false);
+    expect(listingNeedsImages({ imageCount: null, supplierTag: null })).toBe(false);
+    const [item] = proposeItems([row({ matches: [listing({ imageCount: 0 })] })], settings);
+    expect(item?.needsImages).toBe(true);
+  });
+
+  it("counts new products, listings off the list and missing photos in the summary", () => {
+    const items = [
+      ...proposeItems(
+        [
+          row({ line: 2, sku: "A", matches: [listing({ imageCount: 0 })] }),
+          row({ line: 3, sku: "NEW", matches: [] }),
+        ],
+        full,
+      ),
+      ...listingsMissingFromSheet(
+        [listing({ sku: "GONE", supplierTag: "BBM01" })],
+        new Set(["a", "new"]),
+        ["bbm"],
+      ),
+    ];
+    expect(summariseProposal(items)).toMatchObject({
+      total: 3,
+      ready: 1,
+      needsReview: 2,
+      newProducts: 1,
+      notOnList: 1,
+      needsImages: 1,
+      increases: 1,
+      byReason: { new_on_supplier_list: 1, not_on_list_no_stock_or_sales: 1 },
+    });
   });
 });
 
@@ -312,7 +528,10 @@ describe("summariseProposal", () => {
       excluded: 0,
       increases: 2,
       decreases: 1,
-      byReason: { large_increase: 1, unmatched_sku: 1 },
+      newProducts: 0,
+      notOnList: 0,
+      needsImages: 0,
+      byReason: { cost_above_current_price: 1, unmatched_sku: 1 },
     });
   });
 });
@@ -352,8 +571,12 @@ describe("readPriceSheet", () => {
       ["A-2", "Tape", "3", "6"],
     ]);
     expect(result.headerLine).toBe(4);
-    expect(result.columns).toEqual({ sku: "Item #", cost: "Dealer Price", name: "Description" });
-    expect(result.rows).toEqual([
+    expect(result.columns).toMatchObject({
+      sku: "Item #",
+      cost: "Dealer Price",
+      name: "Description",
+    });
+    expect(result.rows).toMatchObject([
       { line: 5, sku: "A-1", productName: "Gauze", cost: 2.5, costText: null },
       { line: 6, sku: "A-2", productName: "Tape", cost: 3, costText: null },
     ]);
@@ -370,8 +593,22 @@ describe("readPriceSheet", () => {
     expect(result.headerLine).toBe(2);
     // The cost is "Price", not the suggested retail price beside it, and the
     // description is ITEM, which is not mistaken for the SKU.
-    expect(result.columns).toEqual({ sku: "ITEMNO", cost: "Price", name: "ITEM" });
-    expect(result.rows).toEqual([
+    expect(result.columns).toEqual({
+      sku: "ITEMNO",
+      cost: "Price",
+      name: "ITEM",
+      heavyFee: "HEAVYFEE",
+      manufacturer: "MANUFACTURER",
+      category: "CATEGORY",
+      upc: "UPC",
+    });
+    expect(result.rows[1]).toMatchObject({
+      heavyFee: 0,
+      manufacturer: "Maker",
+      category: "Wound",
+      upc: "051119882803",
+    });
+    expect(result.rows).toMatchObject([
       { line: 4, sku: "AB 100", productName: "EA/1 RESUSCITATOR", cost: 165.77, costText: null },
       { line: 5, sku: "AB 200", productName: "BX/30 SPONGE", cost: 21.67, costText: null },
     ]);
@@ -406,7 +643,7 @@ describe("readPriceSheet", () => {
       ["Section heading", ""],
       ["", "5.00"],
     ]);
-    expect(result.rows).toEqual([
+    expect(result.rows).toMatchObject([
       { line: 2, sku: "A-1", productName: null, cost: null, costText: "call for price" },
       { line: 4, sku: "Section heading", productName: null, cost: null, costText: null },
       { line: 5, sku: null, productName: null, cost: 5, costText: null },
@@ -466,7 +703,7 @@ describe("loadSheetGrid", () => {
     const grid = await loadSheetGrid({ fileName: "prices.xlsx", bytes, sheetName: "prices" });
     const read = readPriceSheet(grid);
     expect(read.headerLine).toBe(2);
-    expect(read.rows).toEqual([
+    expect(read.rows).toMatchObject([
       { line: 3, sku: "10023", productName: "Gauze", cost: 2.5, costText: null },
       { line: 4, sku: "A-2", productName: "Tape", cost: 3, costText: null },
     ]);
@@ -481,7 +718,7 @@ describe("loadSheetGrid", () => {
    * naming the worksheets first. The library used to write the fixture puts
    * it last, which is the order the stream cannot read.
    */
-  async function inExcelOrder(buffer: ArrayBuffer): Promise<ArrayBuffer> {
+  async function inExcelOrder(buffer: ArrayBuffer, namesLast = false): Promise<ArrayBuffer> {
     type Zip = {
       files: Record<string, { dir: boolean; async(type: "uint8array"): Promise<Uint8Array> }>;
       file(name: string, data: Uint8Array): void;
@@ -504,7 +741,11 @@ describe("loadSheetGrid", () => {
               ? 4
               : 3;
     const target = new JSZip();
-    for (const name of [...names].sort((a, b) => rank(a) - rank(b) || a.localeCompare(b))) {
+    // namesLast puts the two parts that name the worksheets after everything
+    // else: the order the stream cannot read, fixed so the test does not
+    // depend on how the fixture's writer happened to order them.
+    const order = (name: string) => (namesLast && rank(name) <= 1 ? 9 : rank(name));
+    for (const name of [...names].sort((a, b) => order(a) - order(b) || a.localeCompare(b))) {
       target.file(name, await source.files[name]!.async("uint8array"));
     }
     const out = await target.generateAsync({ type: "uint8array" });
@@ -533,7 +774,7 @@ describe("loadSheetGrid", () => {
     expect(streamed, "the streaming path must take this workbook").not.toBeNull();
     const read = readPriceSheet(streamed!);
     expect(read.headerLine).toBe(2);
-    expect(read.rows).toEqual([
+    expect(read.rows).toMatchObject([
       { line: 4, sku: "AB 100", productName: "EA/1 RESUSCITATOR", cost: 165.77, costText: null },
       { line: 5, sku: "20045", productName: "BX/30 SPONGE", cost: 21.67, costText: null },
     ]);
@@ -546,11 +787,14 @@ describe("loadSheetGrid", () => {
   });
 
   it("falls back to reading whole when the stream cannot name the sheets, with the same result", async () => {
-    const bytes = await priceWorkbook();
+    const original = await priceWorkbook();
+    const bytes = await inExcelOrder(original, true);
     expect(await streamWorkbook(bytes, null)).toBeNull();
     const grid = await loadSheetGrid({ fileName: "list.xlsx", bytes });
     expect(readPriceSheet(grid).rows.map((line) => line.sku)).toEqual(["AB 100", "20045"]);
-    expect(grid).toEqual(await streamWorkbook(await inExcelOrder(bytes), null));
+    expect(grid).toEqual(await streamWorkbook(await inExcelOrder(original), null));
+    // Whatever order the fixture's own writer chose, the answer is the same.
+    expect(await loadSheetGrid({ fileName: "list.xlsx", bytes: original })).toEqual(grid);
   });
 
   it("reads one price sheet at a time", async () => {
@@ -704,6 +948,30 @@ describe("this stage cannot reach a store", () => {
     expect(lockDraft).toContain('where: { id: updateId, status: "draft" }');
   });
 
+  it("counts recent sales through the sale rule, and reads orders nowhere else", () => {
+    const code = stripComments(read(`${SERVICE_DIR}/service.ts`));
+    const reads = [...code.matchAll(/prisma\.orderItem\.\w+\(/g)];
+    expect(reads).toHaveLength(1);
+    const start = code.indexOf("export async function loadUnitsSold(");
+    const body = code.slice(start, code.indexOf("\nexport ", start + 1));
+    expect(body).toContain("prisma.orderItem.groupBy(");
+    expect(body).toContain("...SALE_ORDER_WHERE");
+    expect(body).toContain("storeId: args.storeId");
+    expect(code).not.toMatch(/prisma\.order\./);
+  });
+
+  it("raises a listing as missing only through the marker check", () => {
+    const code = stripComments(read(`${SERVICE_DIR}/service.ts`));
+    const start = code.indexOf("export async function buildSupplierPriceUpdates(");
+    const build = code.slice(start, code.indexOf("\nexport ", start + 1));
+    expect(build).toContain("tagMatchesMarkers(listing.supplierTag, markers)");
+    // A full catalogue with no marker is refused before anything is read.
+    expect(build.indexOf("fullCatalogue && markers.length === 0")).toBeGreaterThan(-1);
+    expect(build.indexOf("fullCatalogue && markers.length === 0")).toBeLessThan(
+      build.indexOf("loadStoreCatalogue("),
+    );
+  });
+
   it("stores every store's draft from one upload under one transaction", () => {
     const code = stripComments(read(`${SERVICE_DIR}/service.ts`));
     const start = code.indexOf("export async function buildSupplierPriceUpdates(");
@@ -759,7 +1027,11 @@ describe("this stage cannot reach a store", () => {
 
   it("tells the operator that approving changes no price", () => {
     const page = read(`${UI_DIR}/[id]/page.tsx`);
-    expect(page).toContain("Approving does not change a price in the store.");
-    expect(read(`${UI_DIR}/actions.ts`)).toContain("No price has been changed in the store.");
+    expect(page).toContain(
+      "Approving does not change a price in the store, and adds or archives nothing.",
+    );
+    expect(read(`${UI_DIR}/actions.ts`)).toContain(
+      "No price has been changed in the store and no listing has been added or archived.",
+    );
   });
 });
