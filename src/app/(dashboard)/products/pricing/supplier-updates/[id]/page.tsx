@@ -287,7 +287,9 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                       )} of this store's ${count(meta.storeListings ?? 0)} listings carried it; ${count(
                         meta.listingsWithAnyMarker ?? 0,
                       )} carried any marker.`
-                    : "No, prices only"}
+                    : `No, prices only${
+                        update.supplierMarkers ? `. Supplier marker: ${update.supplierMarkers}` : ""
+                      }`}
                 </dd>
               </div>
               <div>

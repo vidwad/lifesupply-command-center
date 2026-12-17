@@ -123,7 +123,7 @@ export function SupplierPriceUpdateUploadForm({
       </div>
 
       <fieldset className="space-y-3 rounded-md border p-3">
-        <legend className="px-1 text-sm font-medium">Full catalogue</legend>
+        <legend className="px-1 text-sm font-medium">Supplier marker and full catalogue</legend>
         <label className="flex items-start gap-2 text-sm">
           <input type="checkbox" name="fullCatalogue" className="mt-1 h-4 w-4" />
           <span>
@@ -144,7 +144,9 @@ export function SupplierPriceUpdateUploadForm({
             The start of the Bin Picking Number that marks this supplier&apos;s listings in the
             store, such as BBM for BBM01 and BBM01-No Image. Separate several with commas. Leave it
             empty when Best Buy Medical is chosen above: BBM, BB and Best Buy are used. A listing
-            marked for another supplier, or not marked at all, is never raised as missing.
+            marked for another supplier, or not marked at all, is never raised as missing. With a
+            marker, a listing on the sheet that the store marks for another supplier is held for you
+            to decide, whether or not the full-catalogue box is ticked.
           </p>
         </div>
       </fieldset>

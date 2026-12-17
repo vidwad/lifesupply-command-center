@@ -10,8 +10,10 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 
+import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission } from "@/server/permissions";
+import { requireFeature } from "@/server/services/feature-flags";
 import { PricingValidationError } from "@/server/services/pricing/validation";
 import {
   CostPlusInputError,
@@ -79,6 +81,9 @@ export async function createSupplierPriceUpdateAction(
   formData: FormData,
 ): Promise<SupplierUpdateActionState> {
   const user = await requirePermission(PERMISSIONS.PRICING_CREATE_RUNS);
+  // Before the file is touched: with the feature switched off, an upload is
+  // refused without being read. The service checks again before it stores.
+  await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
 
   let destination: string;
   try {
@@ -98,9 +103,7 @@ export async function createSupplierPriceUpdateAction(
     const rounding = parseRoundingMode(text(formData, "rounding") || "cent");
     const reviewThresholdPct = parseReviewThreshold(text(formData, "reviewThresholdPct"));
     const fullCatalogue = formData.get("fullCatalogue") === "on";
-    const supplierMarkers = fullCatalogue
-      ? parseSupplierMarkers(text(formData, "supplierMarkers"))
-      : [];
+    const supplierMarkers = parseSupplierMarkers(text(formData, "supplierMarkers"));
     // An empty marker box is settled by the service: it uses the markers
     // known for the chosen supplier, and refuses when there are none.
 

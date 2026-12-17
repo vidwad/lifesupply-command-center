@@ -177,13 +177,16 @@ export function parseMoney(raw: string | null | undefined): number | null {
 const cell = (row: readonly string[], index: number): string =>
   index >= 0 && index < row.length ? String(row[index] ?? "").trim() : "";
 
+const NO_FEE = new Set(["-", "\u2013", "\u2014", "n/a", "na", "none", "nil", "no"]);
+
 /**
- * A heavy-item fee cell. Empty is no fee. Anything else must be an amount of
+ * A heavy-item fee cell. Empty is no fee, and so is a dash or "n/a". Anything else must be an amount of
  * zero or more; "5,00", "yes" and "5.00 per unit" are kept as written so the
  * line can be blocked instead of priced without its fee.
  */
 function readHeavyFee(text: string): { heavyFee: number | null; heavyFeeText: string | null } {
-  if (!text) return { heavyFee: null, heavyFeeText: null };
+  // The ways a sheet writes "nothing here" in a column of amounts.
+  if (!text || NO_FEE.has(text.toLowerCase())) return { heavyFee: null, heavyFeeText: null };
   const amount = parseMoney(text);
   if (amount == null || amount < 0) return { heavyFee: null, heavyFeeText: text };
   return { heavyFee: amount, heavyFeeText: null };

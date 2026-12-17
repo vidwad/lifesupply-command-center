@@ -13,28 +13,33 @@
  *      reading throughout: which entries exist, where each one's bytes are,
  *      how long it says it unpacks to, and its checksum. A zip with a second
  *      way of being read (zip64 records, entry counts that disagree, two
- *      entries of one name) is refused, because a file two readers would
- *      read differently is how a size check is talked past;
+ *      entries of one name, a local header that names another entry) is
+ *      refused, because a file two readers would read differently is how a
+ *      size check is talked past;
  *   2. refuses the file before inflating anything when the parts it would
  *      read declare more than the limit;
- *   3. inflates only the parts it needs, each into a buffer of the length the
- *      directory declared, so no part can unpack to more than was checked;
+ *   3. inflates only the parts it needs, with the platform's own inflater and
+ *      a hard limit on its output set to the length the directory declared.
+ *      Inflation stops at that length: a stream that would unpack to more is
+ *      an error, in time as well as in memory;
  *   4. checks each part against that length and its CRC-32, so a damaged file
  *      is refused instead of being read as a shorter list;
  *   5. walks the worksheet's bytes a row at a time with plain forward
  *      searches, so the work grows with the size of the part and no part is
- *      ever held as one string, and counts rows itself instead of believing
- *      the row numbers written in the file;
- *   6. refuses XML it does not read exactly: comments, CDATA sections, end
- *      tags written with a space, an element that is opened and never
- *      closed. No spreadsheet program writes these in a worksheet; a wrong
- *      grid read from one without complaint would be the worst outcome, and
- *      a refusal costs a re-save.
+ *      ever held as one string; counts rows itself instead of believing the
+ *      row numbers written in the file; and bounds the size of a row, the
+ *      cells in a row and the number of shared strings;
+ *   6. refuses XML it does not read exactly: comments, CDATA sections,
+ *      processing instructions, an encoding other than UTF-8, end tags
+ *      written with a space, an element that is opened and never closed. No
+ *      spreadsheet program writes these in a worksheet; a wrong grid read
+ *      from one without complaint would be the worst outcome, and a refusal
+ *      costs a re-save.
  *
  * Synchronous and deterministic: the same bytes give the same grid. No
  * network, no database, no temporary files.
  */
-import { inflateSync } from "fflate";
+import { inflateRawSync } from "node:zlib";
 
 import { PriceSheetError, type SheetGrid } from "./price-sheet";
 
@@ -55,17 +60,30 @@ export const MAX_UNCOMPRESSED_BYTES = 16_000_000;
 
 /**
  * The most one row, or one shared string, may be as XML. A row of forty
- * columns of two-hundred-character cells is about ten kilobytes. A single row
- * of seven hundred thousand cells fits inside the unpacked limit and took
- * about 280 MB to walk; nothing a price sheet holds comes near this.
+ * columns of two-hundred-character cells is about ten kilobytes.
  */
 export const MAX_ELEMENT_BYTES = 1_000_000;
+
+/**
+ * The most cells one row may hold. A worksheet has 16,384 columns at most,
+ * so no row a spreadsheet program writes has more; a row of a quarter of a
+ * million empty cells fits in a megabyte of XML and took about 300 MB to walk.
+ */
+export const MAX_CELLS_PER_ROW = 16_384;
+
+/**
+ * The most shared strings a workbook may hold. A catalogue of 15,500 lines
+ * has a few tens of thousands; three million empty ones fit under the
+ * unpacked limit and cost about 150 MB.
+ */
+export const MAX_SHARED_STRINGS = 400_000;
 
 const WORKBOOK = "xl/workbook.xml";
 const WORKBOOK_RELS = "xl/_rels/workbook.xml.rels";
 const SHARED_STRINGS = "xl/sharedStrings.xml";
 
-const decoder = new TextDecoder("utf-8");
+/** Strict: bytes that are not UTF-8 are refused, not replaced. */
+const decoder = new TextDecoder("utf-8", { fatal: true });
 
 const unreadable = (): PriceSheetError =>
   new PriceSheetError(
@@ -86,6 +104,14 @@ const damaged = (): PriceSheetError =>
   new PriceSheetError(
     "The workbook is damaged: part of it does not match its own checksum. Save it again from the spreadsheet program, or as CSV, and upload that.",
   );
+
+const decode = (bytes: Uint8Array): string => {
+  try {
+    return decoder.decode(bytes);
+  } catch {
+    throw unusual();
+  }
+};
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -183,7 +209,7 @@ export function readZipDirectory(bytes: Uint8Array): Map<string, ZipRecord> {
     if (compressedSize === 0xffffffff || size === 0xffffffff || offset === 0xffffffff) {
       throw unusual();
     }
-    const name = decoder.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+    const name = decode(bytes.subarray(at + 46, at + 46 + nameLength));
     // A second entry of the same name is how a zip is made to say two things.
     if (records.has(name)) throw unreadable();
     records.set(name, { method, crc, compressedSize, size, offset });
@@ -194,17 +220,21 @@ export function readZipDirectory(bytes: Uint8Array): Map<string, ZipRecord> {
 }
 
 /**
- * One entry's bytes, unpacked into a buffer of exactly the length the
- * directory declared and checked against its CRC-32. The caller has already
- * decided that length is acceptable.
+ * One entry's bytes, unpacked with a hard limit of the length the directory
+ * declared and checked against its CRC-32. The caller has already decided
+ * that length is acceptable.
  */
-function readEntry(bytes: Uint8Array, record: ZipRecord): Uint8Array {
+function readEntry(bytes: Uint8Array, name: string, record: ZipRecord): Uint8Array {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const at = record.offset;
   if (at + 30 > bytes.length || view.getUint32(at, true) !== LOCAL_ENTRY) throw unreadable();
-  const start = at + 30 + view.getUint16(at + 26, true) + view.getUint16(at + 28, true);
+  const nameLength = view.getUint16(at + 26, true);
+  const start = at + 30 + nameLength + view.getUint16(at + 28, true);
   const stop = start + record.compressedSize;
   if (stop > bytes.length) throw unreadable();
+  // The header at this place must be for the entry the directory named:
+  // otherwise the bytes read are some other part's.
+  if (decode(bytes.subarray(at + 30, at + 30 + nameLength)) !== name) throw unreadable();
   const packed = bytes.subarray(start, stop);
 
   let part: Uint8Array;
@@ -212,12 +242,23 @@ function readEntry(bytes: Uint8Array, record: ZipRecord): Uint8Array {
     if (record.compressedSize !== record.size) throw unreadable();
     part = packed;
   } else if (record.method === 8) {
-    try {
-      // The output buffer is the declared length and no longer: data that
-      // would unpack to more cannot, whatever the file says elsewhere.
-      part = inflateSync(packed, { out: new Uint8Array(record.size) });
-    } catch {
-      throw damaged();
+    if (record.size === 0) {
+      // Nothing may come out. The inflater takes zero as "no limit", so one
+      // byte is allowed and anything produced is refused by the length check.
+      try {
+        part = inflateRawSync(packed, { maxOutputLength: 1 });
+      } catch {
+        throw damaged();
+      }
+    } else {
+      try {
+        // The inflater stops, with an error, once it has produced the
+        // declared length: a stream that would unpack to more costs neither
+        // the memory nor the time of unpacking it.
+        part = inflateRawSync(packed, { maxOutputLength: record.size });
+      } catch {
+        throw damaged();
+      }
     }
   } else {
     throw unusual();
@@ -257,44 +298,86 @@ function safeCodePoint(code: number, fallback: string): string {
   }
 }
 
+const isSpace = (char: string | undefined): boolean =>
+  char === " " || char === "\t" || char === "\n" || char === "\r";
+
 /**
- * An attribute's value from an opening tag, found with forward searches. The
- * name must stand alone: "r" does not match inside "xr" or "spans".
+ * Where an opening tag ends: the first ">" that is not inside a quoted
+ * attribute value. A ">" is legal inside a value, and stopping at it would
+ * cut the tag short and read the rest of the value as content.
  */
-function attribute(tag: string, name: string): string | null {
-  let from = 0;
-  while (from < tag.length) {
-    const at = tag.indexOf(name, from);
-    if (at === -1) return null;
-    from = at + name.length;
-    const before = at === 0 ? " " : tag[at - 1]!;
-    if (before !== " " && before !== "\t" && before !== "\n" && before !== "\r") continue;
-    let cursor = at + name.length;
-    while (tag[cursor] === " ") cursor += 1;
-    if (tag[cursor] !== "=") continue;
-    cursor += 1;
-    while (tag[cursor] === " ") cursor += 1;
-    const quote = tag[cursor];
-    if (quote !== '"' && quote !== "'") continue;
-    const close = tag.indexOf(quote, cursor + 1);
-    if (close === -1) return null;
-    return decodeXmlText(tag.slice(cursor + 1, close));
+function tagEndIndex(text: string, start: number): number {
+  let quote = "";
+  for (let index = start; index < text.length; index += 1) {
+    const char = text[index]!;
+    if (quote) {
+      if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === ">") {
+      return index;
+    }
   }
-  return null;
+  return -1;
+}
+
+/**
+ * The attributes of an opening tag, read in order from left to right. Read
+ * this way, text inside one attribute's value can never be taken for another
+ * attribute: a sheet named `x state='hidden'` is a sheet with a strange name.
+ * A tag that is not name="value" pairs throughout is refused.
+ */
+function attributes(tag: string): Map<string, string> {
+  const found = new Map<string, string>();
+  // Past "<name".
+  let cursor = 1;
+  while (
+    cursor < tag.length &&
+    !isSpace(tag[cursor]) &&
+    tag[cursor] !== ">" &&
+    tag[cursor] !== "/"
+  ) {
+    cursor += 1;
+  }
+  for (;;) {
+    while (isSpace(tag[cursor])) cursor += 1;
+    const char = tag[cursor];
+    if (char === undefined || char === ">" || char === "/") return found;
+    const nameStart = cursor;
+    while (
+      cursor < tag.length &&
+      !isSpace(tag[cursor]) &&
+      tag[cursor] !== "=" &&
+      tag[cursor] !== ">"
+    ) {
+      cursor += 1;
+    }
+    const name = tag.slice(nameStart, cursor);
+    while (isSpace(tag[cursor])) cursor += 1;
+    if (tag[cursor] !== "=") throw unusual();
+    cursor += 1;
+    while (isSpace(tag[cursor])) cursor += 1;
+    const quote = tag[cursor];
+    if (quote !== '"' && quote !== "'") throw unusual();
+    const close = tag.indexOf(quote, cursor + 1);
+    if (close === -1) throw unusual();
+    if (!found.has(name)) found.set(name, decodeXmlText(tag.slice(cursor + 1, close)));
+    cursor = close + 1;
+  }
 }
 
 const isNameEnd = (char: string | undefined): boolean =>
-  char === " " || char === ">" || char === "/" || char === "\t" || char === "\n" || char === "\r";
+  isSpace(char) || char === ">" || char === "/";
 
 type Child = { open: string; body: string };
 
 /**
- * The direct or nested elements of one name inside a fragment, in order,
- * found with forward searches only. An element that is opened and never
- * closed, or closed with a space in its end tag, is refused: there is no
- * guess this reader could make about where it was meant to end.
+ * The elements of one name inside a fragment, in order, found with forward
+ * searches only. An element that is opened and never closed, or closed with
+ * a space in its end tag, is refused: there is no guess this reader could
+ * make about where it was meant to end. More than `limit` of them is refused.
  */
-function children(fragment: string, name: string): Child[] {
+function children(fragment: string, name: string, limit = Number.POSITIVE_INFINITY): Child[] {
   const open = `<${name}`;
   const close = `</${name}>`;
   const looseClose = `</${name}`;
@@ -307,7 +390,8 @@ function children(fragment: string, name: string): Child[] {
       cursor = start + open.length;
       continue;
     }
-    const tagEnd = fragment.indexOf(">", start);
+    if (found.length >= limit) throw tooLarge();
+    const tagEnd = tagEndIndex(fragment, start);
     if (tagEnd === -1) throw unusual();
     const openTag = fragment.slice(start, tagEnd + 1);
     if (fragment[tagEnd - 1] === "/") {
@@ -326,19 +410,24 @@ function children(fragment: string, name: string): Child[] {
   return found;
 }
 
-/** The text of every <t> in a fragment, leaving out phonetic guides. */
-function textRuns(fragment: string): string {
+/**
+ * The text of every <t> in a fragment, leaving out phonetic guides. No more
+ * than `rawCap` characters of raw text are kept before decoding: a megabyte
+ * of character references in one cell would otherwise be decoded whole to
+ * keep its first two hundred characters.
+ */
+function textRuns(fragment: string, rawCap: number): string {
   let visible = fragment;
   if (fragment.includes("<rPh")) {
     visible = "";
     let cursor = 0;
     while (cursor < fragment.length) {
       const start = fragment.indexOf("<rPh", cursor);
-      if (start === -1 || !isNameEnd(fragment[start + 4])) {
-        if (start === -1) {
-          visible += fragment.slice(cursor);
-          break;
-        }
+      if (start === -1) {
+        visible += fragment.slice(cursor);
+        break;
+      }
+      if (!isNameEnd(fragment[start + 4])) {
         visible += fragment.slice(cursor, start + 4);
         cursor = start + 4;
         continue;
@@ -350,43 +439,11 @@ function textRuns(fragment: string): string {
     }
   }
   let out = "";
-  for (const run of children(visible, "t")) out += run.body;
+  for (const run of children(visible, "t")) {
+    out += run.body.length > rawCap ? run.body.slice(0, rawCap) : run.body;
+    if (out.length >= rawCap) break;
+  }
   return decodeXmlText(out);
-}
-
-/** Byte offset of `needle` in `bytes` at or after `from`, or -1. */
-function indexOfBytes(bytes: Uint8Array, needle: Uint8Array, from: number): number {
-  const first = needle[0]!;
-  const last = bytes.length - needle.length;
-  let index = bytes.indexOf(first, from);
-  while (index !== -1 && index <= last) {
-    let matched = true;
-    for (let offset = 1; offset < needle.length; offset += 1) {
-      if (bytes[index + offset] !== needle[offset]) {
-        matched = false;
-        break;
-      }
-    }
-    if (matched) return index;
-    index = bytes.indexOf(first, index + 1);
-  }
-  return -1;
-}
-
-const ascii = (text: string): Uint8Array => Uint8Array.from(text, (char) => char.charCodeAt(0));
-
-const COMMENT = ascii("<!--");
-const CDATA = ascii("<![CDATA[");
-
-/** Refuses a part that uses XML this reader does not read exactly. */
-function requirePlainXml(part: Uint8Array): void {
-  // UTF-16 starts with a byte-order mark; every search here assumes UTF-8.
-  if ((part[0] === 0xff && part[1] === 0xfe) || (part[0] === 0xfe && part[1] === 0xff)) {
-    throw unusual();
-  }
-  if (indexOfBytes(part, COMMENT, 0) !== -1 || indexOfBytes(part, CDATA, 0) !== -1) {
-    throw unusual();
-  }
 }
 
 const isNameEndByte = (byte: number | undefined): boolean =>
@@ -398,54 +455,84 @@ const isNameEndByte = (byte: number | undefined): boolean =>
   byte === 0x0d;
 
 /**
+ * Refuses a part that uses XML this reader does not read exactly. Returns
+ * the part as a Buffer, whose searches are the platform's own and fast.
+ */
+function requirePlainXml(part: Uint8Array): Buffer {
+  const buffer = Buffer.from(part.buffer, part.byteOffset, part.byteLength);
+  // UTF-16 starts with a byte-order mark; every search here assumes UTF-8.
+  if ((buffer[0] === 0xff && buffer[1] === 0xfe) || (buffer[0] === 0xfe && buffer[1] === 0xff)) {
+    throw unusual();
+  }
+  if (buffer.includes("<!--") || buffer.includes("<![CDATA[") || buffer.includes("<!DOCTYPE")) {
+    throw unusual();
+  }
+  // One XML declaration at the very start, after an optional UTF-8 mark, and
+  // no other processing instruction: their content is not element content,
+  // and a search for "<row" would not know that.
+  const first = buffer.indexOf("<?");
+  if (first !== -1) {
+    const bom = buffer[0] === 0xef && buffer[1] === 0xbb && buffer[2] === 0xbf ? 3 : 0;
+    if (first !== bom || buffer.indexOf("<?", first + 2) !== -1) throw unusual();
+    const close = buffer.indexOf("?>", first);
+    if (close === -1 || close - first > 200) throw unusual();
+    const declaration = buffer.toString("latin1", first, close).toLowerCase();
+    const encoding = /encoding\s*=\s*["']([^"']*)["']/.exec(declaration)?.[1];
+    if (encoding != null && encoding !== "utf-8" && encoding !== "utf8") throw unusual();
+  }
+  return buffer;
+}
+
+/**
  * Calls back with each element of one name in an XML part, decoded on its
  * own, so the part is never one string. The name must stand alone: "<row"
  * does not match "<rowBreaks". An element that is not closed exactly is
- * refused.
+ * refused, and so is one longer than MAX_ELEMENT_BYTES.
  */
-function eachElement(bytes: Uint8Array, name: string, visit: (element: string) => void): void {
-  const open = ascii(`<${name}`);
-  const close = ascii(`</${name}>`);
-  const looseClose = ascii(`</${name}`);
+function eachElement(part: Buffer, name: string, visit: (element: string) => void): void {
+  const open = `<${name}`;
+  const close = `</${name}>`;
+  const looseClose = `</${name}`;
   let cursor = 0;
-  while (cursor < bytes.length) {
-    const start = indexOfBytes(bytes, open, cursor);
+  while (cursor < part.length) {
+    const start = part.indexOf(open, cursor);
     if (start === -1) break;
-    if (!isNameEndByte(bytes[start + open.length])) {
+    if (!isNameEndByte(part[start + open.length])) {
       cursor = start + open.length;
       continue;
     }
-    const tagEnd = bytes.indexOf(0x3e, start);
-    if (tagEnd === -1) throw unusual();
+    // The opening tag is short; its end is found in text, where a ">" inside
+    // a quoted value is not mistaken for it.
+    const headLimit = Math.min(part.length, start + 4096);
+    const head = part.toString("latin1", start, headLimit);
+    const headEnd = tagEndIndex(head, 0);
+    if (headEnd === -1) throw unusual();
+    const tagEnd = start + headEnd;
     let end: number;
-    if (bytes[tagEnd - 1] === 0x2f) {
+    if (part[tagEnd - 1] === 0x2f) {
       end = tagEnd + 1; // self-closing
     } else {
-      const closing = indexOfBytes(bytes, close, tagEnd);
-      const loose = indexOfBytes(bytes, looseClose, tagEnd);
+      const closing = part.indexOf(close, tagEnd);
+      const loose = part.indexOf(looseClose, tagEnd);
       if (closing === -1 || loose !== closing) throw unusual();
       end = closing + close.length;
     }
     if (end - start > MAX_ELEMENT_BYTES) throw tooLarge();
-    visit(decoder.decode(bytes.subarray(start, end)));
+    visit(decode(part.subarray(start, end)));
     cursor = end;
   }
   // An end tag of this name written loosely anywhere, with no opening the
   // loop could pair it with, is also outside what is read exactly.
-  let stray = indexOfBytes(bytes, looseClose, 0);
+  let stray = part.indexOf(looseClose, 0);
   while (stray !== -1) {
-    if (
-      bytes[stray + looseClose.length] !== 0x3e &&
-      isNameEndByte(bytes[stray + looseClose.length])
-    ) {
-      throw unusual();
-    }
-    stray = indexOfBytes(bytes, looseClose, stray + looseClose.length);
+    const after = part[stray + looseClose.length];
+    if (after !== 0x3e && isNameEndByte(after)) throw unusual();
+    stray = part.indexOf(looseClose, stray + looseClose.length);
   }
 }
 
 /** Column index from a cell reference: A1 is 0, AB7 is 27. -1 when there is none. */
-export function columnIndex(reference: string | null): number {
+export function columnIndex(reference: string | null | undefined): number {
   if (!reference) return -1;
   let index = 0;
   let letters = 0;
@@ -464,19 +551,21 @@ type SheetEntry = { name: string; hidden: boolean; path: string };
 
 function listSheets(workbookXml: string, relsXml: string): SheetEntry[] {
   const targets = new Map<string, string>();
-  for (const relationship of children(relsXml, "Relationship")) {
-    const id = attribute(relationship.open, "Id");
-    const target = attribute(relationship.open, "Target");
+  for (const relationship of children(relsXml, "Relationship", 10_000)) {
+    const attrs = attributes(relationship.open);
+    const id = attrs.get("Id");
+    const target = attrs.get("Target");
     if (!id || !target) continue;
     // Targets are relative to xl/, or absolute from the zip's root.
     const path = target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
     targets.set(id, path);
   }
   const sheets: SheetEntry[] = [];
-  for (const sheet of children(workbookXml, "sheet")) {
-    const name = attribute(sheet.open, "name");
-    const id = attribute(sheet.open, "r:id");
-    const state = attribute(sheet.open, "state");
+  for (const sheet of children(workbookXml, "sheet", 10_000)) {
+    const attrs = attributes(sheet.open);
+    const name = attrs.get("name");
+    const id = attrs.get("r:id");
+    const state = attrs.get("state");
     const path = id ? targets.get(id) : undefined;
     if (name == null || !path) continue;
     sheets.push({ name, hidden: state === "hidden" || state === "veryHidden", path });
@@ -502,12 +591,10 @@ export function readXlsxGrid(
   if (!workbookRecord || !relsRecord) throw unreadable();
   if (workbookRecord.size + relsRecord.size > 2_000_000) throw tooLarge();
 
-  const workbookPart = readEntry(bytes, workbookRecord);
-  const relsPart = readEntry(bytes, relsRecord);
-  requirePlainXml(workbookPart);
-  requirePlainXml(relsPart);
+  const workbookPart = requirePlainXml(readEntry(bytes, WORKBOOK, workbookRecord));
+  const relsPart = requirePlainXml(readEntry(bytes, WORKBOOK_RELS, relsRecord));
 
-  const sheets = listSheets(decoder.decode(workbookPart), decoder.decode(relsPart));
+  const sheets = listSheets(decode(workbookPart), decode(relsPart));
   const sheet = wanted
     ? sheets.find((candidate) => candidate.name.trim().toLowerCase() === wanted)
     : sheets.find((candidate) => !candidate.hidden);
@@ -525,28 +612,33 @@ export function readXlsxGrid(
   const sharedRecord = records.get(SHARED_STRINGS);
   if (sheetRecord.size + (sharedRecord?.size ?? 0) > limits.maxUncompressedBytes) throw tooLarge();
 
+  // The longest a reference can be is ten characters for one of text, so
+  // this much raw text always holds a full cell's worth once decoded.
+  const rawCap = limits.maxCellChars * 12 + 64;
   const clip = (text: string): string => {
     const trimmed = text.trim();
-    return trimmed.length > limits.maxCellChars ? trimmed.slice(0, limits.maxCellChars) : trimmed;
+    return trimmed.length > limits.maxCellChars
+      ? trimmed.slice(0, limits.maxCellChars).trimEnd()
+      : trimmed;
   };
 
   const shared: string[] = [];
   if (sharedRecord) {
-    const sharedPart = readEntry(bytes, sharedRecord);
-    requirePlainXml(sharedPart);
+    const sharedPart = requirePlainXml(readEntry(bytes, SHARED_STRINGS, sharedRecord));
     eachElement(sharedPart, "si", (element) => {
-      shared.push(clip(textRuns(element)));
+      if (shared.length >= MAX_SHARED_STRINGS) throw tooLarge();
+      shared.push(clip(textRuns(element, rawCap)));
     });
   }
 
-  const sheetPart = readEntry(bytes, sheetRecord);
-  requirePlainXml(sheetPart);
+  const sheetPart = requirePlainXml(readEntry(bytes, sheet.path, sheetRecord));
 
   const grid: string[][] = [];
   let previousRow = 0;
   eachElement(sheetPart, "row", (element) => {
-    const head = element.slice(0, element.indexOf(">") + 1);
-    const numbered = Number.parseInt(attribute(head, "r") ?? "", 10);
+    const headEnd = tagEndIndex(element, 0);
+    const head = element.slice(0, headEnd + 1);
+    const numbered = Number.parseInt(attributes(head).get("r") ?? "", 10);
     // The file's own numbering is believed only when it moves forward; a row
     // numbered at or before the last one takes the next line instead.
     const rowNumber =
@@ -561,19 +653,19 @@ export function readXlsxGrid(
 
     const cells: string[] = [];
     let nextColumn = 0;
-    const inner = element.slice(head.length);
-    for (const cell of children(inner, "c")) {
-      const referenced = columnIndex(attribute(cell.open, "r"));
+    for (const cell of children(element.slice(head.length), "c", MAX_CELLS_PER_ROW)) {
+      const attrs = attributes(cell.open);
+      const referenced = columnIndex(attrs.get("r"));
       const column = referenced >= 0 ? referenced : nextColumn;
       nextColumn = column + 1;
       if (column >= limits.maxColumns) continue;
 
-      const type = attribute(cell.open, "t");
+      const type = attrs.get("t");
       let text = "";
       if (type === "inlineStr") {
-        text = textRuns(cell.body);
+        text = textRuns(cell.body, rawCap);
       } else {
-        const value = children(cell.body, "v")[0]?.body ?? "";
+        const value = children(cell.body, "v", 1)[0]?.body ?? "";
         if (type === "s") {
           const index = /^\d{1,9}$/.test(value.trim()) ? Number(value.trim()) : -1;
           // A shared string that is not there is a broken file, not a blank.
@@ -585,7 +677,7 @@ export function readXlsxGrid(
           text = "";
         } else {
           // A number, or a formula's cached string or number.
-          text = decodeXmlText(value);
+          text = decodeXmlText(value.length > rawCap ? value.slice(0, rawCap) : value);
         }
       }
       const kept = clip(text);

@@ -33,7 +33,9 @@ import {
   columnIndex,
   crc32,
   decodeXmlText,
+  MAX_CELLS_PER_ROW,
   MAX_ELEMENT_BYTES,
+  MAX_SHARED_STRINGS,
   MAX_UNCOMPRESSED_BYTES,
   readXlsxGrid,
   readZipDirectory,
@@ -338,7 +340,7 @@ describe("the heavy-item fee", () => {
 
 describe("a heavy-item fee that cannot be read", () => {
   it("blocks the line instead of pricing it without the fee", () => {
-    for (const written of ["5,00", "yes", "5.00 per unit", "1.5E1", "-2", "n/a"]) {
+    for (const written of ["5,00", "yes", "5.00 per unit", "1.5E1", "-2", "(5.00)", "tbc"]) {
       const sheet = readPriceSheet([
         ["SKU", "Cost", "Heavy Fee"],
         ["A-1", "10.00", written],
@@ -356,17 +358,23 @@ describe("a heavy-item fee that cannot be read", () => {
     }
   });
 
-  it("takes an empty cell and a zero as no fee", () => {
+  it("takes an empty cell, a dash, n/a and a zero as no fee", () => {
     const sheet = readPriceSheet([
       ["SKU", "Cost", "HEAVYFEE"],
       ["A-1", "10.00", ""],
       ["A-2", "10.00", "0.00"],
       ["A-3", "10.00", "$2.50"],
+      ["A-4", "10.00", "-"],
+      ["A-5", "10.00", "N/A"],
+      ["A-6", "10.00", "\u2014"],
     ]);
     expect(sheet.rows.map((line) => [line.heavyFee, line.heavyFeeText])).toEqual([
       [null, null],
       [0, null],
       [2.5, null],
+      [null, null],
+      [null, null],
+      [null, null],
     ]);
   });
 
@@ -1205,32 +1213,73 @@ describe("the workbook reader", () => {
     expect(() => readXlsxGrid(trailing, null, limits)).toThrow(PriceSheetError);
   });
 
-  it("unpacks a part to the length the directory declares and no further", () => {
-    const rows = `<row r="1"><c r="A1" t="inlineStr"><is><t>${"A".repeat(300_000)}</t></is></c></row>`;
-    const good = workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(rows) });
-    const directory = readZipDirectory(good);
-    const real = directory.get("xl/worksheets/sheet2.xml")!.size;
-    expect(real).toBeGreaterThan(300_000);
-    // The directory is made to claim the worksheet is small. The part must
-    // not be unpacked past that claim, and the mismatch must be refused.
-    let at = good.length - 22;
-    const view = new DataView(good.buffer, good.byteOffset, good.byteLength);
-    let entry = view.getUint32(at + 16, true);
-    const lying = good.slice();
-    const lyingView = new DataView(lying.buffer);
-    for (;;) {
+  /** Finds an entry in the zip's central directory and lets the caller rewrite its record. */
+  const rewriteRecord = (
+    bytes: Uint8Array,
+    name: string,
+    edit: (view: DataView, entry: number) => void,
+  ): Uint8Array => {
+    const copy = bytes.slice();
+    const view = new DataView(copy.buffer);
+    const end = copy.length - 22;
+    let entry = view.getUint32(end + 16, true);
+    while (entry < end) {
       const nameLength = view.getUint16(entry + 28, true);
-      const name = new TextDecoder().decode(good.subarray(entry + 46, entry + 46 + nameLength));
-      if (name === "xl/worksheets/sheet2.xml") {
-        lyingView.setUint32(entry + 24, 1000, true);
-        break;
+      if (new TextDecoder().decode(copy.subarray(entry + 46, entry + 46 + nameLength)) === name) {
+        edit(view, entry);
+        return copy;
       }
       entry +=
         46 + nameLength + view.getUint16(entry + 30, true) + view.getUint16(entry + 32, true);
-      expect(entry).toBeLessThan(at);
     }
-    at = 0;
-    expect(() => readXlsxGrid(lying, null, limits)).toThrow(/damaged|could not be read/);
+    throw new Error(`no entry ${name}`);
+  };
+
+  it("stops unpacking at the declared length, in time as well as memory", () => {
+    // Sixty megabytes of one letter: a few tens of kilobytes on disk.
+    const huge = sheetXml(
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>${"A".repeat(60_000_000)}</t></is></c></row>`,
+    );
+    const good = workbook({ ...base, "xl/worksheets/sheet2.xml": huge });
+    expect(good.length).toBeLessThan(200_000);
+    const prefix = strToU8(huge.slice(0, 1000));
+    // The directory is made to say the worksheet is a thousand bytes, with
+    // the checksum of its first thousand: a reader that unpacked into a
+    // thousand-byte buffer and threw the rest away would find nothing wrong,
+    // having decoded all sixty megabytes to find it.
+    const lying = rewriteRecord(good, "xl/worksheets/sheet2.xml", (view, entry) => {
+      view.setUint32(entry + 16, crc32(prefix), true);
+      view.setUint32(entry + 24, 1000, true);
+    });
+    const started = performance.now();
+    expect(() => readXlsxGrid(lying, null, limits)).toThrow(/damaged/);
+    expect(performance.now() - started).toBeLessThan(250);
+
+    // Declared as nothing at all: a size of zero must not mean "no limit".
+    const empty = rewriteRecord(good, "xl/sharedStrings.xml", (view, entry) => {
+      view.setUint32(entry + 16, 0, true);
+      view.setUint32(entry + 24, 0, true);
+    });
+    const again = performance.now();
+    expect(() =>
+      readXlsxGrid(empty, null, { ...limits, maxUncompressedBytes: 100_000_000 }),
+    ).toThrow(PriceSheetError);
+    expect(performance.now() - again).toBeLessThan(2500);
+  });
+
+  it("refuses an entry whose local header is for another part", () => {
+    const good = workbook(base);
+    const directory = readZipDirectory(good);
+    const other = directory.get("xl/worksheets/sheet1.xml")!;
+    // The directory's record for the visible sheet is pointed at the hidden
+    // sheet's bytes, sizes and checksum and all.
+    const swapped = rewriteRecord(good, "xl/worksheets/sheet2.xml", (view, entry) => {
+      view.setUint32(entry + 16, other.crc, true);
+      view.setUint32(entry + 20, other.compressedSize, true);
+      view.setUint32(entry + 24, other.size, true);
+      view.setUint32(entry + 42, other.offset, true);
+    });
+    expect(() => readXlsxGrid(swapped, null, limits)).toThrow(PriceSheetError);
   });
 
   it("refuses XML it does not read exactly, rather than reading it wrong", () => {
@@ -1256,6 +1305,9 @@ describe("the workbook reader", () => {
         "a shared string index that is not a number",
         `<row r="1"><c r="A1" t="s"><v>1e0</v></c></row>`,
       ],
+      ["a processing instruction", `<?hidden <row r="1"><c r="A1"><v>9</v></c></row> ?>${row}`],
+      ["an attribute with no value", `<row r="1"><c r="A1" hidden><v>1</v></c></row>`],
+      ["two values in one cell", `<row r="1"><c r="A1"><v>1</v><v>2</v></c></row>`],
     ] as const) {
       expect(() => readXlsxGrid(withSheet(rows), null, limits), label).toThrow(PriceSheetError);
     }
@@ -1269,6 +1321,20 @@ describe("the workbook reader", () => {
       "xl/sharedStrings.xml": base["xl/sharedStrings.xml"]!.replace("</rPh>", ""),
     };
     expect(() => readXlsxGrid(workbook(unclosedPhonetic), null, limits)).toThrow(PriceSheetError);
+    // An encoding other than UTF-8, declared or simply used.
+    const latin1Declared = {
+      ...base,
+      "xl/worksheets/sheet2.xml": base["xl/worksheets/sheet2.xml"]!.replace("UTF-8", "ISO-8859-1"),
+    };
+    expect(() => readXlsxGrid(workbook(latin1Declared), null, limits)).toThrow(PriceSheetError);
+    const notUtf8: Record<string, Uint8Array> = {};
+    for (const [name, text] of Object.entries(base)) notUtf8[name] = strToU8(text);
+    const sheetBytes = strToU8(
+      sheetXml(`<row r="1"><c r="A1" t="inlineStr"><is><t>caf?</t></is></c></row>`),
+    );
+    sheetBytes[sheetBytes.indexOf(0x3f, 60)] = 0xe9; // a lone Latin-1 e-acute
+    notUtf8["xl/worksheets/sheet2.xml"] = sheetBytes;
+    expect(() => readXlsxGrid(zipSync(notUtf8), null, limits)).toThrow(PriceSheetError);
     const utf16 = new Uint8Array([0xff, 0xfe, 0x3c, 0x00]);
     const entries: Record<string, Uint8Array> = {};
     for (const [name, text] of Object.entries(base)) entries[name] = strToU8(text);
@@ -1315,6 +1381,31 @@ describe("the workbook reader", () => {
     ).toHaveLength(40);
   });
 
+  it("bounds the cells in a row and the shared strings in a workbook", () => {
+    const cells = (count: number) => `<row r="1">${"<c/>".repeat(count)}</row>`;
+    const at = workbook({
+      ...base,
+      "xl/worksheets/sheet2.xml": sheetXml(cells(MAX_CELLS_PER_ROW)),
+    });
+    expect(readXlsxGrid(at, null, limits)).toEqual([[]]);
+    const over = workbook({
+      ...base,
+      "xl/worksheets/sheet2.xml": sheetXml(cells(MAX_CELLS_PER_ROW + 1)),
+    });
+    expect(() => readXlsxGrid(over, null, limits)).toThrow(/unpacks to more than/);
+    const strings = (count: number) => ({
+      ...base,
+      "xl/sharedStrings.xml": xml(`<sst>${"<si/>".repeat(count)}</sst>`),
+      "xl/worksheets/sheet2.xml": sheetXml(
+        `<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1"><v>1</v></c></row>`,
+      ),
+    });
+    expect(readXlsxGrid(workbook(strings(1000)), null, limits)).toEqual([["", "1"]]);
+    expect(() => readXlsxGrid(workbook(strings(MAX_SHARED_STRINGS + 1)), null, limits)).toThrow(
+      /unpacks to more than/,
+    );
+  });
+
   it("is not confused by elements whose names begin like the ones it reads", () => {
     const rows =
       `<row r="1"><cx/><col r="Z9"/><c r="A1"><v>1</v><vt>9</vt></c><cc r="B1"><v>8</v></cc></row>` +
@@ -1324,6 +1415,29 @@ describe("the workbook reader", () => {
       "xl/worksheets/sheet2.xml": xml(`<worksheet><sheetData>${rows}</sheetData></worksheet>`),
     });
     expect(readXlsxGrid(bytes, null, limits)).toEqual([["1"]]);
+    // A ">" inside an attribute value is not the end of the tag, and text
+    // inside one attribute's value is never taken for another attribute.
+    const tricky = `<row r="1" note="a>b"><c r="A1" note="x>y r='Z9' t='s'"><v>7</v></c><c note='t="s"' r="B1"><v>8</v></c></row>`;
+    expect(
+      readXlsxGrid(
+        workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(tricky) }),
+        null,
+        limits,
+      ),
+    ).toEqual([["7", "8"]]);
+    const oddName = {
+      ...base,
+      "xl/workbook.xml": xml(
+        `<workbook xmlns:r="y"><sheets>` +
+          `<sheet name="x state='hidden' y" sheetId="1" r:id="rId1"/>` +
+          `<sheet name="Catalog" sheetId="2" r:id="rId2"/></sheets></workbook>`,
+      ),
+    };
+    // A sheet with a strange name is still the first visible sheet.
+    expect(readXlsxGrid(workbook(oddName), null, limits)).toEqual([
+      ["SKU", "Cost"],
+      ["WRONG", "1"],
+    ]);
     // Attribute names that end like the ones read: xr, spans, ar.
     const attrs = `<row spans="1:9" xr="77" r="2"><c xr="B9" ar="C9" r="A2" t="n" s="1"><v>5</v></c></row>`;
     const second = workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(attrs) });
@@ -1432,7 +1546,7 @@ describe("this stage cannot reach a store", () => {
     "next/navigation",
     "lucide-react",
     "papaparse",
-    "fflate",
+    "node:zlib",
     "@prisma/client",
     "@/components/shell/PageHeader",
     "@/components/ui/badge",
@@ -1582,8 +1696,10 @@ describe("this stage cannot reach a store", () => {
     expect(refusal).toBeLessThan(build.indexOf("loadStoreCatalogue("));
     // The markers known for a supplier are used only when none was typed.
     expect(build).toContain(
-      "if (fullCatalogue && markers.length === 0) markers = knownMarkersForSupplier(supplier.code);",
+      "if (markers.length === 0) markers = knownMarkersForSupplier(supplier.code);",
     );
+    // And the hold on another supplier's listing applies in both modes.
+    expect(build).toContain("supplierMarkers: markers,");
   });
 
   it("stores every store's draft from one upload under one transaction", () => {

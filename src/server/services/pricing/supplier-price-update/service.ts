@@ -266,7 +266,9 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
     });
     if (!supplier) throw new PricingValidationError("The chosen supplier no longer exists.");
     // No marker typed: use the ones the owner has given for this supplier.
-    if (fullCatalogue && markers.length === 0) markers = knownMarkersForSupplier(supplier.code);
+    // In a prices-only upload too: a listing the store marks for someone
+    // else is held for a person whenever there is a marker to judge it by.
+    if (markers.length === 0) markers = knownMarkersForSupplier(supplier.code);
   }
   if (fullCatalogue && markers.length === 0) {
     throw new PricingValidationError(
@@ -297,7 +299,7 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
       rounding: args.rounding,
       reviewThresholdPct: args.reviewThresholdPct,
       fullCatalogue,
-      supplierMarkers: fullCatalogue ? markers : [],
+      supplierMarkers: markers,
     });
 
     let markedListings = 0;
@@ -356,7 +358,7 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
             rounding: args.rounding,
             reviewThresholdPct: args.reviewThresholdPct,
             fullCatalogue,
-            supplierMarkers: fullCatalogue ? markers.join(", ") : null,
+            supplierMarkers: markers.length ? markers.join(", ") : null,
             status: "draft",
             createdById: args.actorUserId,
             metadata: {
@@ -397,7 +399,7 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
         rounding: args.rounding,
         reviewThresholdPct: args.reviewThresholdPct,
         fullCatalogue,
-        supplierMarkers: fullCatalogue ? markers : null,
+        supplierMarkers: markers.length ? markers : null,
         columns: args.sheet.columns,
         ...update.summary,
       },
