@@ -347,6 +347,41 @@ export function chargeDetails(
   }
 }
 
+/** The most lines, and the most details pairs, one insert statement carries. */
+export const INSERT_CHUNK_LINES = 1_000;
+export const INSERT_CHUNK_PAIRS = 10_000;
+
+/**
+ * Splits lines into the groups stored one statement at a time: a group
+ * closes at a thousand lines or about ten thousand details pairs, whichever
+ * comes first. A statement's cost follows the pairs it carries, not the
+ * upload's total: measured in review, one statement of a thousand lines of
+ * forty pairs took the process a hundred megabytes that a thousand lines
+ * without details did not.
+ */
+export function insertChunks<
+  T extends { kind: ItemKind; sheetDetails: readonly (readonly [string, string])[] | null },
+>(items: readonly T[]): T[][] {
+  const chunks: T[][] = [];
+  let chunk: T[] = [];
+  let pairs = 0;
+  for (const item of items) {
+    const own = item.kind === "new_product" ? (item.sheetDetails?.length ?? 0) : 0;
+    if (
+      chunk.length > 0 &&
+      (chunk.length >= INSERT_CHUNK_LINES || pairs + own > INSERT_CHUNK_PAIRS)
+    ) {
+      chunks.push(chunk);
+      chunk = [];
+      pairs = 0;
+    }
+    chunk.push(item);
+    pairs += own;
+  }
+  if (chunk.length > 0) chunks.push(chunk);
+  return chunks;
+}
+
 /**
  * The cost the multiplier applies to: the unit cost plus the supplier's
  * heavy-item fee (owner decision, December 17, 2026). A fee that is absent,

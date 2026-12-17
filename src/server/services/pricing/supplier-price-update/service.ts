@@ -29,6 +29,7 @@ import {
   knownMarkersForSupplier,
   listingsMissingFromSheet,
   DraftDetailsLimitError,
+  insertChunks,
   newDetailsBudget,
   proposeItems,
   storedSheetDetails,
@@ -52,7 +53,6 @@ const num = (value: unknown): number | null => {
 
 const skuKey = (sku: string | null | undefined): string => (sku ?? "").trim().toLowerCase();
 
-const INSERT_CHUNK = 1000;
 /**
  * The most lines one upload may store, across all its stores. A real
  * catalogue of 15,500 lines for two stores is about 31,000, stored locally in
@@ -388,9 +388,9 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
             },
           },
         });
-        for (let start = 0; start < items.length; start += INSERT_CHUNK) {
+        for (const chunk of insertChunks(items)) {
           await tx.supplierPriceUpdateItem.createMany({
-            data: items.slice(start, start + INSERT_CHUNK).map((item) => itemRow(update.id, item)),
+            data: chunk.map((item) => itemRow(update.id, item)),
           });
         }
         created.push({ id: update.id, storeId: target.storeId, summary });
