@@ -12,7 +12,8 @@
  *      kill-switch set, so tripping it stops this path.
  *   2. The caller must hold pricing.writeback_bigcommerce. Approving an
  *      update is not enough.
- *   3. Only an approved update, only its ready price lines for listings the
+ *   3. Only an approved update (a rollback also runs on one cancelled after
+ *      it was approved), only its ready price lines for listings the
  *      store already has, and only the regular price: the client module can
  *      send no other field (regular-price-write.ts).
  *   4. Each line is read from the store just before it is written. The write
@@ -23,7 +24,9 @@
  *      so a crash mid-write still leaves what is needed to put it back.
  *   6. A batch is started by a person, is bounded in size and time, holds a
  *      lease so two cannot run on one update, and stops at the first response
- *      it does not expect.
+ *      it does not expect. Before every request that changes a price it reads
+ *      the switches and the update's status again, so the kill switch and a
+ *      cancellation stop a batch that is already running.
  *
  * There is no scheduler, no background function and no AI in this file. The
  * local catalogue is not edited here: the product sync reads the new price
@@ -102,13 +105,33 @@ const emptyResult = (): BatchResult => ({
   stopped: null,
 });
 
-type Opened = { storeId: string; credentials: StoreCredentials };
+/** The time this batch holds its update until; only the holder may release it. */
+type Lease = { until: Date };
+
+type Opened = {
+  storeId: string;
+  credentials: StoreCredentials;
+  approvedById: string | null;
+  lease: Lease;
+};
+
+type BatchKind = "send" | "rollback";
+
+/**
+ * The statuses a batch may run on. A price can be put back after its update
+ * was cancelled: cancelling is what a person does on seeing a batch was
+ * wrong, and it must not strand the prices already sent.
+ */
+const ALLOWED_STATUS = {
+  send: ["approved"],
+  rollback: ["approved", "cancelled"],
+} as const;
 
 /**
  * The gates every batch passes, in order, and the lease that keeps a second
  * batch off the same update. A refusal is audited before it is thrown.
  */
-async function openBatch(args: BatchArgs, kind: "send" | "rollback"): Promise<Opened> {
+async function openBatch(args: BatchArgs, kind: BatchKind): Promise<Opened> {
   const refuse = async (reason: string, message: string): Promise<never> => {
     await writeAudit({
       actorUserId: args.actorUserId,
@@ -135,26 +158,30 @@ async function openBatch(args: BatchArgs, kind: "send" | "rollback"): Promise<Op
   }
   const update = await prisma.supplierPriceUpdate.findUnique({
     where: { id: args.updateId },
-    select: { id: true, storeId: true, status: true },
+    select: { id: true, storeId: true, status: true, approvedById: true },
   });
   if (!update) return refuse("not_found", "That price update no longer exists.");
-  if (update.status !== "approved") {
+  const allowed: readonly string[] = ALLOWED_STATUS[kind];
+  if (!allowed.includes(update.status)) {
     return refuse(
       "not_approved",
-      `This price update is ${update.status}. Only an approved update can be sent to a store.`,
+      kind === "send"
+        ? `This price update is ${update.status}. Only an approved update can be sent to a store.`
+        : `This price update is ${update.status}. Prices can be put back only for an update that was approved.`,
     );
   }
   const resolved = await resolveStoreCredentials(update.storeId);
   if (!resolved.ok) return refuse("no_store_connection", resolved.reason);
 
   const now = new Date();
+  const until = new Date(now.getTime() + SEND_LEASE_MS);
   const leased = await prisma.supplierPriceUpdate.updateMany({
     where: {
       id: update.id,
-      status: "approved",
+      status: { in: [...ALLOWED_STATUS[kind]] },
       OR: [{ sendLeaseUntil: null }, { sendLeaseUntil: { lt: now } }],
     },
-    data: { sendLeaseUntil: new Date(now.getTime() + SEND_LEASE_MS) },
+    data: { sendLeaseUntil: until },
   });
   if (leased.count !== 1) {
     return refuse(
@@ -162,14 +189,76 @@ async function openBatch(args: BatchArgs, kind: "send" | "rollback"): Promise<Op
       "Another batch for this update is still running. Wait for it to finish, then look at the counts again.",
     );
   }
-  return { storeId: update.storeId, credentials: resolved.credentials };
+  return {
+    storeId: update.storeId,
+    credentials: resolved.credentials,
+    approvedById: update.approvedById,
+    lease: { until },
+  };
 }
 
-async function closeBatch(updateId: string): Promise<void> {
+/**
+ * Asked before every request that changes a price: is this batch still
+ * allowed to write? The flags are read again, so the kill switch stops a
+ * batch that is already running, and the lease is renewed only while this
+ * batch still holds it and the update is still in a status that allows the
+ * write, so a cancellation or a second batch stops it too. Returns why not.
+ */
+async function stillAllowed(
+  args: BatchArgs,
+  kind: BatchKind,
+  lease: Lease,
+): Promise<string | null> {
+  const done = kind === "send" ? "sent" : "put back";
+  const off = await flagsBlockingSupplierPriceSend();
+  if (off.length > 0) {
+    return `Sending prices was switched off while this batch ran (${off.join(", ")}). Nothing further was ${done}.`;
+  }
+  const until = new Date(Date.now() + SEND_LEASE_MS);
+  const held = await prisma.supplierPriceUpdate.updateMany({
+    where: {
+      id: args.updateId,
+      status: { in: [...ALLOWED_STATUS[kind]] },
+      sendLeaseUntil: lease.until,
+    },
+    data: { sendLeaseUntil: until },
+  });
+  if (held.count !== 1) {
+    return `This update was ${kind === "send" ? "cancelled" : "changed"}, or another batch took it over, while this batch ran. Nothing further was ${done}.`;
+  }
+  lease.until = until;
+  return null;
+}
+
+/** Releases the update, if this batch still holds it. */
+async function closeBatch(updateId: string, lease: Lease): Promise<void> {
   await prisma.supplierPriceUpdate.updateMany({
-    where: { id: updateId },
+    where: { id: updateId, sendLeaseUntil: lease.until },
     data: { sendLeaseUntil: null },
   });
+}
+
+/** An earlier attempt on a line that never landed is closed. */
+async function closeOpenLogs(lineId: string): Promise<void> {
+  await prisma.supplierPriceSendLog.updateMany({
+    where: { supplierPriceUpdateItemId: lineId, status: "queued" },
+    data: { status: "failed", reason: "not_confirmed", completedAt: new Date() },
+  });
+}
+
+/**
+ * How a write that was not confirmed ended. A definite refusal by the store
+ * (a 4xx that is not about who we are or how fast we ask) is about that one
+ * line. Anything else leaves the outcome unknown or says the store cannot be
+ * written to at all, and stops the batch.
+ */
+function rejectedByStore(status: number | "network" | "shape"): boolean {
+  return (
+    typeof status === "number" &&
+    status >= 400 &&
+    status < 500 &&
+    ![401, 403, 408, 429].includes(status)
+  );
 }
 
 type LiveRead =
@@ -257,7 +346,7 @@ async function readLine(args: {
  * `batchSize`, and for at most the time budget.
  */
 export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResult> {
-  const { storeId, credentials } = await openBatch(args, "send");
+  const { storeId, credentials, approvedById, lease } = await openBatch(args, "send");
   const result = emptyResult();
   const started = Date.now();
   try {
@@ -306,6 +395,13 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
           where: { id: line.id },
           data: { sendStatus, sendNote, sentAt: sendStatus === "sent" ? new Date() : null },
         });
+      /** The line is left for a person: nothing is written and nothing stays open. */
+      const setAside = async (sendStatus: "skipped" | "refused", sendNote: string) => {
+        await closeOpenLogs(line.id);
+        await mark(sendStatus, sendNote);
+        if (sendStatus === "skipped") result.skipped += 1;
+        else result.refused += 1;
+      };
 
       const mapped =
         line.product != null &&
@@ -315,8 +411,7 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         line.product.sourceSystem === "bigcommerce" &&
         line.productVariant?.sourceSystem === "bigcommerce";
       if (!mapped) {
-        await mark("refused", "no_store_listing");
-        result.refused += 1;
+        await setAside("refused", "no_store_listing");
         continue;
       }
 
@@ -327,13 +422,11 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
       });
       if (!read.ok) {
         if (read.gone) {
-          await mark("refused", "listing_not_found_in_store");
-          result.refused += 1;
+          await setAside("refused", "listing_not_found_in_store");
           continue;
         }
         if (read.unplaced) {
-          await mark("refused", "no_store_listing");
-          result.refused += 1;
+          await setAside("refused", "no_store_listing");
           continue;
         }
         await mark("failed", "read_failed");
@@ -354,34 +447,52 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         read.live,
       );
       if (verdict.action === "refuse") {
-        await mark("refused", verdict.reason);
-        result.refused += 1;
+        await setAside("refused", verdict.reason);
         continue;
       }
       if (verdict.action === "skip") {
-        await mark("skipped", verdict.reason);
-        result.skipped += 1;
-        continue;
-      }
-      if (verdict.action === "already_at_price") {
-        // A write that went out but was never recorded as answered has
-        // landed: its row holds the old price, so it can still be put back.
-        await prisma.supplierPriceSendLog.updateMany({
-          where: { supplierPriceUpdateItemId: line.id, status: "queued" },
-          data: { status: "sent", reason: "confirmed_on_retry", completedAt: new Date() },
-        });
-        await mark("sent", "already_at_price");
-        result.alreadyThere += 1;
+        await setAside("skipped", verdict.reason);
         continue;
       }
       if (proposed == null) continue; // decideSend has refused this already.
+      if (verdict.action === "already_at_price") {
+        // An earlier attempt of ours whose answer never came, or came
+        // garbled, has landed: its row holds the price the store had, so the
+        // line can still be put back. A row the store plainly refused did
+        // not put this price there and is left as it is.
+        const landed = await prisma.supplierPriceSendLog.findFirst({
+          where: {
+            supplierPriceUpdateItemId: line.id,
+            status: { in: ["queued", "failed"] },
+            newPrice: proposed,
+            OR: [{ reason: null }, { reason: { not: "store_rejected_price" } }],
+          },
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+          select: { id: true },
+        });
+        if (landed) {
+          await prisma.supplierPriceSendLog.update({
+            where: { id: landed.id },
+            data: { status: "sent", reason: "confirmed_on_retry", completedAt: new Date() },
+          });
+        }
+        await closeOpenLogs(line.id);
+        await mark("sent", landed ? "confirmed_on_retry" : "already_at_price");
+        result.alreadyThere += 1;
+        continue;
+      }
 
-      // An earlier attempt that never landed is closed, so one line never
-      // has two open rows.
-      await prisma.supplierPriceSendLog.updateMany({
-        where: { supplierPriceUpdateItemId: line.id, status: "queued" },
-        data: { status: "failed", reason: "not_confirmed", completedAt: new Date() },
-      });
+      // The last look before a price changes: the switches, the update's
+      // status and this batch's hold on it, all read now.
+      const stop = await stillAllowed(args, "send", lease);
+      if (stop) {
+        result.attempted -= 1;
+        result.stopped = stop;
+        break;
+      }
+
+      // One line never has two open rows.
+      await closeOpenLogs(line.id);
       // The old price is on record before anything leaves the process.
       const log = await prisma.supplierPriceSendLog.create({
         data: {
@@ -409,11 +520,21 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         price: proposed,
       });
       const confirmed = wrote.ok && sameCents(wrote.priceAfter, proposed);
+      const rejected = !wrote.ok && rejectedByStore(wrote.status);
+      const reason = confirmed
+        ? null
+        : wrote.ok
+          ? "store_did_not_confirm_price"
+          : rejected
+            ? "store_rejected_price"
+            : wrote.status === "network"
+              ? "no_answer_from_store"
+              : "write_failed";
       await prisma.supplierPriceSendLog.update({
         where: { id: log.id },
         data: {
           status: confirmed ? "sent" : "failed",
-          reason: confirmed ? null : wrote.ok ? "store_did_not_confirm_price" : "write_failed",
+          reason,
           responseStatus: wrote.ok ? "200" : String(wrote.status),
           responseBody: wrote.ok ? { price: wrote.priceAfter } : { message: wrote.message },
           completedAt: new Date(),
@@ -424,15 +545,24 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         result.written += 1;
         continue;
       }
-      await mark("failed", wrote.ok ? "store_did_not_confirm_price" : "write_failed");
+      if (rejected) {
+        // The store said no to this price for this listing. That is about
+        // the line, not the batch: it is left for a person and not retried.
+        await mark("refused", reason);
+        result.refused += 1;
+        continue;
+      }
+      await mark("failed", reason);
       result.failed += 1;
       result.stopped = wrote.ok
         ? "The store accepted a price but did not confirm it. Nothing further was sent; check that listing."
-        : `The store refused a price (${wrote.message}). Nothing further was sent.`;
+        : wrote.status === "network"
+          ? `The store did not answer (${wrote.message}), so it is not known whether that price was taken. Nothing further was sent; the next batch will check that listing first.`
+          : `The store would not take a price (${wrote.message}). Nothing further was sent.`;
       break;
     }
   } finally {
-    await closeBatch(args.updateId);
+    await closeBatch(args.updateId, lease);
   }
 
   await writeAudit({
@@ -440,7 +570,7 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
     action: "pricing.supplier_price_batch_sent",
     entityType: "SupplierPriceUpdate",
     entityId: args.updateId,
-    afterData: { storeId, ...result },
+    afterData: { storeId, approvedById, ...result },
   });
   logger.info({ updateId: args.updateId, ...result }, "supplier price batch sent");
   return result;
@@ -451,7 +581,7 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
  * `batchSize`, and only where the store still shows the price that was sent.
  */
 export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<BatchResult> {
-  const { storeId, credentials } = await openBatch(args, "rollback");
+  const { storeId, credentials, approvedById, lease } = await openBatch(args, "rollback");
   const result = emptyResult();
   const started = Date.now();
   try {
@@ -521,6 +651,12 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         result.alreadyThere += 1;
         continue;
       }
+      const stop = await stillAllowed(args, "rollback", lease);
+      if (stop) {
+        result.attempted -= 1;
+        result.stopped = stop;
+        break;
+      }
       const wrote = await writeBigCommerceRegularPrice({
         credentials,
         target: read.target,
@@ -531,14 +667,23 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         result.written += 1;
         continue;
       }
+      if (!wrote.ok && rejectedByStore(wrote.status)) {
+        await setAside("store_rejected_price");
+        result.refused += 1;
+        continue;
+      }
+      // Left as it was: the next batch reads the listing again, and if the
+      // old price did land it is marked put back then.
       result.failed += 1;
       result.stopped = wrote.ok
         ? "The store accepted a price but did not confirm it. Nothing further was put back; check that listing."
-        : `The store refused a price (${wrote.message}). Nothing further was put back.`;
+        : wrote.status === "network"
+          ? `The store did not answer (${wrote.message}), so it is not known whether that price was put back. Nothing further was put back; the next batch will check that listing first.`
+          : `The store would not take a price (${wrote.message}). Nothing further was put back.`;
       break;
     }
   } finally {
-    await closeBatch(args.updateId);
+    await closeBatch(args.updateId, lease);
   }
 
   await writeAudit({
@@ -546,7 +691,7 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
     action: "pricing.supplier_price_batch_rolled_back",
     entityType: "SupplierPriceUpdate",
     entityId: args.updateId,
-    afterData: { storeId, ...result },
+    afterData: { storeId, approvedById, ...result },
   });
   logger.info({ updateId: args.updateId, ...result }, "supplier price batch rolled back");
   return result;

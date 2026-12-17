@@ -73,6 +73,7 @@ export type SendReason =
   | "listing_identity_unverifiable"
   | "sku_mismatch"
   | "on_sale"
+  | "no_current_price"
   | "price_changed_since_review";
 
 export type SendVerdict =
@@ -87,6 +88,8 @@ export const SEND_REASON_LABELS: Record<SendReason | RollbackReason, string> = {
   listing_identity_unverifiable: "The store's listing could not be confirmed by SKU",
   sku_mismatch: "The store's listing has a different SKU from the one reviewed",
   on_sale: "The listing is on sale in the store, so it was left alone",
+  no_current_price:
+    "The listing has no regular price on record or in the store, so there would be nothing to put back",
   price_changed_since_review: "The store's price has changed since the draft was reviewed",
   no_old_price: "There is no earlier price on record to put back",
   price_changed_since_send: "The store's price has changed since it was sent",
@@ -115,6 +118,12 @@ export function decideSend(line: SendLine, live: LiveListing): SendVerdict {
   // Already there: an earlier attempt landed, or someone set it by hand.
   if (livePrice === proposed) return { action: "already_at_price" };
   if (positiveCents(live.salePrice) > 0) return { action: "skip", reason: "on_sale" };
+  // A write must be one that can be put back. With no price reviewed, or
+  // none in the store, there is no earlier price to return to, so the line
+  // is left for a person to price by hand.
+  if (livePrice === 0 || positiveCents(line.seenPrice) === 0) {
+    return { action: "refuse", reason: "no_current_price" };
+  }
   // The reviewer approved a change from one price to another. If the store no
   // longer shows the first, the approval is of something else.
   if (livePrice !== positiveCents(line.seenPrice)) {

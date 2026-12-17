@@ -35,7 +35,10 @@ const NOTE_LABELS: Record<string, string> = {
   no_store_listing: "The listing has no usable link to the store on record",
   listing_not_found_in_store: "The store no longer has this listing",
   read_failed: "The store could not be read",
-  write_failed: "The store refused the price",
+  write_failed: "The store would not take the price",
+  store_rejected_price: "The store rejected this price for this listing",
+  no_answer_from_store: "The store did not answer, so it is not known whether the price was taken",
+  confirmed_on_retry: "An earlier attempt was found to have landed",
   store_did_not_confirm_price: "The store did not confirm the price",
   not_confirmed: "An earlier attempt was never confirmed",
   already_at_price: "The store already showed this price",
@@ -57,7 +60,10 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
 
   const canSend = userHasPermission(user, PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
   const approved = update.status === "approved";
-  const blocked = !approved || flagsOff.length > 0 || !canSend || summary.batchRunning;
+  const unavailable = flagsOff.length > 0 || !canSend || summary.batchRunning;
+  const sendBlocked = !approved || unavailable;
+  // Prices already sent can be put back after the update is cancelled.
+  const rollbackBlocked = !(approved || update.status === "cancelled") || unavailable;
 
   const tiles: { label: string; value: number }[] = [
     { label: "Approved price lines", value: summary.total },
@@ -89,6 +95,9 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
         <Card>
           <CardContent className="pt-6 text-sm">
             This update is {update.status}. Only an approved update can be sent to a store.
+            {update.status === "cancelled" && summary.canRollBack > 0
+              ? " Prices it already sent can still be put back below."
+              : ""}
           </CardContent>
         </Card>
       ) : null}
@@ -147,7 +156,7 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
               updateId={id}
               sizes={BATCH_SIZES}
               storeName={update.store.name}
-              disabled={blocked || summary.waiting === 0}
+              disabled={sendBlocked || summary.waiting === 0}
             />
           </CardContent>
         </Card>
@@ -158,7 +167,9 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
               {summary.canRollBack.toLocaleString("en-CA")} sent line
               {summary.canRollBack === 1 ? " holds" : "s hold"} the price the store had before. A
               price is put back only where the store still shows the price that was sent; if someone
-              has changed it since, it is left alone and listed below.
+              has changed it since, it is left alone and listed below. A line the store already
+              showed at the new price when it was read was not written by this update and has
+              nothing to put back.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -166,7 +177,7 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
               updateId={id}
               sizes={BATCH_SIZES}
               storeName={update.store.name}
-              disabled={blocked || summary.canRollBack === 0}
+              disabled={rollbackBlocked || summary.canRollBack === 0}
             />
           </CardContent>
         </Card>
@@ -224,8 +235,12 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
 
       <Card>
         <CardHeader>
-          <CardTitle>Latest writes</CardTitle>
-          <CardDescription>The fifty most recent prices this update sent.</CardDescription>
+          <CardTitle>Latest attempts</CardTitle>
+          <CardDescription>
+            The fifty most recent attempts to write a price, whatever their outcome. An attempt
+            marked failed for want of an answer may still have reached the store: the next batch
+            reads that listing first and corrects the record.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {logs.length === 0 ? (

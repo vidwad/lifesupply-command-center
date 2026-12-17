@@ -90,12 +90,21 @@ describe("whether a line may be sent", () => {
       action: "skip",
       reason: "price_changed_since_review",
     });
-    // No price was seen and the store still has none: the review stands.
-    expect(decideSend(line({ seenPrice: null }), live({ price: 0 }))).toEqual({ action: "write" });
-    expect(decideSend(line({ seenPrice: null }), live({ price: 9 }))).toEqual({
-      action: "skip",
-      reason: "price_changed_since_review",
-    });
+  });
+
+  it("refuses a line with no price reviewed or none in the store: it could not be put back", () => {
+    for (const pair of [
+      [line({ seenPrice: null }), live({ price: 0 })],
+      [line({ seenPrice: null }), live({ price: null })],
+      [line({ seenPrice: null }), live({ price: 9 })],
+      [line({ seenPrice: 0 }), live({ price: 20 })],
+      [line(), live({ price: 0 })],
+    ] as const) {
+      expect(decideSend(pair[0], pair[1])).toEqual({
+        action: "refuse",
+        reason: "no_current_price",
+      });
+    }
   });
 
   it("does not write a price the store already shows", () => {
@@ -324,7 +333,16 @@ describe("reading a listing", () => {
   });
 
   it("fails when the store answers with another record, an error or no record", async () => {
-    installFetch(() => jsonResponse({ data: { id: 11, sku: "P-2", price: 20 } }));
+    // An answer that leaves out the base variant says nothing about where
+    // the price lives, and is not read as "has none".
+    installFetch(() => jsonResponse({ data: { id: 10, sku: "P-1", price: 20 } }));
+    expect(await readLiveProduct({ credentials, productId: "10" })).toMatchObject({
+      ok: false,
+      status: "shape",
+    });
+    installFetch(() =>
+      jsonResponse({ data: { id: 11, sku: "P-2", price: 20, base_variant_id: 5 } }),
+    );
     expect(await readLiveProduct({ credentials, productId: "10" })).toMatchObject({
       ok: false,
       status: "shape",
@@ -357,7 +375,8 @@ const db = vi.hoisted(() => ({
   logs: [] as Row[],
   events: [] as string[],
   audits: [] as Row[],
-  leaseFree: true,
+  /** Set to hold the update against a new batch, as a running batch would. */
+  lease: null as Date | null,
 }));
 
 vi.mock("@/server/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -376,56 +395,106 @@ vi.mock("@/server/integrations/bigcommerce/store-credentials", () => ({
     credentials: { storeHash: "abc123", apiToken: "token-xyz", connectionId: "conn-1" },
   })),
 }));
-vi.mock("@/server/db/client", () => ({
-  prisma: {
-    supplierPriceUpdate: {
-      findUnique: vi.fn(async () => db.update),
-      updateMany: vi.fn(async (args: { data: Row }) => {
-        if (args.data.sendLeaseUntil === null) {
-          db.events.push("lease released");
-          return { count: 1 };
-        }
-        db.events.push("lease taken");
-        return { count: db.leaseFree ? 1 : 0 };
-      }),
-    },
-    supplierPriceUpdateItem: {
-      findMany: vi.fn(async (args: { take: number }) => db.lines.slice(0, args.take)),
-      update: vi.fn(async (args: { where: { id: string }; data: Row }) => {
-        const found = db.lines.find((item) => item.id === args.where.id);
-        if (found) Object.assign(found, args.data);
-        db.events.push(`item ${args.where.id} ${String(args.data.sendStatus)}`);
-        return found;
-      }),
-      updateMany: vi.fn(async (args: { where: { id: string }; data: Row }) => {
-        db.events.push(`item ${args.where.id} ${String(args.data.sendStatus)}`);
-        return { count: 1 };
-      }),
-    },
-    supplierPriceSendLog: {
-      create: vi.fn(async (args: { data: Row }) => {
-        const row = { id: `log${db.logs.length + 1}`, ...args.data };
-        db.logs.push(row);
-        db.events.push(`log created ${String(args.data.status)} old=${String(args.data.oldPrice)}`);
-        return row;
-      }),
-      update: vi.fn(async (args: { where: { id: string }; data: Row }) => {
-        const found = db.logs.find((log) => log.id === args.where.id);
-        if (found) Object.assign(found, args.data);
-        db.events.push(
-          `log ${args.where.id} ${String(args.data.status ?? args.data.rollbackNote)}`,
-        );
-        return found;
-      }),
-      updateMany: vi.fn(async () => ({ count: 0 })),
-      findMany: vi.fn(async (args: { take: number }) =>
-        db.logs.filter((log) => log.status === "sent" && !log.rollbackNote).slice(0, args.take),
-      ),
-    },
-  },
-}));
 
-const item = (id: string, overrides: Row = {}): Row => ({
+vi.mock("@/server/db/client", () => {
+  /** Enough of a where clause to keep the mock honest about what was asked. */
+  const oneOf = (wanted: unknown, value: unknown): boolean =>
+    wanted === undefined ||
+    (typeof wanted === "object" && wanted !== null && "in" in wanted
+      ? (wanted as { in: unknown[] }).in.includes(value)
+      : wanted === value);
+  const sameTime = (a: unknown, b: unknown): boolean =>
+    a instanceof Date && b instanceof Date ? a.getTime() === b.getTime() : a === b;
+  return {
+    prisma: {
+      supplierPriceUpdate: {
+        findUnique: vi.fn(async () => db.update),
+        updateMany: vi.fn(async (args: { where: Row; data: Row }) => {
+          const update = db.update;
+          if (!update || !oneOf(args.where.status, update.status)) return { count: 0 };
+          if (args.where.OR) {
+            // Taking the lease: free, or run out.
+            if (db.lease && db.lease.getTime() > Date.now()) return { count: 0 };
+            db.lease = args.data.sendLeaseUntil as Date;
+            db.events.push("lease taken");
+            return { count: 1 };
+          }
+          // Renewing or releasing: only by the batch that holds it.
+          if (!sameTime(args.where.sendLeaseUntil, db.lease)) return { count: 0 };
+          db.lease = args.data.sendLeaseUntil as Date | null;
+          if (db.lease === null) db.events.push("lease released");
+          return { count: 1 };
+        }),
+      },
+      supplierPriceUpdateItem: {
+        findMany: vi.fn(async (args: { take: number }) =>
+          db.lines
+            .filter((found) =>
+              [undefined, null, "queued", "failed"].includes(found.sendStatus as never),
+            )
+            .sort((x, y) => Number(x.sendStatus != null) - Number(y.sendStatus != null))
+            .slice(0, args.take),
+        ),
+        update: vi.fn(async (args: { where: { id: string }; data: Row }) => {
+          const found = db.lines.find((line) => line.id === args.where.id);
+          if (found) Object.assign(found, args.data);
+          db.events.push(`item ${args.where.id} ${String(args.data.sendStatus)}`);
+          return found;
+        }),
+        updateMany: vi.fn(async (args: { where: { id: string }; data: Row }) => {
+          const found = db.lines.find((line) => line.id === args.where.id);
+          if (found) Object.assign(found, args.data);
+          db.events.push(`item ${args.where.id} ${String(args.data.sendStatus)}`);
+          return { count: found ? 1 : 0 };
+        }),
+      },
+      supplierPriceSendLog: {
+        create: vi.fn(async (args: { data: Row }) => {
+          const row = { id: `log${db.logs.length + 1}`, reason: null, ...args.data };
+          db.logs.push(row);
+          db.events.push(
+            `log created ${String(args.data.status)} old=${String(args.data.oldPrice)}`,
+          );
+          return row;
+        }),
+        update: vi.fn(async (args: { where: { id: string }; data: Row }) => {
+          const found = db.logs.find((log) => log.id === args.where.id);
+          if (found) Object.assign(found, args.data);
+          db.events.push(
+            `log ${args.where.id} ${String(args.data.status ?? args.data.rollbackNote)}`,
+          );
+          return found;
+        }),
+        updateMany: vi.fn(async (args: { where: Row; data: Row }) => {
+          const hit = db.logs.filter(
+            (log) =>
+              log.supplierPriceUpdateItemId === args.where.supplierPriceUpdateItemId &&
+              oneOf(args.where.status, log.status),
+          );
+          for (const log of hit) Object.assign(log, args.data);
+          return { count: hit.length };
+        }),
+        findFirst: vi.fn(async (args: { where: Row }) => {
+          const hit = db.logs.filter(
+            (log) =>
+              log.supplierPriceUpdateItemId === args.where.supplierPriceUpdateItemId &&
+              oneOf(args.where.status, log.status) &&
+              Number(log.newPrice) === Number(args.where.newPrice) &&
+              log.reason !== "store_rejected_price",
+          );
+          return hit.at(-1) ?? null;
+        }),
+        findMany: vi.fn(async (args: { take: number }) =>
+          db.logs
+            .filter((log) => log.status === "sent" && !log.rolledBackAt && !log.rollbackNote)
+            .slice(0, args.take),
+        ),
+      },
+    },
+  };
+});
+
+const item = (id: string, productId = "10", overrides: Row = {}): Row => ({
   id,
   sku: id,
   matchedSku: id,
@@ -433,26 +502,41 @@ const item = (id: string, overrides: Row = {}): Row => ({
   heavyFee: null,
   currentRegularPrice: 20,
   proposedPrice: 32,
-  product: { storeId: "store1", sourceSystem: "bigcommerce", sourceId: "10", deletedAt: null },
+  product: { storeId: "store1", sourceSystem: "bigcommerce", sourceId: productId, deletedAt: null },
   productVariant: { sourceSystem: "bigcommerce", sourceId: "77" },
   ...overrides,
 });
 
-/** A store with simple products: every product's base variant is 77. */
-function store(listing: (productId: string) => Row | number, write?: (body: Row) => Response) {
+/**
+ * A store of products without options (every base variant is 77) that keeps
+ * its prices: a write that is answered changes the price, and so can one
+ * whose answer is lost.
+ */
+function liveStore(
+  listings: Record<string, Row | number>,
+  onWrite?: (productId: string, price: number, call: number) => "ok" | "lost-answer" | Response,
+): Call[] {
+  let writes = 0;
   return installFetch((url, init) => {
-    db.events.push(`${init?.method} ${url.split("/v3")[1]}`);
     const productId = /products\/(\d+)/.exec(url)?.[1] ?? "";
+    db.events.push(`${init?.method} ${url.split("/v3")[1]}`);
+    const found = listings[productId];
     if (init?.method === "PUT") {
-      const body = JSON.parse(String(init.body)) as Row;
-      return write ? write(body) : jsonResponse({ data: { price: body.price } });
+      writes += 1;
+      const price = (JSON.parse(String(init.body)) as { price: number }).price;
+      const outcome = onWrite ? onWrite(productId, price, writes) : "ok";
+      if (outcome instanceof Response) return outcome;
+      if (typeof found === "object") found.price = price;
+      if (outcome === "lost-answer") throw new Error("The operation was aborted due to timeout");
+      return jsonResponse({ data: { price } });
     }
-    const found = listing(productId);
-    return typeof found === "number"
-      ? jsonResponse({}, found)
+    return typeof found !== "object"
+      ? jsonResponse({}, found ?? 404)
       : jsonResponse({ data: { id: Number(productId), base_variant_id: 77, ...found } });
   });
 }
+
+const puts = (calls: Call[]) => calls.filter((call) => call.init?.method === "PUT");
 
 const batch = {
   updateId: "u1",
@@ -464,17 +548,17 @@ const batch = {
 describe("sending a batch", () => {
   beforeEach(() => {
     db.flagsOff = [];
-    db.update = { id: "u1", storeId: "store1", status: "approved" };
+    db.update = { id: "u1", storeId: "store1", status: "approved", approvedById: "approver1" };
     db.lines = [];
     db.logs = [];
     db.events = [];
     db.audits = [];
-    db.leaseFree = true;
+    db.lease = null;
   });
 
   it("refuses, with an audit entry and no request, at each gate", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
-    const calls = store(() => ({ sku: "A", price: 20 }));
+    const calls = liveStore({ 10: { sku: "A", price: 20 } });
     db.lines = [item("A")];
 
     await expect(sendSupplierPriceBatch({ ...batch, actorPermissions: [] })).rejects.toThrow(
@@ -485,10 +569,12 @@ describe("sending a batch", () => {
     db.flagsOff = ["external.writebacks"];
     await expect(sendSupplierPriceBatch(batch)).rejects.toThrow(/switched off/);
     db.flagsOff = [];
-    db.update = { id: "u1", storeId: "store1", status: "draft" };
-    await expect(sendSupplierPriceBatch(batch)).rejects.toThrow(/approved/);
+    for (const status of ["draft", "cancelled"]) {
+      db.update = { id: "u1", storeId: "store1", status };
+      await expect(sendSupplierPriceBatch(batch)).rejects.toThrow(/approved/);
+    }
     db.update = { id: "u1", storeId: "store1", status: "approved" };
-    db.leaseFree = false;
+    db.lease = new Date(Date.now() + 60_000);
     await expect(sendSupplierPriceBatch(batch)).rejects.toThrow(/still running/);
 
     expect(calls).toHaveLength(0);
@@ -498,6 +584,7 @@ describe("sending a batch", () => {
       "flags_off",
       "flags_off",
       "not_approved",
+      "not_approved",
       "batch_running",
     ]);
   });
@@ -505,7 +592,7 @@ describe("sending a batch", () => {
   it("reads, records the old price, then writes, and releases the lease", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
     db.lines = [item("A")];
-    const calls = store(() => ({ sku: "A", price: 20, [SALE]: 0 }));
+    const calls = liveStore({ 10: { sku: "A", price: 20, [SALE]: 0 } });
     const result = await sendSupplierPriceBatch(batch);
     expect(result).toMatchObject({ attempted: 1, written: 1, failed: 0, stopped: null });
     expect(db.events).toEqual([
@@ -518,38 +605,40 @@ describe("sending a batch", () => {
       "item A sent",
       "lease released",
     ]);
-    const put = calls.find((call) => call.init?.method === "PUT");
-    expect(JSON.parse(String(put?.init?.body))).toEqual({ price: 32 });
+    expect(JSON.parse(String(puts(calls)[0]!.init?.body))).toEqual({ price: 32 });
     expect(db.logs[0]).toMatchObject({
       scope: "product",
       oldPrice: 20,
       newPrice: 32,
       storeId: "store1",
     });
-    expect(db.audits.at(-1)).toMatchObject({ action: "pricing.supplier_price_batch_sent" });
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "pricing.supplier_price_batch_sent",
+      afterData: { approvedById: "approver1", written: 1 },
+    });
+    expect(db.lease).toBeNull();
   });
 
-  it("leaves alone a listing on sale, one whose price moved and one with another SKU", async () => {
+  it("leaves alone a listing on sale, moved, mismatched, gone, elsewhere or unpriced", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
     db.lines = [
-      item("SALE", { product: { ...(item("x").product as Row), sourceId: "1" } }),
-      item("MOVED", { product: { ...(item("x").product as Row), sourceId: "2" } }),
-      item("OTHER", { product: { ...(item("x").product as Row), sourceId: "3" } }),
-      item("GONE", { product: { ...(item("x").product as Row), sourceId: "4" } }),
-      item("ELSEWHERE", { product: { ...(item("x").product as Row), storeId: "store2" } }),
+      item("SALE", "1"),
+      item("MOVED", "2"),
+      item("OTHER", "3"),
+      item("GONE", "4"),
+      item("ELSEWHERE", "5", { product: { ...(item("x").product as Row), storeId: "store2" } }),
+      item("UNPRICED", "6", { currentRegularPrice: null }),
     ];
-    const calls = store((productId) =>
-      productId === "1"
-        ? { sku: "SALE", price: 20, [SALE]: 15 }
-        : productId === "2"
-          ? { sku: "MOVED", price: 22 }
-          : productId === "3"
-            ? { sku: "SOMETHING-ELSE", price: 20 }
-            : 404,
-    );
+    const calls = liveStore({
+      1: { sku: "SALE", price: 20, [SALE]: 15 },
+      2: { sku: "MOVED", price: 22 },
+      3: { sku: "SOMETHING-ELSE", price: 20 },
+      4: 404,
+      6: { sku: "UNPRICED", price: 0 },
+    });
     const result = await sendSupplierPriceBatch(batch);
-    expect(result).toMatchObject({ attempted: 5, written: 0, skipped: 2, refused: 3, failed: 0 });
-    expect(calls.some((call) => call.init?.method === "PUT")).toBe(false);
+    expect(result).toMatchObject({ attempted: 6, written: 0, skipped: 2, refused: 4, failed: 0 });
+    expect(puts(calls)).toHaveLength(0);
     expect(db.logs).toHaveLength(0);
     expect(db.lines.map((found) => [found.id, found.sendStatus, found.sendNote])).toEqual([
       ["SALE", "skipped", "on_sale"],
@@ -557,27 +646,27 @@ describe("sending a batch", () => {
       ["OTHER", "refused", "sku_mismatch"],
       ["GONE", "refused", "listing_not_found_in_store"],
       ["ELSEWHERE", "refused", "no_store_listing"],
+      // Written, it could not be put back: there is no earlier price.
+      ["UNPRICED", "refused", "no_current_price"],
     ]);
   });
 
   it("writes a variant's own price and reads its product's when it has none", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
-    db.lines = [item("V-1", { productVariant: { sourceSystem: "bigcommerce", sourceId: "78" } })];
+    db.lines = [
+      item("V-1", "10", { productVariant: { sourceSystem: "bigcommerce", sourceId: "78" } }),
+    ];
     const calls = installFetch((url, init) => {
       if (init?.method === "PUT") return jsonResponse({ data: { price: 32 } });
       return url.includes("/variants/")
-        ? jsonResponse({
-            data: { id: 78, product_id: 10, sku: "V-1", price: null, [SALE]: null },
-          })
+        ? jsonResponse({ data: { id: 78, product_id: 10, sku: "V-1", price: null, [SALE]: null } })
         : jsonResponse({
             data: { id: 10, sku: "PARENT", price: 20, [SALE]: 0, base_variant_id: null },
           });
     });
     const result = await sendSupplierPriceBatch(batch);
     expect(result.written).toBe(1);
-    expect(calls.find((call) => call.init?.method === "PUT")?.url).toMatch(
-      /products\/10\/variants\/78$/,
-    );
+    expect(puts(calls)[0]!.url).toMatch(/products\/10\/variants\/78$/);
     expect(db.logs[0]).toMatchObject({
       scope: "variant",
       bigcommerceVariantId: "78",
@@ -585,35 +674,177 @@ describe("sending a batch", () => {
     });
   });
 
-  it("stops at the first unexpected answer and sends nothing further", async () => {
+  it("stops on a product whose answer does not say whether it has a base variant", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
-    db.lines = [
-      item("A", { product: { ...(item("x").product as Row), sourceId: "1" } }),
-      item("B", { product: { ...(item("x").product as Row), sourceId: "2" } }),
-    ];
-    const calls = store(
-      (productId) => ({ sku: productId === "1" ? "A" : "B", price: 20 }),
-      () => jsonResponse({ title: "rate limited" }, 429),
-    );
+    db.lines = [item("A")];
+    const calls = installFetch(() => jsonResponse({ data: { id: 10, sku: "A", price: 20 } }));
     const result = await sendSupplierPriceBatch(batch);
-    expect(result).toMatchObject({ attempted: 1, written: 0, failed: 1 });
-    expect(result.stopped).toMatch(/Nothing further was sent/);
-    expect(calls.filter((call) => call.init?.method === "PUT")).toHaveLength(1);
-    expect(db.logs[0]).toMatchObject({ status: "failed", reason: "write_failed" });
-    expect(db.lines[1]!.sendStatus).toBeUndefined();
-    expect(db.events.at(-1)).toBe("lease released");
+    expect(result).toMatchObject({ written: 0, failed: 1 });
+    expect(result.stopped).toMatch(/base variant/);
+    expect(puts(calls)).toHaveLength(0);
+  });
+
+  it("stops at an answer that says the store cannot be written to", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    for (const status of [429, 500, 401]) {
+      db.lines = [item("A", "1"), item("B", "2")];
+      db.logs = [];
+      db.lease = null;
+      const calls = liveStore({ 1: { sku: "A", price: 20 }, 2: { sku: "B", price: 20 } }, () =>
+        jsonResponse({ title: "no" }, status),
+      );
+      const result = await sendSupplierPriceBatch(batch);
+      expect(result, String(status)).toMatchObject({ attempted: 1, written: 0, failed: 1 });
+      expect(result.stopped).toMatch(/Nothing further was sent/);
+      expect(puts(calls)).toHaveLength(1);
+      expect(db.logs[0]).toMatchObject({ status: "failed", reason: "write_failed" });
+      expect(db.lines[1]!.sendStatus).toBeUndefined();
+      expect(db.lease).toBeNull();
+    }
+  });
+
+  it("sets aside a line the store rejects and carries on, without trying it again", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    db.lines = [item("BAD", "1"), item("GOOD", "2")];
+    const calls = liveStore(
+      { 1: { sku: "BAD", price: 20 }, 2: { sku: "GOOD", price: 20 } },
+      (productId) => (productId === "1" ? jsonResponse({ title: "invalid" }, 422) : "ok"),
+    );
+    const first = await sendSupplierPriceBatch(batch);
+    expect(first).toMatchObject({ attempted: 2, written: 1, refused: 1, failed: 0, stopped: null });
+    expect(db.lines[0]).toMatchObject({ sendStatus: "refused", sendNote: "store_rejected_price" });
+    // A second press finds nothing waiting: the rejected line is not retried.
+    const second = await sendSupplierPriceBatch(batch);
+    expect(second.attempted).toBe(0);
+    expect(puts(calls)).toHaveLength(2);
   });
 
   it("does not count a price the store did not confirm", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
     db.lines = [item("A")];
-    store(
-      () => ({ sku: "A", price: 20 }),
-      () => jsonResponse({ data: { price: 20 } }),
-    );
+    liveStore({ 10: { sku: "A", price: 20 } }, () => jsonResponse({ data: { price: 20 } }));
     const result = await sendSupplierPriceBatch(batch);
     expect(result).toMatchObject({ written: 0, failed: 1 });
     expect(db.logs[0]).toMatchObject({ status: "failed", reason: "store_did_not_confirm_price" });
+  });
+
+  it("can put back a price whose answer was lost, once the next batch finds it landed", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A")];
+    const listings: Record<string, Row> = { 10: { sku: "A", price: 20 } };
+    const calls = liveStore(listings, (_id, _price, call) => (call === 1 ? "lost-answer" : "ok"));
+
+    const first = await sendSupplierPriceBatch(batch);
+    expect(first).toMatchObject({ written: 0, failed: 1 });
+    expect(first.stopped).toMatch(/did not answer/);
+    expect(first.stopped).not.toMatch(/refused|would not take/);
+    expect(listings[10]!.price).toBe(32);
+    expect(db.logs[0]).toMatchObject({
+      status: "failed",
+      reason: "no_answer_from_store",
+      oldPrice: 20,
+    });
+
+    // The next press reads the listing, finds the price there, and writes nothing.
+    const second = await sendSupplierPriceBatch(batch);
+    expect(second).toMatchObject({ attempted: 1, written: 0, alreadyThere: 1 });
+    expect(puts(calls)).toHaveLength(1);
+    expect(db.logs).toHaveLength(1);
+    expect(db.logs[0]).toMatchObject({
+      status: "sent",
+      reason: "confirmed_on_retry",
+      oldPrice: 20,
+    });
+    expect(db.lines[0]).toMatchObject({ sendStatus: "sent", sendNote: "confirmed_on_retry" });
+
+    // And the record it kept is enough to put the old price back.
+    const back = await rollbackSupplierPriceBatch(batch);
+    expect(back).toMatchObject({ attempted: 1, written: 1 });
+    expect(listings[10]!.price).toBe(20);
+    expect(db.logs[0]).toMatchObject({ status: "rolled_back" });
+  });
+
+  it("does not take a plainly rejected attempt as the reason a price is there", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A", "10", { sendStatus: "failed" })];
+    db.logs = [
+      {
+        id: "old",
+        supplierPriceUpdateItemId: "A",
+        status: "failed",
+        reason: "store_rejected_price",
+        newPrice: 32,
+        oldPrice: 20,
+      },
+    ];
+    liveStore({ 10: { sku: "A", price: 32 } });
+    await sendSupplierPriceBatch(batch);
+    expect(db.logs[0]).toMatchObject({ status: "failed", reason: "store_rejected_price" });
+    expect(db.lines[0]).toMatchObject({ sendStatus: "sent", sendNote: "already_at_price" });
+  });
+
+  it("leaves no attempt open on a line it then sets aside", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A", "10", { sendStatus: "queued" })];
+    db.logs = [
+      {
+        id: "open",
+        supplierPriceUpdateItemId: "A",
+        status: "queued",
+        reason: null,
+        newPrice: 32,
+        oldPrice: 20,
+      },
+    ];
+    // Someone changed the price by hand after the process died mid-write.
+    liveStore({ 10: { sku: "A", price: 25 } });
+    const result = await sendSupplierPriceBatch(batch);
+    expect(result.skipped).toBe(1);
+    expect(db.logs[0]).toMatchObject({ status: "failed", reason: "not_confirmed" });
+  });
+
+  it("stops a running batch when the switch goes off or the update is cancelled", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    for (const interrupt of ["switch", "cancel"] as const) {
+      db.flagsOff = [];
+      db.update = { id: "u1", storeId: "store1", status: "approved" };
+      db.lines = ["1", "2", "3", "4", "5"].map((id) => item(`L${id}`, id));
+      db.logs = [];
+      db.lease = null;
+      const listings = Object.fromEntries(
+        ["1", "2", "3", "4", "5"].map((id) => [id, { sku: `L${id}`, price: 20 } as Row]),
+      );
+      const calls = liveStore(listings, () => {
+        // The lockout lands while the first price is on its way.
+        if (interrupt === "switch") db.flagsOff = ["external.writebacks"];
+        else db.update!.status = "cancelled";
+        return "ok";
+      });
+      const result = await sendSupplierPriceBatch(batch);
+      expect(puts(calls), interrupt).toHaveLength(1);
+      expect(result, interrupt).toMatchObject({ attempted: 1, written: 1 });
+      expect(result.stopped).toMatch(
+        interrupt === "switch" ? /switched off while this batch ran/ : /cancelled/,
+      );
+      expect(db.logs).toHaveLength(1);
+      expect(Object.values(listings).filter((found) => found.price === 32)).toHaveLength(1);
+    }
+  });
+
+  it("releases only its own hold on the update", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A", "1"), item("B", "2")];
+    const other = new Date(Date.now() + 120_000);
+    liveStore({ 1: { sku: "A", price: 20 }, 2: { sku: "B", price: 20 } }, () => {
+      // This batch's hold ran out and another batch has taken the update.
+      db.lease = other;
+      return "ok";
+    });
+    const result = await sendSupplierPriceBatch(batch);
+    expect(result.written).toBe(1);
+    expect(result.stopped).toMatch(/another batch took it over/);
+    // The other batch's hold is untouched.
+    expect(db.lease).toBe(other);
   });
 
   it("puts a sent price back only where the store still shows it", async () => {
@@ -630,17 +861,61 @@ describe("sending a batch", () => {
       status: "sent",
     });
     db.logs = [sent("STILL", "1"), sent("CHANGED", "2")];
-    const calls = store((productId) =>
-      productId === "1" ? { sku: "STILL", price: 32 } : { sku: "CHANGED", price: 27 },
-    );
+    const calls = liveStore({
+      1: { sku: "STILL", price: 32 },
+      2: { sku: "CHANGED", price: 27 },
+    });
     const result = await rollbackSupplierPriceBatch(batch);
     expect(result).toMatchObject({ attempted: 2, written: 1, refused: 1, failed: 0 });
-    const puts = calls.filter((call) => call.init?.method === "PUT");
-    expect(puts).toHaveLength(1);
-    expect(JSON.parse(String(puts[0]!.init?.body))).toEqual({ price: 20 });
+    expect(puts(calls)).toHaveLength(1);
+    expect(JSON.parse(String(puts(calls)[0]!.init?.body))).toEqual({ price: 20 });
     expect(db.logs[0]).toMatchObject({ status: "rolled_back", rolledBackById: "user1" });
     expect(db.logs[1]).toMatchObject({ status: "sent", rollbackNote: "price_changed_since_send" });
     expect(db.audits.at(-1)).toMatchObject({ action: "pricing.supplier_price_batch_rolled_back" });
+  });
+
+  it("puts prices back after the update was cancelled, but never for a draft", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A")];
+    const listings: Record<string, Row> = { 10: { sku: "A", price: 20 } };
+    liveStore(listings);
+    await sendSupplierPriceBatch(batch);
+    expect(listings[10]!.price).toBe(32);
+
+    // The natural reaction to a wrong batch is to cancel the update.
+    db.update!.status = "cancelled";
+    await expect(sendSupplierPriceBatch(batch)).rejects.toThrow(/approved/);
+    const back = await rollbackSupplierPriceBatch(batch);
+    expect(back).toMatchObject({ attempted: 1, written: 1 });
+    expect(listings[10]!.price).toBe(20);
+
+    db.update!.status = "draft";
+    await expect(rollbackSupplierPriceBatch(batch)).rejects.toThrow(/approved/);
+  });
+
+  it("stops putting prices back when the switch goes off mid-batch", async () => {
+    const { rollbackSupplierPriceBatch } = await import("./send");
+    db.logs = ["1", "2", "3"].map((id) => ({
+      id: `log-${id}`,
+      supplierPriceUpdateItemId: null,
+      scope: "product",
+      bigcommerceProductId: id,
+      bigcommerceVariantId: null,
+      sku: `L${id}`,
+      oldPrice: 20,
+      newPrice: 32,
+      status: "sent",
+    }));
+    const calls = liveStore(
+      Object.fromEntries(["1", "2", "3"].map((id) => [id, { sku: `L${id}`, price: 32 } as Row])),
+      () => {
+        db.flagsOff = ["pricing.supplier_price_writes"];
+        return "ok";
+      },
+    );
+    const result = await rollbackSupplierPriceBatch(batch);
+    expect(puts(calls)).toHaveLength(1);
+    expect(result.stopped).toMatch(/switched off while this batch ran/);
   });
 });
 
@@ -660,7 +935,7 @@ describe("the write path stays narrow", () => {
           ? [path]
           : [];
     });
-  const source = walk("src").filter((file) => !/\.test\.tsx?$/.test(file));
+  const source = [...walk("src"), ...walk("scripts")].filter((file) => !/\.test\.tsx?$/.test(file));
 
   const WRITER = "src/server/integrations/bigcommerce/regular-price-write.ts";
   const READER = "src/server/integrations/bigcommerce/listing-read.ts";
@@ -672,9 +947,17 @@ describe("the write path stays narrow", () => {
 
   it("the writer sends one field: the regular price", () => {
     const code = stripComments(read(WRITER));
-    expect(code).toContain("const payload = { price: args.price }");
+    // The body is written out where it is sent: one key, from one number,
+    // with no object in between that a later edit could add a field to.
     expect(code.match(/JSON\.stringify\(/g)).toHaveLength(1);
-    expect(code).toContain("body: JSON.stringify(payload)");
+    expect(code).toContain("body: JSON.stringify({ price: args.price })");
+    expect(code).not.toMatch(/\bpayload\b|Object\.assign|as any|as unknown as/);
+    // Wherever a price key is given a value, the value is the one number.
+    const values = [...code.matchAll(/\bprice:(?!\s*number\b)\s*([^,;}\n]+)/g)].map((m) =>
+      m[1]!.trim(),
+    );
+    expect(values.length).toBeGreaterThanOrEqual(2);
+    for (const value of values) expect(value).toBe("args.price");
     for (const forbidden of [
       SALE,
       "cost_price",
@@ -704,11 +987,23 @@ describe("the write path stays narrow", () => {
   it("only the send service imports the writer, and only the send actions import the service", () => {
     const importers = (pattern: RegExp) =>
       source.filter((file) => pattern.test(stripComments(read(file))));
-    expect(importers(/["'][^"']*bigcommerce\/regular-price-write["']/)).toEqual([SERVICE]);
+    // By any path, alias or relative, from application code or a script.
+    expect(importers(/["'][^"']*regular-price-write["']/)).toEqual([SERVICE]);
     expect(importers(/["'][^"']*supplier-price-send\/send["']/)).toEqual([ACTIONS]);
-    // A relative import from beside it would dodge the pattern above.
-    for (const file of [READ_ONLY, RULES]) {
-      expect(stripComments(read(file))).not.toMatch(/["']\.\/send["']/);
+    // A sibling importing "./send" would dodge the pattern above.
+    const beside = source.filter(
+      (file) =>
+        file.startsWith("src/server/services/pricing/supplier-price-send/") && file !== SERVICE,
+    );
+    expect(beside.length).toBeGreaterThanOrEqual(2);
+    for (const file of beside) {
+      expect(stripComments(read(file)), file).not.toMatch(/["']\.\/send["']/);
+    }
+    // Nothing re-exports the writer or the service under another name.
+    for (const file of source) {
+      expect(stripComments(read(file)), file).not.toMatch(
+        /export\s+(\*|\{[^}]*\})\s+from\s+["'][^"']*(regular-price-write|supplier-price-send\/send)["']/,
+      );
     }
   });
 
@@ -740,7 +1035,10 @@ describe("the write path stays narrow", () => {
     for (const required of [
       "flagsBlockingSupplierPriceSend()",
       "args.actorPermissions.includes(SEND_PERMISSION)",
-      'update.status !== "approved"',
+      "ALLOWED_STATUS[kind]",
+      'send: ["approved"]',
+      'stillAllowed(args, "send", lease)',
+      'stillAllowed(args, "rollback", lease)',
       "writeAudit",
       "decideSend(",
       "decideRollback(",

@@ -63,8 +63,6 @@ export async function writeBigCommerceRegularPrice(args: {
     };
   }
 
-  const payload = { price: args.price };
-
   let response: Response;
   try {
     response = await fetch(
@@ -79,7 +77,9 @@ export async function writeBigCommerceRegularPrice(args: {
           Accept: "application/json",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(payload),
+        // Written out here, one key from one number: there is no object a
+        // later edit could add a field to.
+        body: JSON.stringify({ price: args.price }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
         cache: "no-store",
       },
