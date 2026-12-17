@@ -79,6 +79,21 @@ const CHOKEPOINTS: Chokepoint[] = [
     ],
   },
   {
+    capability: "Supplier price send: regular prices to BigCommerce, and their rollback",
+    file: "server/services/pricing/supplier-price-send/send.ts",
+    // Its own switch plus the module's and the platform's, applied through
+    // the shared checker in send-read.ts; the permission; a log row holding
+    // the old price before each request.
+    mustContain: [
+      "flagsBlockingSupplierPriceSend()",
+      "SEND_PERMISSION",
+      "writeAudit",
+      "supplierPriceSendLog.create",
+      "decideSend(",
+      "decideRollback(",
+    ],
+  },
+  {
     capability: "Pricing BigCommerce sale-price rollback",
     file: "server/services/pricing/rollback.ts",
     // A rollback is a live price change too, so it carries the same three

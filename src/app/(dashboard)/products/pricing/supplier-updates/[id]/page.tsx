@@ -223,6 +223,13 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant={UPDATE_VARIANT[update.status]}>{update.status}</Badge>
+            {update.status === "approved" ? (
+              <Button asChild variant="outline">
+                <Link href={`/products/pricing/supplier-sends/${update.id}`}>
+                  Send prices to the store
+                </Link>
+              </Button>
+            ) : null}
             {canExport ? (
               <Button asChild variant="outline">
                 <a href={`/api/exports/pricing/supplier-updates/${update.id}`}>

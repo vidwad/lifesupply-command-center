@@ -1,7 +1,7 @@
 # 46 — Supplier Price Update
 
 **Opened:** December 17, 2026 (UTC), at the product owner's instruction.
-**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2 (sending approved decisions to a store) is not built. No part of this feature changes anything in a store today.
+**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2, first part, built behind a switch that is off (§5.1: sending approved regular prices to a store, with rollback). Archiving off-list listings and creating new products in a store are not built. While `pricing.supplier_price_writes` is off, no part of this feature changes anything in a store.
 
 ## 1. What the owner asked for
 
@@ -105,6 +105,47 @@ Open decisions for the owner before stage 2:
 - **Cost in the store.** Whether the supplier's cost is also written to the listing's cost field, which would make margins visible in BigCommerce and in the Command Center's reports.
 - **Batch size and pace** for the first live run, and which store goes first.
 - **Variants.** Listings with options hold prices per variant; the first run should say whether those are included.
+
+### 5.1 Stage 2, first part: sending regular prices (built, switched off)
+
+The owner asked for stage 2 on December 17, 2026 and decided the open points:
+
+- **Sale prices:** a listing that is on sale in the store is skipped, not written. It stays on the send page for a person.
+- **Variants:** a variant with its own SKU gets its own price. A product without options is written on the product.
+- **New products:** to be created as hidden drafts from the whole sheet line. Not built yet.
+- **Archive:** hide and make not purchasable, keeping the record. Not built yet.
+- **Cost in the store:** not written. The owner's rule is that an existing listing gets its price and nothing else (§7.6.1).
+
+What is built:
+
+| Piece | Where | What it does |
+|---|---|---|
+| Regular price writer | `src/server/integrations/bigcommerce/regular-price-write.ts` | One request body, one key: `price`. A positive amount in whole cents, or no request. |
+| Listing reader | `src/server/integrations/bigcommerce/listing-read.ts` | GET only: a product's or variant's SKU, price, sale price and base variant. Refuses an answer for another record. |
+| Rules | `src/server/services/pricing/supplier-price-send/rules.ts` | Pure decisions: write, already there, skip or refuse; and the same for putting a price back. |
+| Send service | `.../supplier-price-send/send.ts` | The gates, the lease, the loop, the log, the audit entry. The only importer of the writer. |
+| Read side | `.../supplier-price-send/send-read.ts` | Counts, flags and lists for the page. No route to a store. |
+| Page and actions | `src/app/(dashboard)/products/pricing/supplier-sends/` | "Send prices to the store", reached from an approved update. Separate from the review pages, whose guard tests still forbid them any route to a store. |
+
+Controls, as built:
+
+1. Three flags must be on: `pricing.intelligence`, `pricing.supplier_price_writes` (new, off by default, in the kill-switch set and the health probe) and `external.writebacks`. The switch is the owner's.
+2. The `pricing.writeback_bigcommerce` permission, checked in the action and again in the service. Approving is not enough.
+3. Only an approved update, and only its ready price lines for listings the store has. The listing must belong to the update's store.
+4. Each line is read from the store first. Refused: a live SKU that differs from the one reviewed, or that cannot be compared; a price at or below cost; a listing the store no longer has. Skipped: a listing on sale; a live price that is no longer the price reviewed. A store that already shows the target price is marked sent with no write.
+5. A log row with the old price is written before the request. The store's answer must repeat the price sent, or the line is failed and the batch stops.
+6. A batch is one press: 10, 50 or 200 lines, at most a minute of new lines, one batch per update at a time (a lease), and it stops at the first answer it does not expect. The form needs a ticked confirmation that it changes live prices.
+7. Rollback, per update and in the same batches: the old price is put back only where the store still shows the price that was sent. A variant that took its price from its product is given that price explicitly, so the shopper's price is restored but the variant no longer follows its product.
+8. No scheduler, no background function, no AI. The local catalogue is not edited: the product sync reads the new price.
+
+What BigCommerce's own reference says, read on December 17, 2026, and what it leaves open:
+
+- A product carries `id`, `sku`, `name`, `price`, `sale_price` and `base_variant_id`, and an update answers with `{ data: product }`. `base_variant_id` is the base variant of a product without options and is null for a product with real variants. The code places a line by that: the product when the line's variant is the base variant, the variant when the product has none.
+- A variant's `price` that is null takes the product's price, and its `sale_price` likewise. The code reads both that way.
+- The reference does not say whether an update may carry `price` alone. It lists no required field for either update. The first live batch settles it.
+- Limits are per store and shared by every app on it: 150 requests in 30 seconds on some plans, 450 on others. A 200-line batch can make several hundred requests in a minute, so on a smaller plan it may be answered with 429. The batch then stops and says so; nothing is lost, and the next press carries on. Pacing by the limit headers, and BigCommerce's batch updates (10 products or 50 variants a request), are for the supervised background run.
+
+Not verified, and to be said plainly: **no request from this code has reached a real store.** The clients are tested against a mocked `fetch` and the service against a mocked database and store. The first live batch should be ten lines on one store, checked by eye in BigCommerce, then put back and sent again, before anything larger. Whether BigCommerce's answer to a product or variant update carries `price` as these tests assume, how it treats a base variant, and its rate limits under a 200-line batch are all unproven until then. At about two requests and one write a line, a 200-line batch is some hundreds of requests; a catalogue of fifteen thousand lines is about seventy-five presses, which is slow on purpose for the first run and would need a supervised background run later.
 
 ## 6. Verification record
 

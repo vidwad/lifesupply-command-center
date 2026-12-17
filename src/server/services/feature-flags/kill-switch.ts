@@ -27,6 +27,7 @@ const KILL_SET: FeatureFlagKey[] = [
   FEATURE_FLAGS.PRODUCT_STUDIO_PUBLISH,
   FEATURE_FLAGS.PRODUCT_STUDIO_AUTOPILOT,
   FEATURE_FLAGS.PRICING_WRITEBACKS,
+  FEATURE_FLAGS.PRICING_SUPPLIER_PRICE_WRITES,
   FEATURE_FLAGS.PUBLIC_INQUIRY_SEND,
   // Live voice spends GPT-Live minutes; added when the owner turned it on
   // (2026-11-07) so the lockout stops that spend with everything else.

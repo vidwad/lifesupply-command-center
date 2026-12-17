@@ -27,6 +27,8 @@ export const FEATURE_FLAGS = {
   PRICING_INTELLIGENCE: "pricing.intelligence",
   /** Allow approval-gated BigCommerce sale-price writebacks. */
   PRICING_WRITEBACKS: "pricing.writebacks",
+  /** Allow sending approved supplier price updates (regular prices) to BigCommerce. Default OFF; kill switch. */
+  PRICING_SUPPLIER_PRICE_WRITES: "pricing.supplier_price_writes",
   /** Enable the review-only product research and creative workspace. */
   PRODUCT_STUDIO: "product_studio.enabled",
   /** Allow Product Studio to spend image-generation credits. */
@@ -67,6 +69,8 @@ export const FEATURE_FLAG_DESCRIPTIONS: Record<FeatureFlagKey, string> = {
     "Enable Pricing Intelligence setup and read-only recommendation workflows.",
   [FEATURE_FLAGS.PRICING_WRITEBACKS]:
     "Allow approval-gated BigCommerce sale-price writebacks (also requires external.writebacks).",
+  [FEATURE_FLAGS.PRICING_SUPPLIER_PRICE_WRITES]:
+    "Send approved supplier price updates to BigCommerce as regular prices, in batches a person starts (also requires external.writebacks).",
   [FEATURE_FLAGS.PRODUCT_STUDIO]:
     "Enable Product Studio intake, retailer research, price observations, and draft review.",
   [FEATURE_FLAGS.PRODUCT_STUDIO_IMAGE_GENERATION]:
