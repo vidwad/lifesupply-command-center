@@ -40,7 +40,8 @@ const NOTE_LABELS: Record<string, string> = {
   did_not_land: "An earlier attempt was found not to have reached the store",
   store_rejected_price:
     "The store rejected this price for this listing; it is tried again after the other lines",
-  retry_after_store_rejection: "The store rejected putting this price back; it will be tried again",
+  retry_after_store_rejection:
+    "Putting this price back did not go through; it is tried again after the others",
   confirmed_on_rollback: "Found in the store when it was put back",
   no_answer_from_store: "The store did not answer, so it is not known whether the price was taken",
   confirmed_on_retry: "An earlier attempt was found to have landed",
@@ -272,7 +273,11 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
                       <td className="py-2 pr-4 tabular-nums">{money(log.oldPrice)}</td>
                       <td className="py-2 pr-4 tabular-nums">{money(log.newPrice)}</td>
                       <td className="py-2 pr-4">{log.status.replace("_", " ")}</td>
-                      <td className="py-2">{note(log.rollbackNote ?? log.reason)}</td>
+                      <td className="py-2">
+                        {note(
+                          log.status === "rolled_back" ? null : (log.rollbackNote ?? log.reason),
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
