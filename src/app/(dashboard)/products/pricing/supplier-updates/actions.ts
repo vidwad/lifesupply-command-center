@@ -1,0 +1,180 @@
+"use server";
+
+/**
+ * Supplier price update actions.
+ *
+ * Upload a supplier's sheet, review the proposed prices, approve or cancel.
+ * Every action here writes SupplierPriceUpdate rows only. None contacts a
+ * store: approving records a decision and changes no price.
+ */
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+
+import { PERMISSIONS } from "@/lib/permissions";
+import { requirePermission } from "@/server/permissions";
+import { PricingValidationError } from "@/server/services/pricing";
+import {
+  CostPlusInputError,
+  parseMultiplier,
+  parseReviewThreshold,
+  parseRoundingMode,
+} from "@/server/services/pricing/supplier-price-update/cost-plus";
+import { loadSheetGrid } from "@/server/services/pricing/supplier-price-update/load-sheet";
+import {
+  PriceSheetError,
+  readPriceSheet,
+} from "@/server/services/pricing/supplier-price-update/price-sheet";
+import {
+  approveSupplierPriceUpdate,
+  buildSupplierPriceUpdates,
+  cancelSupplierPriceUpdate,
+  decideSupplierPriceUpdateItems,
+  type ItemDecision,
+  type StoreTarget,
+} from "@/server/services/pricing/supplier-price-update/service";
+
+export type SupplierUpdateActionState = { error?: string; ok?: string } | undefined;
+
+const BASE = "/products/pricing/supplier-updates";
+const MULTIPLIER_PREFIX = "multiplier:";
+
+function actionError(error: unknown): SupplierUpdateActionState {
+  if (
+    error instanceof PricingValidationError ||
+    error instanceof CostPlusInputError ||
+    error instanceof PriceSheetError
+  ) {
+    return { error: error.message };
+  }
+  throw error instanceof Error ? error : new Error("Unexpected error");
+}
+
+const text = (formData: FormData, key: string): string => String(formData.get(key) ?? "").trim();
+
+export async function createSupplierPriceUpdateAction(
+  _previous: SupplierUpdateActionState,
+  formData: FormData,
+): Promise<SupplierUpdateActionState> {
+  const user = await requirePermission(PERMISSIONS.PRICING_CREATE_RUNS);
+
+  let destination: string;
+  try {
+    const targets: StoreTarget[] = [];
+    for (const [key, value] of formData.entries()) {
+      if (!key.startsWith(MULTIPLIER_PREFIX)) continue;
+      const raw = String(value ?? "").trim();
+      if (!raw) continue;
+      targets.push({
+        storeId: key.slice(MULTIPLIER_PREFIX.length),
+        multiplier: parseMultiplier(raw),
+      });
+    }
+    if (targets.length === 0) {
+      throw new PricingValidationError("Give a multiplier for at least one store.");
+    }
+    const rounding = parseRoundingMode(text(formData, "rounding") || "cent");
+    const reviewThresholdPct = parseReviewThreshold(text(formData, "reviewThresholdPct"));
+
+    const file = formData.get("file");
+    if (!(file instanceof File) || file.size === 0) {
+      throw new PricingValidationError("Choose the supplier's price sheet to upload.");
+    }
+    const grid = await loadSheetGrid({
+      fileName: file.name,
+      bytes: await file.arrayBuffer(),
+      sheetName: text(formData, "sheetName") || null,
+    });
+    const sheet = readPriceSheet(grid, {
+      skuColumn: text(formData, "skuColumn") || null,
+      costColumn: text(formData, "costColumn") || null,
+    });
+
+    const built = await buildSupplierPriceUpdates({
+      actorUserId: user.id,
+      fileName: file.name,
+      sheet,
+      supplierId: text(formData, "supplierId") || null,
+      targets,
+      rounding,
+      reviewThresholdPct,
+    });
+    destination = built.length === 1 ? `${BASE}/${built[0]!.id}` : BASE;
+  } catch (error) {
+    return actionError(error);
+  }
+  revalidatePath(BASE);
+  redirect(destination);
+}
+
+const DECISIONS: readonly ItemDecision[] = ["include", "exclude", "restore"];
+const DECISION_DONE: Record<ItemDecision, string> = {
+  include: "included",
+  exclude: "left out",
+  restore: "restored",
+};
+
+export async function decideSupplierPriceUpdateItemsAction(
+  _previous: SupplierUpdateActionState,
+  formData: FormData,
+): Promise<SupplierUpdateActionState> {
+  const user = await requirePermission(PERMISSIONS.PRICING_REVIEW_RECOMMENDATIONS);
+  const updateId = text(formData, "updateId");
+  const decision = text(formData, "decision") as ItemDecision;
+  try {
+    if (!DECISIONS.includes(decision)) throw new PricingValidationError("Unknown decision.");
+    const changed = await decideSupplierPriceUpdateItems({
+      actorUserId: user.id,
+      updateId,
+      decision,
+      itemIds: formData.getAll("itemId").map(String),
+      reason: text(formData, "reason") || null,
+    });
+    revalidatePath(`${BASE}/${updateId}`);
+    return {
+      ok:
+        changed === 0
+          ? "Nothing changed: no line was in a state that decision applies to."
+          : `${changed.toLocaleString("en-CA")} line${changed === 1 ? "" : "s"} ${DECISION_DONE[decision]}.`,
+    };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+export async function approveSupplierPriceUpdateAction(
+  _previous: SupplierUpdateActionState,
+  formData: FormData,
+): Promise<SupplierUpdateActionState> {
+  const user = await requirePermission(PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS);
+  const updateId = text(formData, "updateId");
+  try {
+    const result = await approveSupplierPriceUpdate({ actorUserId: user.id, updateId });
+    revalidatePath(`${BASE}/${updateId}`);
+    revalidatePath(BASE);
+    return {
+      ok:
+        `Approved ${result.ready.toLocaleString("en-CA")} line${result.ready === 1 ? "" : "s"}. No price has been changed in the store.` +
+        (result.waiting > 0
+          ? ` ${result.waiting.toLocaleString("en-CA")} line${result.waiting === 1 ? " was" : "s were"} still waiting for review and ${result.waiting === 1 ? "is" : "are"} not part of the approval.`
+          : ""),
+    };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+export async function cancelSupplierPriceUpdateAction(
+  _previous: SupplierUpdateActionState,
+  formData: FormData,
+): Promise<SupplierUpdateActionState> {
+  const user = await requirePermission(PERMISSIONS.PRICING_CREATE_RUNS);
+  const updateId = text(formData, "updateId");
+  try {
+    await cancelSupplierPriceUpdate({ actorUserId: user.id, updateId });
+    revalidatePath(`${BASE}/${updateId}`);
+    revalidatePath(BASE);
+    return { ok: "Price update cancelled." };
+  } catch (error) {
+    return actionError(error);
+  }
+}

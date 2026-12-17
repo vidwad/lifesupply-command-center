@@ -1,0 +1,198 @@
+/**
+ * Supplier price update: reading the supplier's sheet.
+ *
+ * A supplier's price list is not written for us. It may open with a title and
+ * a date above the column headings, call the SKU "Item #" and the cost "Dealer
+ * Price", and arrive as a workbook or as CSV. This module finds the heading
+ * row, picks the SKU and cost columns, and says which it picked, so the
+ * operator can see the choice and name the columns outright when it is wrong.
+ *
+ * Pure over a grid of cell text. Loading a file into that grid is in
+ * load-sheet.ts.
+ */
+
+export type SheetGrid = readonly (readonly string[])[];
+
+export type SheetRow = {
+  /** 1-based row number as it appears in the supplier's file. */
+  line: number;
+  sku: string | null;
+  productName: string | null;
+  cost: number | null;
+  /** The cost cell as written, kept when it could not be read as a number. */
+  costText: string | null;
+};
+
+export type SheetReadResult = {
+  rows: SheetRow[];
+  headerLine: number;
+  columns: { sku: string; cost: string; name: string | null };
+  headers: string[];
+};
+
+export class PriceSheetError extends Error {}
+
+/** How far down the sheet a heading row is looked for. */
+const HEADER_SEARCH_ROWS = 25;
+
+const normalise = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// Most specific first: the first alias found among the headings wins.
+const SKU_ALIASES = [
+  "sku",
+  "productsku",
+  "itemsku",
+  "suppliersku",
+  "vendorsku",
+  "itemnumber",
+  "itemno",
+  "itemnum",
+  "item",
+  "itemcode",
+  "productcode",
+  "productnumber",
+  "partnumber",
+  "partno",
+  "part",
+  "catalognumber",
+  "catalogno",
+  "modelnumber",
+  "model",
+  "code",
+];
+
+// "price" alone comes last: on a supplier's list it is usually our cost, but a
+// sheet with both a cost column and a list price must pick the cost.
+const COST_ALIASES = [
+  "costprice",
+  "cost",
+  "unitcost",
+  "ourcost",
+  "yourcost",
+  "dealercost",
+  "suppliercost",
+  "netcost",
+  "yourprice",
+  "dealerprice",
+  "netprice",
+  "net",
+  "wholesaleprice",
+  "wholesale",
+  "unitprice",
+  "price",
+];
+
+const NAME_ALIASES = [
+  "productname",
+  "itemname",
+  "name",
+  "title",
+  "itemdescription",
+  "productdescription",
+  "description",
+  "desc",
+];
+
+function findColumn(headers: readonly string[], aliases: readonly string[]): number {
+  const normalised = headers.map(normalise);
+  for (const alias of aliases) {
+    const index = normalised.indexOf(alias);
+    if (index !== -1) return index;
+  }
+  return -1;
+}
+
+function findNamedColumn(headers: readonly string[], name: string): number {
+  const wanted = normalise(name);
+  return headers.findIndex((header) => normalise(header) === wanted);
+}
+
+/** "$1,234.50", "1234.5", "CAD 12.00" and "(3.00)" as numbers; anything else null. */
+export function parseMoney(raw: string | null | undefined): number | null {
+  if (raw == null) return null;
+  const text = String(raw).trim();
+  if (!text) return null;
+  const cleaned = text
+    .replace(/^(cad|usd|ca\$|us\$)\s*/i, "")
+    .replace(/[$\s]/g, "")
+    .replace(/,/g, "")
+    .replace(/^\((.+)\)$/, "-$1");
+  if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return null;
+  const value = Number(cleaned);
+  return Number.isFinite(value) ? value : null;
+}
+
+const cell = (row: readonly string[], index: number): string =>
+  index >= 0 && index < row.length ? String(row[index] ?? "").trim() : "";
+
+export function readPriceSheet(
+  grid: SheetGrid,
+  options: { skuColumn?: string | null; costColumn?: string | null } = {},
+): SheetReadResult {
+  const skuName = options.skuColumn?.trim() || null;
+  const costName = options.costColumn?.trim() || null;
+
+  let headerIndex = -1;
+  let skuIndex = -1;
+  let costIndex = -1;
+  const limit = Math.min(grid.length, HEADER_SEARCH_ROWS);
+  for (let index = 0; index < limit; index += 1) {
+    const headers = grid[index] ?? [];
+    const sku = skuName ? findNamedColumn(headers, skuName) : findColumn(headers, SKU_ALIASES);
+    const cost = costName ? findNamedColumn(headers, costName) : findColumn(headers, COST_ALIASES);
+    if (sku !== -1 && cost !== -1 && sku !== cost) {
+      headerIndex = index;
+      skuIndex = sku;
+      costIndex = cost;
+      break;
+    }
+  }
+
+  if (headerIndex === -1) {
+    const named = [skuName ? `"${skuName}"` : null, costName ? `"${costName}"` : null].filter(
+      Boolean,
+    );
+    throw new PriceSheetError(
+      named.length
+        ? `No heading row in the first ${HEADER_SEARCH_ROWS} rows has the column${named.length > 1 ? "s" : ""} ${named.join(" and ")}${named.length < 2 ? " together with a recognisable " + (skuName ? "cost" : "SKU") + " column" : ""}. Check the spelling against the sheet.`
+        : `Could not find a heading row with both a SKU column and a cost column in the first ${HEADER_SEARCH_ROWS} rows. Name the two columns in the form.`,
+    );
+  }
+
+  const headers = (grid[headerIndex] ?? []).map((header) => String(header ?? "").trim());
+  const nameIndex = findColumn(headers, NAME_ALIASES);
+
+  const rows: SheetRow[] = [];
+  for (let index = headerIndex + 1; index < grid.length; index += 1) {
+    const row = grid[index] ?? [];
+    const sku = cell(row, skuIndex);
+    const costText = cell(row, costIndex);
+    const name = cell(row, nameIndex);
+    // A fully empty line, or a section heading with neither a SKU nor a cost,
+    // is layout, not a product.
+    if (!sku && !costText) continue;
+    const cost = parseMoney(costText);
+    rows.push({
+      line: index + 1,
+      sku: sku || null,
+      productName: name || null,
+      cost,
+      costText: cost == null && costText ? costText : null,
+    });
+  }
+
+  if (rows.length === 0) {
+    throw new PriceSheetError("The sheet has headings but no rows under them.");
+  }
+
+  return {
+    rows,
+    headerLine: headerIndex + 1,
+    columns: {
+      sku: headers[skuIndex] ?? "",
+      cost: headers[costIndex] ?? "",
+      name: nameIndex === -1 ? null : (headers[nameIndex] ?? null),
+    },
+    headers: headers.filter(Boolean),
+  };
+}
