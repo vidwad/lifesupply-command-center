@@ -36,7 +36,9 @@ import {
   MAX_CELLS_PER_ROW,
   MAX_ELEMENT_BYTES,
   MAX_SHARED_STRINGS,
+  MAX_TEXT_RUNS,
   MAX_UNCOMPRESSED_BYTES,
+  plainNumber,
   readXlsxGrid,
   readZipDirectory,
 } from "./xlsx-reader";
@@ -1404,6 +1406,52 @@ describe("the workbook reader", () => {
     expect(() => readXlsxGrid(workbook(strings(MAX_SHARED_STRINGS + 1)), null, limits)).toThrow(
       /unpacks to more than/,
     );
+  });
+
+  it("reads a number Excel stored in scientific notation as plain digits", () => {
+    expect(plainNumber("7.0000000000000007E-2")).toBe("0.07");
+    expect(plainNumber("1E-3")).toBe("0.001");
+    expect(plainNumber("6.25E-2")).toBe("0.0625");
+    expect(plainNumber("1.2345E4")).toBe("12345");
+    expect(plainNumber("-5e-1")).toBe("-0.5");
+    expect(plainNumber("0E0")).toBe("0");
+    // Every digit of a long number is kept: a barcode must not change.
+    expect(plainNumber("1.234567890123E12")).toBe("1234567890123");
+    expect(plainNumber("1.23456789012345E14")).toBe("123456789012345");
+    expect(plainNumber("9.99999999999999E14")).toBe("999999999999999");
+    // Not a number in that form, or beyond what is written plainly: unchanged.
+    for (const text of ["165.77", "20045", "ABC", "1E", "E5", "1e400", "1e-30", "0x10", ""]) {
+      expect(plainNumber(text), text).toBe(text);
+    }
+    const rows =
+      `<row r="1"><c r="A1" t="inlineStr"><is><t>SKU</t></is></c><c r="B1" t="inlineStr"><is><t>Cost</t></is></c></row>` +
+      `<row r="2"><c r="A2" t="inlineStr"><is><t>A-1</t></is></c><c r="B2"><v>7.0000000000000007E-2</v></c></row>` +
+      // Typed as text, or a formula's text result, it stays as written: only
+      // a numeric cell is a number.
+      `<row r="3"><c r="A3" t="inlineStr"><is><t>1.5E1</t></is></c><c r="B3" t="str"><v>1.5E1</v></c></row>`;
+    const grid = readXlsxGrid(
+      workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(rows) }),
+      null,
+      limits,
+    );
+    expect(grid).toEqual([
+      ["SKU", "Cost"],
+      ["A-1", "0.07"],
+      ["1.5E1", "1.5E1"],
+    ]);
+    expect(readPriceSheet(grid).rows[0]).toMatchObject({ sku: "A-1", cost: 0.07 });
+  });
+
+  it("bounds the text runs in one cell", () => {
+    const runs = (count: number) =>
+      `<row r="1"><c r="A1" t="inlineStr"><is>${"<t>a</t>".repeat(count)}</is></c></row>`;
+    const at = workbook({ ...base, "xl/worksheets/sheet2.xml": sheetXml(runs(MAX_TEXT_RUNS)) });
+    expect(readXlsxGrid(at, null, limits)[0]?.[0]).toHaveLength(200);
+    const over = workbook({
+      ...base,
+      "xl/worksheets/sheet2.xml": sheetXml(runs(MAX_TEXT_RUNS + 1)),
+    });
+    expect(() => readXlsxGrid(over, null, limits)).toThrow(PriceSheetError);
   });
 
   it("is not confused by elements whose names begin like the ones it reads", () => {
