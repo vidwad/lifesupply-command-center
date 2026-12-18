@@ -583,8 +583,8 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         // An earlier attempt of ours whose outcome was unknown (left open,
         // no answer, an error on the store's side, an answer that did not
         // repeat the price) has landed: its row holds the price the store
-        // had, so the line can still be put back. An attempt the store is
-        // known not to have taken did not put this price there: someone
+        // had, so the line can still be put back. An attempt the store
+        // rejected or refused outright did not put this price there: someone
         // else did, and that is not this update's to undo.
         const landed = await prisma.supplierPriceSendLog.findFirst({
           where: {
@@ -597,11 +597,18 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
               // an attempt judged from one reading not to have landed, at
               // this price and from the price that was reviewed, is taken to
               // be how the price got there.
-              {
-                status: "failed",
-                reason: { in: [...JUDGED_NOT_LANDED_REASONS] },
-                oldPrice: num(line.currentRegularPrice),
-              },
+              // Only for a line with a reviewed price: with none, the
+              // comparison would be with "no old price" and could match a
+              // row that has none.
+              ...(num(line.currentRegularPrice) != null
+                ? [
+                    {
+                      status: "failed" as const,
+                      reason: { in: [...JUDGED_NOT_LANDED_REASONS] },
+                      oldPrice: num(line.currentRegularPrice),
+                    },
+                  ]
+                : []),
             ],
           },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -610,7 +617,14 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         if (landed) {
           await prisma.supplierPriceSendLog.update({
             where: { id: landed.id },
-            data: { status: "sent", reason: "confirmed_on_retry", completedAt: new Date() },
+            // An attempt found to have landed can be put back, whatever an
+            // earlier rollback noted against it before that was known.
+            data: {
+              status: "sent",
+              reason: "confirmed_on_retry",
+              completedAt: new Date(),
+              rollbackNote: null,
+            },
           });
         }
         await closeOpenLogs(line.id);

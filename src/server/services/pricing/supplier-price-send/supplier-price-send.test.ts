@@ -201,7 +201,11 @@ describe("which record holds a line's price", () => {
 
 describe("batch size and flags", () => {
   it("takes only an offered size and falls back to the smallest", () => {
-    expect(parseBatchSize("50")).toBe(50);
+    // Ten only, until larger batches are cleared: see the comment on BATCH_SIZES.
+    expect([...BATCH_SIZES]).toEqual([10]);
+    expect(parseBatchSize("10")).toBe(10);
+    expect(parseBatchSize("50")).toBe(10);
+    expect(parseBatchSize("200")).toBe(10);
     for (const raw of ["5000", "-1", "abc", null, undefined, "200.5"]) {
       expect(parseBatchSize(raw)).toBe(BATCH_SIZES[0]);
     }
@@ -1926,6 +1930,71 @@ describe("sending a batch", () => {
     expect(db.lines[0]).toMatchObject({ sendStatus: "sent", sendNote: "confirmed_on_rollback" });
   });
 
+  it("starts the retry count again after a success when sending, as it does when putting back", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    const ids = Array.from({ length: 30 }, (_, i) => String(i + 1));
+    db.lines = ids.map((id) =>
+      item(`R${id}`, id, { sendStatus: "failed", sendNote: "store_rejected_price" }),
+    );
+    const listings = Object.fromEntries(ids.map((id) => [id, { sku: `R${id}`, price: 20 } as Row]));
+    liveStore(listings, (productId) =>
+      Number(productId) % MAX_CONSECUTIVE_RETRY_REJECTIONS === 0
+        ? "ok"
+        : jsonResponse({ title: "no" }, 400),
+    );
+    const result = await sendSupplierPriceBatch({ ...batch, batchSize: 200 });
+    expect(result).toMatchObject({ attempted: 30, written: 3, stopped: null });
+  });
+
+  it("puts back an attempt found to have landed even if an earlier rollback had set it aside", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A", "10", { sendStatus: "failed", sendNote: "no_answer_from_store" })];
+    db.logs = [
+      sentLog("lost", "10", {
+        sku: "A",
+        status: "failed",
+        reason: "no_answer_from_store",
+        supplierPriceUpdateItemId: "A",
+        // A rollback once found a third price on the listing and set the row aside.
+        rollbackNote: "price_changed_since_send",
+      }),
+    ];
+    const listings: Record<string, Row> = { 10: { sku: "A", price: 32 } };
+    liveStore(listings);
+    await sendSupplierPriceBatch(batch);
+    expect(db.logs[0]).toMatchObject({
+      status: "sent",
+      reason: "confirmed_on_retry",
+      rollbackNote: null,
+    });
+    expect((await rollbackSupplierPriceBatch(batch)).written).toBe(1);
+    expect(listings[10]!.price).toBe(20);
+  });
+
+  it("does not take a row with no old price as how a price got onto a line with no reviewed price", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    db.lines = [
+      item("A", "10", {
+        currentRegularPrice: null,
+        sendStatus: "failed",
+        sendNote: "did_not_land",
+      }),
+    ];
+    db.logs = [
+      sentLog("odd", "10", {
+        sku: "A",
+        status: "failed",
+        reason: "did_not_land",
+        oldPrice: null,
+        supplierPriceUpdateItemId: "A",
+      }),
+    ];
+    liveStore({ 10: { sku: "A", price: 32 } });
+    await sendSupplierPriceBatch(batch);
+    expect(db.logs[0]).toMatchObject({ status: "failed", reason: "did_not_land" });
+    expect(db.lines[0]).toMatchObject({ sendStatus: "sent", sendNote: "already_at_price" });
+  });
+
   it("stops a running batch when the switch goes off or the update is cancelled", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
     for (const interrupt of ["switch", "cancel"] as const) {
@@ -2263,6 +2332,11 @@ describe("the write path stays narrow", () => {
       code.match(/requirePermission\(PERMISSIONS\.PRICING_WRITEBACK_BIGCOMMERCE\)/g),
     ).toHaveLength(2);
     expect(code.match(/formData\.get\("confirm"\) !== "on"/g)).toHaveLength(2);
+    // The size always goes through the list of offered sizes, never raw from the form.
+    expect(code.match(/batchSize: parseBatchSize\(formData\.get\("batchSize"\)\)/g)).toHaveLength(
+      2,
+    );
+    expect(code.match(/batchSize:/g)).toHaveLength(2);
   });
 
   it("the feature's switch is in the kill-switch set and the health probe", () => {

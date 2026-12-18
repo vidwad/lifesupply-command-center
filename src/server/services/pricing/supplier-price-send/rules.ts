@@ -26,7 +26,15 @@ export const REQUIRED_SEND_FLAGS = [
 export const SEND_PERMISSION = "pricing.writeback_bigcommerce";
 
 /** Lines one press may attempt, and the choices offered. */
-export const BATCH_SIZES = [10, 50, 200] as const;
+// One size, ten, until the trial of a ten-line update has been run and
+// anything larger has been cleared. Review found that ten lines the store
+// keeps rejecting lead every press, and the stop for repeated retries then
+// keeps the lines behind them from ever being reached. That cannot happen
+// while no more than ten are being tried again, which holds for an update of
+// ten lines; it can at any batch size for a larger update. The remedy is to
+// rotate the retries by when each was last tried, which needs a column this
+// change does not add. The service's own cap stays at MAX_BATCH.
+export const BATCH_SIZES = [10] as const;
 export const MAX_BATCH = 200;
 /** A batch stops taking new lines after this long, whatever its size. */
 export const BATCH_TIME_BUDGET_MS = 60_000;
