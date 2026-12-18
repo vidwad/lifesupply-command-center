@@ -2332,6 +2332,11 @@ describe("the write path stays narrow", () => {
       code.match(/requirePermission\(PERMISSIONS\.PRICING_WRITEBACK_BIGCOMMERCE\)/g),
     ).toHaveLength(2);
     expect(code.match(/formData\.get\("confirm"\) !== "on"/g)).toHaveLength(2);
+    // The size always goes through the list of offered sizes, never raw from the form.
+    expect(code.match(/batchSize: parseBatchSize\(formData\.get\("batchSize"\)\)/g)).toHaveLength(
+      2,
+    );
+    expect(code.match(/batchSize:/g)).toHaveLength(2);
   });
 
   it("the feature's switch is in the kill-switch set and the health probe", () => {
