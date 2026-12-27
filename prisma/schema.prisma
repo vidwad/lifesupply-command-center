@@ -3054,6 +3054,10 @@ model SupplierPriceUpdateItem {
   /// Why the line was skipped, refused or failed, in the send's own words.
   sendNote              String?
   sentAt                DateTime?
+  /// When a send last tried this line, whatever came of it. Lines being
+  /// tried again are taken least recently tried first, so a few the store
+  /// keeps rejecting cannot hold up the others.
+  sendTriedAt           DateTime?
   createdAt             DateTime                      @default(now())
 
   update         SupplierPriceUpdate @relation(fields: [supplierPriceUpdateId], references: [id], onDelete: Cascade)
@@ -3115,6 +3119,9 @@ model SupplierPriceSendLog {
   rolledBackById          String?
   /// Why a rollback of this row was refused, so it is not tried again unasked.
   rollbackNote            String?
+  /// When a rollback last tried this row and could not put it back. Rows
+  /// being tried again are taken least recently tried first.
+  rollbackTriedAt         DateTime?
 
   update       SupplierPriceUpdate      @relation(fields: [supplierPriceUpdateId], references: [id], onDelete: Restrict)
   item         SupplierPriceUpdateItem? @relation(fields: [supplierPriceUpdateItemId], references: [id], onDelete: SetNull)

@@ -480,8 +480,8 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
     // Last, and only when there is room, lines that have had a turn and got
     // nowhere for a reason of their own: the store rejected the price, or
     // could not be read for the listing. They are tried again, but never
-    // ahead of a line that has not had its turn, and the rejected ones before
-    // the unreadable ones, since a failed read stops a batch.
+    // ahead of a line that has not had its turn, and in rotation among
+    // themselves.
     const triedBefore =
       unsettled.length + fresh.length < take
         ? await prisma.supplierPriceUpdateItem.findMany({
@@ -490,7 +490,13 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
               sendStatus: "failed",
               sendNote: { in: [REJECTED_NOTE, READ_FAILED_NOTE] },
             },
-            orderBy: [{ sendNote: "desc" }, { uploadRow: "asc" }, { id: "asc" }],
+            // Least recently tried first, so each has its turn in rotation:
+            // the same few can never lead every press.
+            orderBy: [
+              { sendTriedAt: { sort: "asc", nulls: "first" } },
+              { uploadRow: "asc" },
+              { id: "asc" },
+            ],
             take: take - unsettled.length - fresh.length,
             select,
           })
@@ -513,7 +519,13 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
       ) =>
         prisma.supplierPriceUpdateItem.update({
           where: { id: line.id },
-          data: { sendStatus, sendNote, sentAt: sendStatus === "sent" ? new Date() : null },
+          data: {
+            sendStatus,
+            sendNote,
+            sentAt: sendStatus === "sent" ? new Date() : null,
+            // Every outcome counts as a try, for the order of later retries.
+            sendTriedAt: new Date(),
+          },
         });
       /**
        * The line is left for a person and nothing is written. Earlier
@@ -771,7 +783,11 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
       untried.length < take
         ? await prisma.supplierPriceSendLog.findMany({
             where: { ...eligible, rollbackNote: ROLLBACK_RETRY_NOTE },
-            orderBy: order,
+            // Least recently tried first: rotation, as in sending.
+            orderBy: [
+              { rollbackTriedAt: { sort: "asc" as const, nulls: "first" as const } },
+              ...order,
+            ],
             take: take - untried.length,
           })
         : [];
@@ -804,7 +820,10 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         }
       };
       const setAside = (rollbackNote: string) =>
-        prisma.supplierPriceSendLog.update({ where: { id: log.id }, data: { rollbackNote } });
+        prisma.supplierPriceSendLog.update({
+          where: { id: log.id },
+          data: { rollbackNote, rollbackTriedAt: new Date() },
+        });
       /** An attempt of unknown outcome turned out never to have reached the store. */
       const neverLanded = async () => {
         await prisma.supplierPriceSendLog.update({

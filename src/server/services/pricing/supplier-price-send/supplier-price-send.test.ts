@@ -201,11 +201,10 @@ describe("which record holds a line's price", () => {
 
 describe("batch size and flags", () => {
   it("takes only an offered size and falls back to the smallest", () => {
-    // Ten only, until larger batches are cleared: see the comment on BATCH_SIZES.
-    expect([...BATCH_SIZES]).toEqual([10]);
+    expect([...BATCH_SIZES]).toEqual([10, 50, 200]);
     expect(parseBatchSize("10")).toBe(10);
-    expect(parseBatchSize("50")).toBe(10);
-    expect(parseBatchSize("200")).toBe(10);
+    expect(parseBatchSize("50")).toBe(50);
+    expect(parseBatchSize("200")).toBe(200);
     for (const raw of ["5000", "-1", "abc", null, undefined, "200.5"]) {
       expect(parseBatchSize(raw)).toBe(BATCH_SIZES[0]);
     }
@@ -2124,6 +2123,84 @@ describe("sending a batch", () => {
       );
     }
     expect(db.approvals).toHaveLength(0);
+  });
+
+  it("takes retries in rotation, so the same few never lead every press: sending", async () => {
+    const { sendSupplierPriceBatch } = await import("./send");
+    const ids = Array.from({ length: 12 }, (_, i) => String(i + 1));
+    db.lines = ids.map((id) =>
+      item(`R${id}`, id, { sendStatus: "failed", sendNote: "store_rejected_price" }),
+    );
+    const listings = Object.fromEntries(ids.map((id) => [id, { sku: `R${id}`, price: 20 } as Row]));
+    // The first ten are rejected every time; the last two would be taken.
+    const calls = liveStore(listings, (productId) =>
+      Number(productId) <= 10 ? jsonResponse({ title: "no" }, 422) : "ok",
+    );
+    const first = await sendSupplierPriceBatch(batch);
+    expect(first.stopped).toMatch(/rejected before/);
+    expect(first.written).toBe(0);
+    // The next press starts with the two that have not had this turn.
+    calls.length = 0;
+    const second = await sendSupplierPriceBatch(batch);
+    expect(
+      reads(calls)
+        .slice(0, 2)
+        .map((call) => call.url.split("/").pop()),
+    ).toEqual(["11", "12"]);
+    expect(second.written).toBe(2);
+    expect(listings[11]!.price).toBe(32);
+    expect(listings[12]!.price).toBe(32);
+    // And a larger batch reaches every line in one press, whatever their order.
+    db.lines.forEach((line) =>
+      Object.assign(line, {
+        sendStatus: "failed",
+        sendNote: "store_rejected_price",
+        sendTriedAt: null,
+      }),
+    );
+    ids.forEach((id) => (listings[id]!.price = 20));
+    liveStore(listings, (productId) =>
+      Number(productId) % 4 === 0 ? "ok" : jsonResponse({ title: "no" }, 422),
+    );
+    const large = await sendSupplierPriceBatch({ ...batch, batchSize: 50 });
+    expect(large).toMatchObject({ attempted: 12, written: 3, stopped: null });
+  });
+
+  it("takes retries in rotation, so the same few never lead every press: putting back", async () => {
+    const { rollbackSupplierPriceBatch } = await import("./send");
+    const ids = Array.from({ length: 12 }, (_, i) => String(i + 1));
+    db.logs = ids.map((id) => sentLog(`L${id}`, id, { rollbackNote: ROLLBACK_RETRY_NOTE }));
+    const listings = Object.fromEntries(ids.map((id) => [id, { sku: `L${id}`, price: 32 } as Row]));
+    const calls = liveStore(listings, (productId) =>
+      Number(productId) <= 10 ? jsonResponse({ title: "no" }, 422) : "ok",
+    );
+    const first = await rollbackSupplierPriceBatch(batch);
+    expect(first.stopped).toMatch(/rejected before/);
+    expect(first.written).toBe(0);
+    calls.length = 0;
+    const second = await rollbackSupplierPriceBatch(batch);
+    expect(
+      reads(calls)
+        .slice(0, 2)
+        .map((call) => call.url.split("/").pop()),
+    ).toEqual(["11", "12"]);
+    expect(second.written).toBe(2);
+    // The live prices behind the ten are put back; the ten are still to be tried.
+    expect(listings[11]!.price).toBe(20);
+    expect(listings[12]!.price).toBe(20);
+    expect(db.logs.filter((log) => log.status === "sent")).toHaveLength(10);
+    // A row that could not be read goes to the back of the rotation too.
+    db.logs = [sentLog("a", "21"), sentLog("b", "22"), sentLog("c", "23")];
+    const more: Record<string, Row | number> = {
+      21: 500,
+      22: { sku: "b", price: 32 },
+      23: { sku: "c", price: 32 },
+    };
+    liveStore(more);
+    await rollbackSupplierPriceBatch(batch);
+    expect(db.logs[0]!.rollbackTriedAt).toBeInstanceOf(Date);
+    liveStore(more);
+    expect((await rollbackSupplierPriceBatch(batch)).written).toBe(2);
   });
 
   it("stops a running batch when the switch goes off or the update is cancelled", async () => {
