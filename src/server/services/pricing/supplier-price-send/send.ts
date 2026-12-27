@@ -11,7 +11,8 @@
  *      external.writebacks must ALL be on. The last two are in the
  *      kill-switch set, so tripping it stops this path.
  *   2. The caller must hold pricing.writeback_bigcommerce. Approving an
- *      update is not enough.
+ *      update is not enough, and neither is that permission: a send also
+ *      needs an approved Approval row of its own (approval.ts).
  *   3. Only an approved update (a rollback also runs on one cancelled after
  *      it was approved), only its ready price lines for listings the
  *      store already has, and only the regular price: the client module can
@@ -54,6 +55,7 @@ import {
 import { logger } from "@/server/logger";
 
 import { PricingValidationError } from "../validation";
+import { approvedSendApprovalId } from "./approval";
 import {
   BATCH_TIME_BUDGET_MS,
   decideRollback,
@@ -120,6 +122,8 @@ type Opened = {
   storeId: string;
   credentials: StoreCredentials;
   approvedById: string | null;
+  /** The Approval row that authorises this send; null for a rollback. */
+  approvalId: string | null;
   lease: Lease;
 };
 
@@ -179,6 +183,16 @@ async function openBatch(args: BatchArgs, kind: BatchKind): Promise<Opened> {
         : `This price update is ${update.status}. Prices can be put back only for an update that was approved.`,
     );
   }
+  // A send needs its own Approval row, approved: approving the update
+  // recorded a review of its lines, not a decision to change live prices.
+  // Putting prices back needs none, and must never wait on one.
+  const approvalId = kind === "send" ? await approvedSendApprovalId(update.id) : null;
+  if (kind === "send" && approvalId == null) {
+    return refuse(
+      "no_send_approval",
+      "Sending this update to the store has not been approved. Ask for approval on this page; it is decided on the Approvals page.",
+    );
+  }
   const resolved = await resolveStoreCredentials(update.storeId);
   if (!resolved.ok) return refuse("no_store_connection", resolved.reason);
 
@@ -202,6 +216,7 @@ async function openBatch(args: BatchArgs, kind: BatchKind): Promise<Opened> {
     storeId: update.storeId,
     credentials: resolved.credentials,
     approvedById: update.approvedById,
+    approvalId,
     lease: { until },
   };
 }
@@ -390,7 +405,7 @@ async function readLine(args: {
  * `batchSize`, and for at most the time budget.
  */
 export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResult> {
-  const { storeId, credentials, approvedById, lease } = await openBatch(args, "send");
+  const { storeId, credentials, approvedById, approvalId, lease } = await openBatch(args, "send");
   const result = emptyResult();
   const started = Date.now();
   try {
@@ -727,7 +742,7 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
     action: "pricing.supplier_price_batch_sent",
     entityType: "SupplierPriceUpdate",
     entityId: args.updateId,
-    afterData: { storeId, approvedById, ...result },
+    afterData: { storeId, approvedById, approvalId, ...result },
   });
   logger.info({ updateId: args.updateId, ...result }, "supplier price batch sent");
   return result;

@@ -1,11 +1,12 @@
 "use client";
 
 import { useActionState } from "react";
-import { Loader2, Send, Undo2 } from "lucide-react";
+import { ClipboardCheck, Loader2, Send, Undo2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
 import {
+  requestSupplierPriceSendApprovalAction,
   rollbackSupplierPriceBatchAction,
   sendSupplierPriceBatchAction,
   type SupplierSendActionState,
@@ -118,6 +119,29 @@ export function RollbackBatchForm({
       <Button type="submit" variant="outline" disabled={pending || disabled}>
         {pending ? <Loader2 className="animate-spin" /> : <Undo2 />}
         Put back the next batch
+      </Button>
+      <Feedback state={state} />
+    </form>
+  );
+}
+
+export function RequestApprovalForm({
+  updateId,
+  disabled,
+}: {
+  updateId: string;
+  disabled: boolean;
+}): React.JSX.Element {
+  const [state, action, pending] = useActionState(
+    requestSupplierPriceSendApprovalAction,
+    undefined,
+  );
+  return (
+    <form action={action} className="space-y-3">
+      <input type="hidden" name="updateId" value={updateId} />
+      <Button type="submit" variant="outline" disabled={pending || disabled}>
+        {pending ? <Loader2 className="animate-spin" /> : <ClipboardCheck />}
+        Ask for approval to send
       </Button>
       <Feedback state={state} />
     </form>
