@@ -402,6 +402,7 @@ const db = vi.hoisted(() => ({
   logs: [] as Row[],
   events: [] as string[],
   audits: [] as Row[],
+  approvals: [] as Row[],
 }));
 
 vi.mock("@/server/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -503,6 +504,9 @@ vi.mock("@/server/db/client", () => {
       for (const row of hit) Object.assign(row, args.data);
       return { count: hit.length };
     }),
+    count: vi.fn(
+      async (args: { where?: Row }) => rows().filter((row) => matches(row, args.where)).length,
+    ),
   });
   return {
     prisma: {
@@ -517,6 +521,19 @@ vi.mock("@/server/db/client", () => {
         }),
       },
       supplierPriceUpdateItem: table(() => db.lines, "item"),
+      approval: {
+        ...table(() => db.approvals, "approval"),
+        create: vi.fn(async (args: { data: Row }) => {
+          const row: Row = {
+            id: `approval${db.approvals.length + 1}`,
+            requestedAt: new Date(Date.now() + db.approvals.length),
+            decidedAt: null,
+            ...args.data,
+          };
+          db.approvals.push(row);
+          return row;
+        }),
+      },
       supplierPriceSendLog: {
         ...table(() => db.logs, "log"),
         create: vi.fn(async (args: { data: Row }) => {
@@ -585,6 +602,20 @@ const approved = (): Row => ({
   approvedById: "approver1",
   approvedAt: new Date(2026, 0, 1),
   sendLeaseUntil: null,
+  fileName: "catalogue.xlsx",
+  store: { name: "Test Store" },
+});
+
+/** An approval to send update u1, as the Approvals page would have left it. */
+const sendApproval = (overrides: Row = {}): Row => ({
+  id: "ap1",
+  approvalType: "supplier_price_send",
+  relatedEntityType: "SupplierPriceUpdate",
+  relatedEntityId: "u1",
+  status: "approved",
+  requestedAt: new Date(2026, 0, 2),
+  decidedAt: new Date(2026, 0, 3),
+  ...overrides,
 });
 
 /**
@@ -641,6 +672,7 @@ describe("sending a batch", () => {
     db.logs = [];
     db.events = [];
     db.audits = [];
+    db.approvals = [sendApproval()];
     nextRow = 2;
   });
 
@@ -1995,6 +2027,105 @@ describe("sending a batch", () => {
     expect(db.lines[0]).toMatchObject({ sendStatus: "sent", sendNote: "already_at_price" });
   });
 
+  it("sends nothing without an approved approval to send, and puts prices back without one", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A")];
+    const listings: Record<string, Row> = { 10: { sku: "A", price: 20 } };
+    const calls = liveStore(listings);
+    for (const approvals of [
+      [],
+      [sendApproval({ status: "pending", decidedAt: null })],
+      [sendApproval({ status: "rejected" })],
+      [sendApproval({ status: "withdrawn" })],
+      // An approval of something else, or of another update, authorises nothing here.
+      [sendApproval({ approvalType: "supplier_order" })],
+      [sendApproval({ relatedEntityId: "u2" })],
+      [sendApproval({ relatedEntityType: "PricingRun" })],
+      // A later request that was rejected does not undo an earlier approval; an
+      // earlier rejection does not block a later approval. Only "approved" counts.
+      [
+        sendApproval({ id: "old", status: "rejected" }),
+        sendApproval({ id: "new", status: "pending" }),
+      ],
+    ]) {
+      db.approvals = approvals;
+      await expect(sendSupplierPriceBatch(batch), JSON.stringify(approvals)).rejects.toThrow(
+        /has not been approved/,
+      );
+    }
+    expect(calls).toHaveLength(0);
+    expect(db.logs).toHaveLength(0);
+    expect(db.update!.sendLeaseUntil).toBeNull();
+    expect(new Set(db.audits.map((audit) => (audit.afterData as Row).reason))).toEqual(
+      new Set(["no_send_approval"]),
+    );
+
+    // Approved: it goes, and the batch's audit entry names the approval it relied on.
+    db.approvals = [sendApproval({ id: "old", status: "rejected" }), sendApproval({ id: "ok" })];
+    expect((await sendSupplierPriceBatch(batch)).written).toBe(1);
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "pricing.supplier_price_batch_sent",
+      afterData: { approvalId: "ok", approvedById: "approver1" },
+    });
+
+    // Putting back never waits on an approval.
+    db.approvals = [];
+    expect((await rollbackSupplierPriceBatch(batch)).written).toBe(1);
+    expect(listings[10]!.price).toBe(20);
+  });
+
+  it("asks for approval once, for an approved update only, and records who asked", async () => {
+    const { requestSendApproval, getSendApproval, approvedSendApprovalId } =
+      await import("./approval");
+    db.approvals = [];
+    db.lines = [item("A"), item("B", "11"), item("N", "12", { kind: "new_product" })];
+    const made = await requestSendApproval({ updateId: "u1", actorUserId: "user1" });
+    expect(db.approvals[0]).toMatchObject({
+      id: made.approvalId,
+      approvalType: "supplier_price_send",
+      relatedEntityType: "SupplierPriceUpdate",
+      relatedEntityId: "u1",
+      requestedById: "user1",
+      status: "pending",
+    });
+    // The request says what is being approved: how many prices, to which store.
+    expect(String(db.approvals[0]!.requestSummary)).toMatch(/2 regular prices .* to Test Store/);
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "pricing.supplier_price_send_approval_requested",
+      afterData: { approvalId: made.approvalId, lines: 2 },
+    });
+    expect(await approvedSendApprovalId("u1")).toBeNull();
+    expect((await getSendApproval("u1"))?.status).toBe("pending");
+
+    // Not twice while one is waiting or approved.
+    await expect(requestSendApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+      /waiting for a decision/,
+    );
+    db.approvals[0]!.status = "approved";
+    expect(await approvedSendApprovalId("u1")).toBe(made.approvalId);
+    await expect(requestSendApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+      /already been approved/,
+    );
+    // Again after a rejection.
+    db.approvals[0]!.status = "rejected";
+    await requestSendApproval({ updateId: "u1", actorUserId: "user2" });
+    expect(db.approvals).toHaveLength(2);
+
+    // Never for a draft, a cancelled update, or one never approved.
+    db.approvals = [];
+    for (const update of [
+      { ...approved(), status: "draft" },
+      { ...approved(), status: "cancelled" },
+      { ...approved(), approvedAt: null },
+    ]) {
+      db.update = update;
+      await expect(requestSendApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+        /only for an approved update/,
+      );
+    }
+    expect(db.approvals).toHaveLength(0);
+  });
+
   it("stops a running batch when the switch goes off or the update is cancelled", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
     for (const interrupt of ["switch", "cancel"] as const) {
@@ -2174,6 +2305,7 @@ describe("the write path stays narrow", () => {
   const READER = "src/server/integrations/bigcommerce/listing-read.ts";
   const SERVICE = "src/server/services/pricing/supplier-price-send/send.ts";
   const READ_ONLY = "src/server/services/pricing/supplier-price-send/send-read.ts";
+  const APPROVAL = "src/server/services/pricing/supplier-price-send/approval.ts";
   const RULES = "src/server/services/pricing/supplier-price-send/rules.ts";
   const ACTIONS = "src/app/(dashboard)/products/pricing/supplier-sends/actions.ts";
   const PAGE = "src/app/(dashboard)/products/pricing/supplier-sends/[id]/page.tsx";
@@ -2277,6 +2409,32 @@ describe("the write path stays narrow", () => {
     }
   });
 
+  it("the approval module writes approvals and nothing else, and cannot reach a store", () => {
+    const code = stripComments(read(APPROVAL));
+    expect(code).not.toMatch(/integrations\/|fetch\s*\(|regular-price-write|\.\/send["']/);
+    const writes = code.match(
+      /prisma\.\w+\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g,
+    );
+    expect(writes).toEqual(["prisma.approval.create("]);
+    // It never decides its own request: that is the Approvals page's.
+    expect(code).not.toMatch(/status:\s*"approved"\s*,?\s*\n?\s*(approverId|decidedAt)/);
+    expect(code).not.toMatch(/approverId:/);
+  });
+
+  it("a send is refused without the approval before credentials are read or a lease is taken", () => {
+    const code = stripComments(read(SERVICE));
+    const open = code.slice(
+      code.indexOf("async function openBatch"),
+      code.indexOf("async function stillAllowed"),
+    );
+    const gate = open.indexOf("approvedSendApprovalId(update.id)");
+    expect(gate).toBeGreaterThan(open.indexOf("flagsBlockingSupplierPriceSend()"));
+    expect(gate).toBeLessThan(open.indexOf("resolveStoreCredentials("));
+    expect(gate).toBeLessThan(open.indexOf("sendLeaseUntil: until"));
+    expect(open).toContain('kind === "send" ? await approvedSendApprovalId(update.id) : null');
+    expect(open).toContain('kind === "send" && approvalId == null');
+  });
+
   it("the service keeps its gates, records before it writes, and has no schedule", () => {
     const code = stripComments(read(SERVICE));
     for (const required of [
@@ -2330,7 +2488,8 @@ describe("the write path stays narrow", () => {
     const code = stripComments(read(ACTIONS));
     expect(
       code.match(/requirePermission\(PERMISSIONS\.PRICING_WRITEBACK_BIGCOMMERCE\)/g),
-    ).toHaveLength(2);
+    ).toHaveLength(3);
+    // The two actions that change prices need the ticked confirmation; asking for approval changes none.
     expect(code.match(/formData\.get\("confirm"\) !== "on"/g)).toHaveLength(2);
     // The size always goes through the list of offered sizes, never raw from the form.
     expect(code.match(/batchSize: parseBatchSize\(formData\.get\("batchSize"\)\)/g)).toHaveLength(
@@ -2348,13 +2507,19 @@ describe("the write path stays narrow", () => {
     );
   });
 
-  it("the actions export two actions and a type, and nothing that could loop them", () => {
+  it("the actions export three actions and a type, and nothing that could loop them", () => {
     const code = stripComments(read(ACTIONS));
     expect(code.match(/export (async function|function|const|let|type) \w+/g)).toEqual([
       "export type SupplierSendActionState",
       "export async function sendSupplierPriceBatchAction",
       "export async function rollbackSupplierPriceBatchAction",
+      "export async function requestSupplierPriceSendApprovalAction",
     ]);
+    // Asking for approval needs the write permission too, and decides nothing itself.
+    expect(
+      code.match(/requirePermission\(PERMISSIONS\.PRICING_WRITEBACK_BIGCOMMERCE\)/g),
+    ).toHaveLength(3);
+    expect(code).not.toMatch(/approve\(|decide\(|status:\s*"approved"/);
     expect(code).not.toMatch(/\b(for|while)\s*\(|setInterval|setTimeout/);
     // Each action calls the service once.
     expect(code.match(/await sendSupplierPriceBatch\(/g)).toHaveLength(1);

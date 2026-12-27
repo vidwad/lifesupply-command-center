@@ -11,6 +11,7 @@ import { revalidatePath } from "next/cache";
 
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission } from "@/server/permissions";
+import { requestSendApproval } from "@/server/services/pricing/supplier-price-send/approval";
 import { parseBatchSize } from "@/server/services/pricing/supplier-price-send/rules";
 import {
   rollbackSupplierPriceBatch,
@@ -89,6 +90,27 @@ export async function rollbackSupplierPriceBatchAction(
     revalidatePath(`${BASE}/${updateId}`);
     const message = describe(result, { done: "put back", there: "already at the earlier price" });
     return result.failed > 0 ? { error: message } : { ok: message };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+/**
+ * Asks for approval to send an update's prices to its store. It writes an
+ * Approval row and nothing else: the decision is made on the Approvals page,
+ * and no price moves until a batch is then started here.
+ */
+export async function requestSupplierPriceSendApprovalAction(
+  _previous: SupplierSendActionState,
+  formData: FormData,
+): Promise<SupplierSendActionState> {
+  const user = await requirePermission(PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
+  const updateId = String(formData.get("updateId") ?? "");
+  try {
+    await requestSendApproval({ updateId, actorUserId: user.id });
+    revalidatePath(`${BASE}/${updateId}`);
+    revalidatePath("/approvals");
+    return { ok: "Approval has been asked for. It is decided on the Approvals page." };
   } catch (error) {
     return actionError(error);
   }

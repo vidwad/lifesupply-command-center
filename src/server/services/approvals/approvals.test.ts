@@ -9,6 +9,7 @@ describe("approvePermissionFor", () => {
     expect(approvePermissionFor("report")).toBe("reports.approve");
     expect(approvePermissionFor("supplier_order")).toBe("suppliers.approve_order_automation");
     expect(approvePermissionFor("external_update")).toBe("orders.approve_external_update");
+    expect(approvePermissionFor("supplier_price_send")).toBe("pricing.approve_recommendations");
     expect(approvePermissionFor("investor_material")).toBe("investors.approve_materials");
   });
 
@@ -53,6 +54,7 @@ describe("APPROVAL_TYPE_LABEL", () => {
       "supplier_order",
       "external_update",
       "investor_material",
+      "supplier_price_send",
     ]) {
       expect(APPROVAL_TYPE_LABEL[type]).toBeTruthy();
     }

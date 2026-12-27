@@ -16,6 +16,8 @@ const APPROVE_PERMISSION_BY_TYPE: Record<string, PermissionKey | null> = {
   report: PERMISSIONS.REPORTS_APPROVE,
   supplier_order: PERMISSIONS.SUPPLIERS_APPROVE_ORDER_AUTOMATION,
   external_update: PERMISSIONS.ORDERS_APPROVE_EXTERNAL_UPDATE,
+  // Sending a supplier price update's prices to a store (docs/46 §5.1).
+  supplier_price_send: PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS,
   investor_material: PERMISSIONS.INVESTORS_APPROVE_MATERIALS,
   forecast: PERMISSIONS.FINANCIALS_APPROVE,
 };
@@ -26,6 +28,7 @@ export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   report: "Report",
   supplier_order: "Supplier order",
   external_update: "External update",
+  supplier_price_send: "Supplier prices to a store",
   investor_material: "Investor material",
   forecast: "Forecast scenario",
 };
@@ -88,6 +91,16 @@ async function resolveRelatedEntity(
         select: { title: true },
       });
       return { label: report?.title ?? null, href: `/reports/${entityId}` };
+    }
+    case "SupplierPriceUpdate": {
+      const update = await prisma.supplierPriceUpdate.findUnique({
+        where: { id: entityId },
+        select: { fileName: true, store: { select: { name: true } } },
+      });
+      return {
+        label: update ? `Prices to ${update.store.name}: ${update.fileName}` : null,
+        href: `/products/pricing/supplier-sends/${entityId}`,
+      };
     }
     case "ForecastScenario": {
       const scenario = await prisma.forecastScenario.findUnique({
@@ -407,6 +420,9 @@ async function decide(args: {
   if (before.relatedEntityType === "Report" && before.relatedEntityId) {
     revalidatePath("/reports");
     revalidatePath(`/reports/${before.relatedEntityId}`);
+  }
+  if (before.relatedEntityType === "SupplierPriceUpdate" && before.relatedEntityId) {
+    revalidatePath(`/products/pricing/supplier-sends/${before.relatedEntityId}`);
   }
   if (before.relatedEntityType === "InvestorUpdate" && before.relatedEntityId) {
     revalidatePath("/investors/updates");

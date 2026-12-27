@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission, userHasPermission } from "@/server/permissions";
+import { getSendApproval } from "@/server/services/pricing/supplier-price-send/approval";
 import {
   BATCH_SIZES,
   SEND_REASON_LABELS,
@@ -19,7 +20,7 @@ import {
 } from "@/server/services/pricing/supplier-price-send/send-read";
 import { getSupplierPriceUpdate } from "@/server/services/pricing/supplier-price-update/service";
 
-import { RollbackBatchForm, SendBatchForm } from "../forms";
+import { RequestApprovalForm, RollbackBatchForm, SendBatchForm } from "../forms";
 
 export const metadata = { title: "Send prices to the store" };
 export const dynamic = "force-dynamic";
@@ -61,13 +62,15 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
   const summary = await getSupplierPriceSendSummary(id);
   if (!summary) notFound();
   const flagsOff = await flagsBlockingSupplierPriceSend();
+  const sendApproval = await getSendApproval(id);
+  const sendApproved = sendApproval?.status === "approved";
   const problems = await listSupplierPriceSendProblems(id);
   const logs = await listSupplierPriceSendLogs(id);
 
   const canSend = userHasPermission(user, PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
   const approved = update.status === "approved";
   const unavailable = flagsOff.length > 0 || !canSend || summary.batchRunning;
-  const sendBlocked = !approved || unavailable;
+  const sendBlocked = !approved || unavailable || !sendApproved;
   // Prices already sent can be put back after the update is cancelled.
   const rollbackBlocked =
     !(approved || (update.status === "cancelled" && update.approvedAt != null)) || unavailable;
@@ -131,6 +134,57 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
         <Card>
           <CardContent className="pt-6 text-sm">
             A batch for this update is running. Reload this page in a minute to see its result.
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {approved ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Approval to send</CardTitle>
+            <CardDescription>
+              Approving the update recorded a review of its lines. Changing live prices needs an
+              approval of its own, decided on the Approvals page. Putting prices back does not.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {sendApproval == null || sendApproval.status === "withdrawn" ? (
+              <p>Approval to send this update has not been asked for.</p>
+            ) : sendApproval.status === "pending" ? (
+              <p>
+                Asked for by{" "}
+                {sendApproval.requestedBy?.name ?? sendApproval.requestedBy?.email ?? "someone"} and
+                waiting for a decision.{" "}
+                <Link href={`/approvals/${sendApproval.id}`} className="underline">
+                  Open the approval
+                </Link>
+                .
+              </p>
+            ) : sendApproval.status === "approved" ? (
+              <p>
+                Approved by{" "}
+                {sendApproval.approver?.name ?? sendApproval.approver?.email ?? "someone"}
+                {sendApproval.decidedAt
+                  ? ` on ${sendApproval.decidedAt.toISOString().slice(0, 10)}`
+                  : ""}
+                .{" "}
+                <Link href={`/approvals/${sendApproval.id}`} className="underline">
+                  Open the approval
+                </Link>
+                .
+              </p>
+            ) : (
+              <p>
+                The last request was {sendApproval.status}
+                {sendApproval.decisionNotes ? `: ${sendApproval.decisionNotes}` : ""}. Approval can
+                be asked for again.
+              </p>
+            )}
+            {sendApproval == null ||
+            sendApproval.status === "rejected" ||
+            sendApproval.status === "withdrawn" ? (
+              <RequestApprovalForm updateId={id} disabled={!canSend} />
+            ) : null}
           </CardContent>
         </Card>
       ) : null}
