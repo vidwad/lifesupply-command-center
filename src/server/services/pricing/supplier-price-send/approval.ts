@@ -16,6 +16,10 @@
  * Putting prices back needs no such approval: a rollback must never wait on
  * one.
  *
+ * An approval once given cannot be taken back. Cancelling the update is how
+ * a send is stopped for good, and the flags how it is stopped for now. For
+ * that reason approval can be asked for only while sending is switched on.
+ *
  * This module reads and writes the approvals table only. It has no route to
  * a store, and a test fails if that changes.
  */
@@ -23,6 +27,7 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 
 import { PricingValidationError } from "../validation";
+import { flagsBlockingSupplierPriceSend } from "./send-read";
 
 export const SEND_APPROVAL_TYPE = "supplier_price_send";
 export const SEND_APPROVAL_ENTITY = "SupplierPriceUpdate";
@@ -37,24 +42,37 @@ export type SendApprovalState = {
   approver: { name: string | null; email: string } | null;
 };
 
-/** The most recent approval request for sending this update, if any. */
+const STATE_SELECT = {
+  id: true,
+  status: true,
+  requestedAt: true,
+  decidedAt: true,
+  decisionNotes: true,
+  requestedBy: { select: { name: true, email: true } },
+  approver: { select: { name: true, email: true } },
+} as const;
+
+/**
+ * What the page shows for this update: the approved request if there is one,
+ * since that is what the send goes by, and otherwise the most recent
+ * request. So the page can never say "rejected" while a send is authorised.
+ */
 export async function getSendApproval(updateId: string): Promise<SendApprovalState | null> {
+  const mine = {
+    approvalType: SEND_APPROVAL_TYPE,
+    relatedEntityType: SEND_APPROVAL_ENTITY,
+    relatedEntityId: updateId,
+  };
+  const approved = await prisma.approval.findFirst({
+    where: { ...mine, status: "approved" },
+    orderBy: [{ decidedAt: "desc" }, { id: "desc" }],
+    select: STATE_SELECT,
+  });
+  if (approved) return approved;
   return prisma.approval.findFirst({
-    where: {
-      approvalType: SEND_APPROVAL_TYPE,
-      relatedEntityType: SEND_APPROVAL_ENTITY,
-      relatedEntityId: updateId,
-    },
+    where: mine,
     orderBy: [{ requestedAt: "desc" }, { id: "desc" }],
-    select: {
-      id: true,
-      status: true,
-      requestedAt: true,
-      decidedAt: true,
-      decisionNotes: true,
-      requestedBy: { select: { name: true, email: true } },
-      approver: { select: { name: true, email: true } },
-    },
+    select: STATE_SELECT,
   });
 }
 
@@ -97,6 +115,15 @@ export async function requestSendApproval(args: {
     },
   });
   if (!update) throw new PricingValidationError("That price update no longer exists.");
+  // Approval is asked for only while sending is switched on. An approval
+  // cannot be taken back once given, so none should be waiting, already
+  // approved, for the day the owner turns the switch on.
+  const off = await flagsBlockingSupplierPriceSend();
+  if (off.length > 0) {
+    throw new PricingValidationError(
+      `Sending prices to a store is switched off (${off.join(", ")}). Approval to send can be asked for once it is on.`,
+    );
+  }
   if (update.status !== "approved" || update.approvedAt == null) {
     throw new PricingValidationError(
       `This price update is ${update.status}. Approval to send can be asked only for an approved update.`,

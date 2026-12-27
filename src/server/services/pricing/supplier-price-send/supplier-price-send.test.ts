@@ -2036,6 +2036,7 @@ describe("sending a batch", () => {
       [sendApproval({ status: "pending", decidedAt: null })],
       [sendApproval({ status: "rejected" })],
       [sendApproval({ status: "withdrawn" })],
+      [sendApproval({ status: "not_required" })],
       // An approval of something else, or of another update, authorises nothing here.
       [sendApproval({ approvalType: "supplier_order" })],
       [sendApproval({ relatedEntityId: "u2" })],
@@ -2109,6 +2110,37 @@ describe("sending a batch", () => {
     db.approvals[0]!.status = "rejected";
     await requestSendApproval({ updateId: "u1", actorUserId: "user2" });
     expect(db.approvals).toHaveLength(2);
+
+    // A request on another update does not stand in the way of this one's.
+    db.approvals = [sendApproval({ relatedEntityId: "u2", status: "pending" })];
+    await requestSendApproval({ updateId: "u1", actorUserId: "user1" });
+    expect(db.approvals.filter((row) => row.relatedEntityId === "u1")).toHaveLength(1);
+
+    // The page shows the approved request when there is one, whatever came after it,
+    // and otherwise the newest.
+    db.approvals = [
+      sendApproval({ id: "first", status: "rejected", requestedAt: new Date(2026, 0, 1) }),
+      sendApproval({ id: "ok", status: "approved", requestedAt: new Date(2026, 0, 2) }),
+      sendApproval({ id: "late", status: "rejected", requestedAt: new Date(2026, 0, 3) }),
+    ];
+    expect((await getSendApproval("u1"))?.id).toBe("ok");
+    db.approvals = db.approvals.filter((row) => row.id !== "ok");
+    expect((await getSendApproval("u1"))?.id).toBe("late");
+
+    // Not while sending is switched off: an approval cannot be taken back.
+    db.approvals = [];
+    for (const flag of [
+      "pricing.supplier_price_writes",
+      "external.writebacks",
+      "pricing.intelligence",
+    ]) {
+      db.flagsOff = [flag];
+      await expect(requestSendApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+        /switched off/,
+      );
+    }
+    db.flagsOff = [];
+    expect(db.approvals).toHaveLength(0);
 
     // Never for a draft, a cancelled update, or one never approved.
     db.approvals = [];
