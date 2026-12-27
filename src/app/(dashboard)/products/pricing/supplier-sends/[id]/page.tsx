@@ -144,7 +144,9 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
             <CardTitle>Approval to send</CardTitle>
             <CardDescription>
               Approving the update recorded a review of its lines. Changing live prices needs an
-              approval of its own, decided on the Approvals page. Putting prices back does not.
+              approval of its own, decided on the Approvals page. Putting prices back does not. It
+              can be asked for only while sending is switched on, and once given it cannot be taken
+              back: to stop a send for good, cancel the update.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3 text-sm">
@@ -183,7 +185,7 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
             {sendApproval == null ||
             sendApproval.status === "rejected" ||
             sendApproval.status === "withdrawn" ? (
-              <RequestApprovalForm updateId={id} disabled={!canSend} />
+              <RequestApprovalForm updateId={id} disabled={!canSend || flagsOff.length > 0} />
             ) : null}
           </CardContent>
         </Card>
