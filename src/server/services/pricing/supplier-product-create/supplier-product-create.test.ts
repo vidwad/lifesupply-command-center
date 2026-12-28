@@ -20,8 +20,11 @@ import {
 } from "@/server/integrations/bigcommerce/product-create-write";
 
 import {
+  attemptMayHaveLanded,
   buildDraft,
   chooseMarker,
+  CREATE_ACCESS_REFUSED,
+  CREATE_MAYBE_OURS,
   CREATE_BATCH_SIZES,
   CREATE_LANDED_REASON,
   CREATE_NOT_CONFIRMED_HIDDEN,
@@ -30,6 +33,7 @@ import {
   CREATE_TIME_BUDGET_MS,
   CREATE_UNKNOWN_REASON,
   isOurDraft,
+  mayBeOurDraft,
   MAX_CREATE_BATCH,
   REQUIRED_CREATE_FLAGS,
   storedMarkers,
@@ -125,6 +129,8 @@ describe("what a new product is created with", () => {
       CREATE_NOT_LANDED_REASON,
       CREATE_LANDED_REASON,
       CREATE_NOT_CONFIRMED_HIDDEN,
+      CREATE_MAYBE_OURS,
+      CREATE_ACCESS_REFUSED,
     ]) {
       expect(CREATE_NOTE_LABELS[reason], reason).toBeTruthy();
     }
@@ -149,6 +155,31 @@ describe("whether a product in the store is the one an attempt asked for", () =>
 
   it("takes the same SKU, name and marker, hidden and not purchasable", () => {
     expect(isOurDraft(ours, asked)).toBe(true);
+  });
+
+  it("reads a name as a person does, and knows a draft that differs only in its name", () => {
+    expect(isOurDraft({ ...ours, name: "Folding   Walker" }, asked)).toBe(true);
+    const renamed = { ...ours, name: "Walker, folding" };
+    expect(isOurDraft(renamed, asked)).toBe(false);
+    expect(mayBeOurDraft(renamed, asked)).toBe(true);
+    for (const other of [
+      { ...renamed, sku: "ABC-10" },
+      { ...renamed, binPickingNumber: "MCK" },
+      { ...renamed, isVisible: true },
+      { ...renamed, availability: "available" },
+    ]) {
+      expect(mayBeOurDraft(other, asked), JSON.stringify(other)).toBe(false);
+    }
+  });
+
+  it("lets only an attempt that could have reached the store claim a product", () => {
+    expect(attemptMayHaveLanded({ status: "queued", reason: null })).toBe(true);
+    expect(attemptMayHaveLanded({ status: "queued", reason: CREATE_UNKNOWN_REASON })).toBe(true);
+    expect(attemptMayHaveLanded({ status: "failed", reason: CREATE_NOT_LANDED_REASON })).toBe(true);
+    for (const reason of ["store_busy", "store_rejected", "sku_already_in_store", null]) {
+      expect(attemptMayHaveLanded({ status: "failed", reason }), String(reason)).toBe(false);
+    }
+    expect(attemptMayHaveLanded({ status: "sent", reason: null })).toBe(false);
   });
 
   it("takes nothing else for ours", () => {
@@ -1296,7 +1327,6 @@ describe("answers that are not clear", () => {
     // The same SKU, shown to shoppers: not what the attempt asked for.
     for (const theirs of [
       inStore(1, "A"),
-      inStore(1, "A", { is_visible: false, availability: "disabled", name: "Another name" }),
       inStore(1, "A", { is_visible: false, availability: "disabled", bin_picking_number: "MCK" }),
       inStore(1, "A", { is_visible: false, availability: "available" }),
     ]) {
@@ -1314,6 +1344,115 @@ describe("answers that are not clear", () => {
         sendStatus: "refused",
         sendNote: "sku_already_in_store",
       });
+    }
+  });
+
+  it("a hidden draft with our marker under another name is neither claimed nor disowned", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A", { sendStatus: "queued", sendNote: CREATE_UNKNOWN_REASON }), toAdd("B")];
+    db.logs = [attempt("log1", "A", { reason: CREATE_UNKNOWN_REASON })];
+    const products = [
+      inStore(9, "A", { is_visible: false, availability: "disabled", name: "Product A (tidied)" }),
+    ];
+    const calls = liveStore(products);
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({
+      attempted: 2,
+      created: 1,
+      alreadyThere: 0,
+      refused: 0,
+      failed: 1,
+    });
+    expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual([
+      "B",
+    ]);
+    expect(products[0]).toMatchObject({ name: "Product A (tidied)", is_visible: false });
+    // Still on the line, with the store's id for a person to look at.
+    expect(db.logs[0]).toMatchObject({
+      status: "queued",
+      reason: CREATE_MAYBE_OURS,
+      bigcommerceProductId: "9",
+    });
+    expect(lineOf("A")).toMatchObject({ sendStatus: "queued", sendNote: CREATE_MAYBE_OURS });
+    // Once the name is as asked again, the next press takes it for ours.
+    products[0]!.name = "Product  A";
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ alreadyThere: 1, created: 0 });
+    expect(db.logs[0]).toMatchObject({ status: "sent", bigcommerceProductId: "9" });
+    expect(posts(calls)).toHaveLength(1);
+  });
+
+  it("a conflict the store cannot then explain leaves the line unsettled, not refused", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A"), toAdd("B")];
+    const products: StoreProduct[] = [];
+    let down = false;
+    const calls = liveStore(products, {
+      onWrite: (sku) => {
+        if (sku !== "A") return "ok";
+        // The earlier request lands just before this one, and the store then stops answering reads.
+        products.push(inStore(77, "A", { is_visible: false, availability: "disabled" }));
+        down = true;
+        return "ok";
+      },
+      onFind: () => (down ? jsonResponse({}, 503) : undefined),
+    });
+    const first = await createSupplierProductsBatch(batch);
+    expect(first).toMatchObject({
+      attempted: 1,
+      created: 0,
+      refused: 0,
+      failed: 1,
+      stopKind: "unclear",
+    });
+    expect(first.stopped).toMatch(/conflict/);
+    expect(lineOf("A")).toMatchObject({ sendStatus: "queued", sendNote: CREATE_UNKNOWN_REASON });
+    expect(db.logs[0]).toMatchObject({ status: "queued", responseStatus: "409" });
+    down = false;
+    const second = await createSupplierProductsBatch(batch);
+    expect(second).toMatchObject({ alreadyThere: 1, created: 1 });
+    expect(db.logs[0]).toMatchObject({ status: "sent", bigcommerceProductId: "77" });
+    expect(posts(calls)).toHaveLength(2);
+    expect(products.filter((p) => p.sku === "A")).toHaveLength(1);
+  });
+
+  it("a conflict over a draft of ours under another name keeps the store's id on the line", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A")];
+    const products: StoreProduct[] = [];
+    liveStore(products, {
+      onWrite: () => {
+        products.push(
+          inStore(77, "A", { is_visible: false, availability: "disabled", name: "Renamed" }),
+        );
+        return "ok";
+      },
+    });
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ refused: 0, failed: 1 });
+    expect(db.logs[0]).toMatchObject({
+      status: "queued",
+      reason: CREATE_MAYBE_OURS,
+      bigcommerceProductId: "77",
+      responseStatus: "409",
+    });
+    expect(lineOf("A").sendStatus).toBe("queued");
+  });
+
+  it("an attempt the store plainly refused claims nothing found later", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    for (const reason of [
+      "store_busy",
+      "store_rejected",
+      CREATE_ACCESS_REFUSED,
+      "sku_already_in_store",
+    ]) {
+      db.lines = [toAdd("A", { sendStatus: "failed" })];
+      db.logs = [attempt("log1", "A", { status: "failed", reason })];
+      const calls = liveStore([inStore(1, "A", { is_visible: false, availability: "disabled" })]);
+      const result = await createSupplierProductsBatch(batch);
+      expect(result, reason).toMatchObject({ alreadyThere: 0, refused: 1 });
+      expect(posts(calls)).toHaveLength(0);
+      expect(db.logs[0]).toMatchObject({ status: "failed", bigcommerceProductId: null });
+      expect(lineOf("A").sendNote).toBe("sku_already_in_store");
     }
   });
 
@@ -1455,6 +1594,28 @@ describe("a store that says no, or cannot be read", () => {
     expect(products).toHaveLength(1);
     expect(db.logs[0]).toMatchObject({ status: "failed", reason: "store_rejected" });
     expect(lineOf("A").sendNote).toBe("store_rejected");
+  });
+
+  it("a store that refuses access stops the batch at once and says so", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    for (const status of [401, 403]) {
+      db.lines = [toAdd("A"), toAdd("B")];
+      db.logs = [];
+      const calls = liveStore([], {
+        onWrite: () => jsonResponse({ status, title: "You don't have a required scope" }, status),
+      });
+      const result = await createSupplierProductsBatch(batch);
+      expect(result).toMatchObject({ attempted: 1, created: 0, failed: 1, stopKind: "store" });
+      expect(result.stopped).toMatch(/may not be allowed to create products/);
+      expect(posts(calls)).toHaveLength(1);
+      expect(db.logs[0]).toMatchObject({
+        status: "failed",
+        reason: CREATE_ACCESS_REFUSED,
+        responseStatus: String(status),
+      });
+      expect(lineOf("A")).toMatchObject({ sendStatus: "failed", sendNote: CREATE_ACCESS_REFUSED });
+      expect(lineOf("B").sendStatus).toBeNull();
+    }
   });
 
   it("a busy store stops the batch; the line it was on keeps its place or is tried again", async () => {
@@ -1744,7 +1905,19 @@ describe("the create path stays narrow", () => {
     );
     // Nothing in the repository turns it on: no seed, script or migration names the key.
     const key = '"pricing.supplier_product_create"';
-    const mentions = [...walk("src"), ...walk("scripts"), ...walk("prisma")].filter((file) =>
+    // Every file under prisma is read, the migrations' SQL included, with or without quotes.
+    const everyFile = (dir: string): string[] =>
+      readdirSync(join(ROOT, dir)).flatMap((entry) =>
+        statSync(join(ROOT, `${dir}/${entry}`)).isDirectory()
+          ? everyFile(`${dir}/${entry}`)
+          : [`${dir}/${entry}`],
+      );
+    const prismaFiles = everyFile("prisma");
+    expect(prismaFiles.some((file) => file.endsWith("migration.sql"))).toBe(true);
+    for (const file of prismaFiles) {
+      expect(read(file), file).not.toContain("pricing.supplier_product_create");
+    }
+    const mentions = [...walk("src"), ...walk("scripts")].filter((file) =>
       read(file).includes(key),
     );
     expect(mentions.filter((file) => !/\.test\.tsx?$/.test(file))).toEqual([

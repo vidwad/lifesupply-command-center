@@ -54,8 +54,11 @@ import {
 } from "./create-read";
 import {
   buildDraft,
+  attemptMayHaveLanded,
   confirmedHidden,
+  CREATE_ACCESS_REFUSED,
   CREATE_LANDED_REASON,
+  CREATE_MAYBE_OURS,
   CREATE_NOT_CONFIRMED_HIDDEN,
   CREATE_NOT_LANDED_REASON,
   CREATE_PERMISSION,
@@ -63,6 +66,7 @@ import {
   CREATE_TIME_BUDGET_MS,
   CREATE_UNKNOWN_REASON,
   isOurDraft,
+  mayBeOurDraft,
   MAX_CONSECUTIVE_CREATE_FAILURES,
   MAX_CREATE_BATCH,
 } from "./rules";
@@ -254,6 +258,7 @@ async function lookForSku(
 ): Promise<
   | { found: "none" }
   | { found: "ours"; productId: string }
+  | { found: "perhaps"; productId: string }
   | { found: "theirs" }
   | { found: "unreadable"; status: number | "network" | "shape" }
 > {
@@ -264,8 +269,9 @@ async function lookForSku(
   if (asked == null || productIds.length !== 1) return { found: "theirs" };
   const read = await readDraftListing({ credentials, productId: productIds[0]! });
   if (!read.ok) return { found: "unreadable", status: read.status };
-  return isOurDraft(read.listing, asked)
-    ? { found: "ours", productId: read.listing.id }
+  if (isOurDraft(read.listing, asked)) return { found: "ours", productId: read.listing.id };
+  return mayBeOurDraft(read.listing, asked)
+    ? { found: "perhaps", productId: read.listing.id }
     : { found: "theirs" };
 }
 
@@ -351,14 +357,39 @@ export async function createSupplierProductsBatch(
         result.alreadyThere += 1;
       };
 
-      // The latest attempt on this line, whatever came of it: a product the
-      // store now holds under the SKU is ours only if it is what that
-      // attempt asked for.
-      const latest = await prisma.supplierProductCreateLog.findFirst({
+      // A product the store was not clearly heard to create stays on the
+      // line, queued, with the store's id for a person to look at.
+      const perhaps = async (logId: string, productId: string, extra: object = {}) => {
+        await prisma.supplierProductCreateLog.update({
+          where: { id: logId },
+          data: {
+            status: "queued",
+            reason: CREATE_MAYBE_OURS,
+            bigcommerceProductId: productId,
+            ...extra,
+          },
+        });
+        await mark("queued", CREATE_MAYBE_OURS);
+        result.failed += 1;
+      };
+
+      // The latest attempt on this line, if it could have reached the store
+      // without this side knowing: a product the store now holds under the
+      // SKU is ours only if it is what that attempt asked for. An attempt
+      // the store plainly refused claims nothing.
+      const last = await prisma.supplierProductCreateLog.findFirst({
         where: { supplierPriceUpdateItemId: line.id },
         orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        select: { id: true, sku: true, name: true, binPickingNumber: true },
+        select: {
+          id: true,
+          sku: true,
+          name: true,
+          binPickingNumber: true,
+          status: true,
+          reason: true,
+        },
       });
+      const latest = last != null && attemptMayHaveLanded(last) ? last : null;
 
       // The store is asked before anything else: its answer, not the
       // Command Center's copy of the catalogue, says whether the SKU is free.
@@ -395,6 +426,17 @@ export async function createSupplierProductsBatch(
           data: { status: "failed", reason: CREATE_NOT_LANDED_REASON, completedAt: new Date() },
         });
         await landed(latest.id, looked.productId);
+        continue;
+      }
+      if (looked.found === "perhaps" && latest) {
+        // A hidden draft with our marker, under another name. Neither
+        // claimed nor disowned: other open attempts created nothing, and
+        // this one keeps the store's id for a person.
+        await prisma.supplierProductCreateLog.updateMany({
+          where: { supplierPriceUpdateItemId: line.id, status: "queued", id: { not: latest.id } },
+          data: { status: "failed", reason: CREATE_NOT_LANDED_REASON, completedAt: new Date() },
+        });
+        await perhaps(latest.id, looked.productId);
         continue;
       }
       if (looked.found !== "none") {
@@ -499,6 +541,26 @@ export async function createSupplierProductsBatch(
         );
         break;
       }
+      if (!wrote.ok && (wrote.status === 401 || wrote.status === 403)) {
+        // Refused outright: nothing was created, and nothing will be until
+        // the store's API account is allowed to create products.
+        await prisma.supplierProductCreateLog.update({
+          where: { id: log.id },
+          data: {
+            status: "failed",
+            reason: CREATE_ACCESS_REFUSED,
+            completedAt: new Date(),
+            ...answered,
+          },
+        });
+        await mark("failed", CREATE_ACCESS_REFUSED);
+        result.failed += 1;
+        stop(
+          "store",
+          "The store refused the request: its API account may not be allowed to create products. Nothing was created and nothing further was tried.",
+        );
+        break;
+      }
       if (!wrote.ok && (rejected(wrote.status) || wrote.status === "shape")) {
         // The store said no and created nothing. One case is ours all the
         // same: a conflict because an earlier attempt, judged lost, had
@@ -518,6 +580,26 @@ export async function createSupplierProductsBatch(
             await landed(log.id, again.productId);
             rejections = 0;
             continue;
+          }
+          if (again.found === "perhaps") {
+            await perhaps(log.id, again.productId, answered);
+            continue;
+          }
+          if (again.found === "unreadable") {
+            // The conflict may be our own earlier product, and the store
+            // could not be asked. Not refused: the line stays unsettled and
+            // the next press asks again.
+            await prisma.supplierProductCreateLog.update({
+              where: { id: log.id },
+              data: { reason: CREATE_UNKNOWN_REASON, ...answered },
+            });
+            await mark("queued", CREATE_UNKNOWN_REASON);
+            result.failed += 1;
+            stop(
+              "unclear",
+              "The store reported a conflict for one product and could not then be read, so it is not known whether an earlier attempt created it. Wait a few minutes; the next press asks the store about that SKU first.",
+            );
+            break;
           }
         }
         await prisma.supplierProductCreateLog.update({

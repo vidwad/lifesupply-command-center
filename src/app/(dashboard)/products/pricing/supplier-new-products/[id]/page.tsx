@@ -300,7 +300,7 @@ export default async function SupplierProductCreatePage({
               </thead>
               <tbody>
                 {logs.map((log) => {
-                  const said = log.status === "failed" ? storeMessage(log.responseBody) : "";
+                  const said = log.status !== "sent" ? storeMessage(log.responseBody) : "";
                   return (
                     <tr key={log.id} className="border-t align-top">
                       <td className="whitespace-nowrap py-1 pr-4 text-xs">

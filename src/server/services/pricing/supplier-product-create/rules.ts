@@ -53,6 +53,15 @@ export const CREATE_UNKNOWN_REASON = "outcome_not_known";
 export const CREATE_NOT_LANDED_REASON = "did_not_land";
 /** On an attempt found, by reading the store, to have created its product. */
 export const CREATE_LANDED_REASON = "found_to_have_landed";
+/**
+ * On an attempt whose outcome is not known, when the store holds under the
+ * SKU a hidden draft with our marker whose name is not the one asked for.
+ * It may be the attempt's product with its name altered; it is not claimed
+ * and not disowned. A person looks at it.
+ */
+export const CREATE_MAYBE_OURS = "draft_may_be_ours";
+/** The store refused the request outright: the key may not create products. */
+export const CREATE_ACCESS_REFUSED = "store_refused_access";
 /** The store said it created the product and did not confirm it is hidden. */
 export const CREATE_NOT_CONFIRMED_HIDDEN = "created_not_confirmed_hidden";
 
@@ -120,6 +129,49 @@ export function buildDraft(
 const same = (a: string | null | undefined, b: string | null | undefined): boolean =>
   !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 
+/** Names compared as a person reads them: runs of spaces count as one. */
+const sameName = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  same((a ?? "").replace(/\s+/g, " "), (b ?? "").replace(/\s+/g, " "));
+
+type StoreDraft = {
+  sku: string | null;
+  name: string | null;
+  isVisible: boolean | null;
+  availability: string | null;
+  binPickingNumber: string | null;
+};
+
+/**
+ * Whether a product under the SKU has everything of an attempt of ours but,
+ * perhaps, the name: the same SKU and supplier marker, hidden and not
+ * purchasable. With the name as asked it is ours; with another name it may
+ * still be, if the store or a person altered the name since.
+ */
+export function mayBeOurDraft(
+  listing: StoreDraft,
+  asked: { sku: string; binPickingNumber: string },
+): boolean {
+  return (
+    same(listing.sku, asked.sku) &&
+    same(listing.binPickingNumber, asked.binPickingNumber) &&
+    listing.isVisible === false &&
+    listing.availability === "disabled"
+  );
+}
+
+/**
+ * Whether an attempt could have reached the store and created its product
+ * without this side knowing: one still open, or one judged not to have
+ * landed. An attempt the store plainly refused created nothing, and a
+ * product found later under its SKU is not taken for it.
+ */
+export function attemptMayHaveLanded(attempt: { status: string; reason: string | null }): boolean {
+  return (
+    attempt.status === "queued" ||
+    (attempt.status === "failed" && attempt.reason === CREATE_NOT_LANDED_REASON)
+  );
+}
+
 /**
  * Whether a product the store holds under a SKU is the one an attempt of
  * ours asked for: the same SKU, name and supplier marker, hidden and not
@@ -127,22 +179,10 @@ const same = (a: string | null | undefined, b: string | null | undefined): boole
  * is never taken for ours or written to.
  */
 export function isOurDraft(
-  listing: {
-    sku: string | null;
-    name: string | null;
-    isVisible: boolean | null;
-    availability: string | null;
-    binPickingNumber: string | null;
-  },
+  listing: StoreDraft,
   asked: { sku: string; name: string; binPickingNumber: string },
 ): boolean {
-  return (
-    same(listing.sku, asked.sku) &&
-    same(listing.name, asked.name) &&
-    same(listing.binPickingNumber, asked.binPickingNumber) &&
-    listing.isVisible === false &&
-    listing.availability === "disabled"
-  );
+  return mayBeOurDraft(listing, asked) && sameName(listing.name, asked.name);
 }
 
 /** A created product is one the store says is hidden and cannot be bought. */
@@ -232,6 +272,10 @@ export const CREATE_NOTE_LABELS: Record<string, string> = {
     "The store did not answer clearly; the SKU is looked for again next time",
   [CREATE_NOT_LANDED_REASON]: "An earlier attempt was read again and had created nothing",
   [CREATE_LANDED_REASON]: "An earlier attempt was read again and had created the product",
+  [CREATE_MAYBE_OURS]:
+    "A hidden draft with this SKU and marker is in the store under another name; it may be this attempt's. Look at the store id below in BigCommerce",
+  [CREATE_ACCESS_REFUSED]:
+    "The store refused the request: its API account may not be allowed to create products",
   [CREATE_NOT_CONFIRMED_HIDDEN]:
     "Created, but the store did not confirm it is hidden and not purchasable: look at it in BigCommerce",
 };
