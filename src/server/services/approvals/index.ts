@@ -18,6 +18,7 @@ const APPROVE_PERMISSION_BY_TYPE: Record<string, PermissionKey | null> = {
   external_update: PERMISSIONS.ORDERS_APPROVE_EXTERNAL_UPDATE,
   // Sending a supplier price update's prices to a store (docs/46 §5.1).
   supplier_price_send: PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS,
+  supplier_listing_archive: PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS,
   investor_material: PERMISSIONS.INVESTORS_APPROVE_MATERIALS,
   forecast: PERMISSIONS.FINANCIALS_APPROVE,
 };
@@ -29,6 +30,7 @@ export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   supplier_order: "Supplier order",
   external_update: "External update",
   supplier_price_send: "Supplier prices to a store",
+  supplier_listing_archive: "Hide a supplier's off-list listings",
   investor_material: "Investor material",
   forecast: "Forecast scenario",
 };

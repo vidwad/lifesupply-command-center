@@ -1,7 +1,7 @@
 # 46 — Supplier Price Update
 
 **Opened:** December 17, 2026 (UTC), at the product owner's instruction.
-**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2, first part, built behind a switch that is off and must stay off until the open items in §5.1 are closed (sending approved regular prices to a store, with rollback). Archiving off-list listings and creating new products in a store are not built. While `pricing.supplier_price_writes` is off, no part of this feature changes anything in a store.
+**Status:** Stage 1 built (upload, match, propose, review, approve). The full-catalogue stage built (§7: new products, listings no longer on the list, the heavy-item fee, bulk decisions). Stage 2, first part, built behind a switch that is off and must stay off until the open items in §5.1 are closed (sending approved regular prices to a store, with rollback). Stage 2, second part, built behind a switch of its own that is off (§5.4: hiding listings the supplier no longer lists, with put-back). Creating new products in a store is not built. While `pricing.supplier_price_writes` and `pricing.supplier_listing_archive` are off, no part of this feature changes anything in a store.
 
 ## 1. What the owner asked for
 
@@ -113,7 +113,7 @@ The owner asked for stage 2 on December 17, 2026 and decided the open points:
 - **Sale prices:** a listing that is on sale in the store is skipped, not written. It stays on the send page for a person. "On sale" here means a sale price on the listing or its product: price lists, customer-group prices and promotions are not read, which matters most for LifeSupply.ca.
 - **Variants:** a variant with its own SKU gets its own price. A product without options is written on the product.
 - **New products:** to be created as hidden drafts from the whole sheet line. Not built yet.
-- **Archive:** hide and make not purchasable, keeping the record. Not built yet.
+- **Archive:** hide and make not purchasable, keeping the record. Built, behind its own switch (§5.4).
 - **Cost in the store:** not written. The owner's rule is that an existing listing gets its price and nothing else (§7.6.1).
 
 What is built:
@@ -220,6 +220,45 @@ Review. The first independent review of the run (PR #363) cleared its merge with
 The second review cleared the merge with no blocking finding and listed smaller items, answered in a follow-up: a price the store was too busy to take back (429) was marked as tried, so a run could end as completed with it not put back (it now keeps its place, and a completed run says what is left); two starts forced to interleave could both begin (the take-up check in item 9); a run the worker could not be told of stayed queued for five minutes and blocked another (the row is now closed and the person told nothing began, or, if the worker had taken the run up all the same, told to look at the runs); and the wording of items 8, 9 and 10 and of the paragraph below said more than the code does. Known and left: a run whose worker died shows as stalled and has no Stop button, since there is nothing to stop; and the page reloads its counts every ten seconds while a run is going.
 
 Not verified: no run has reached a real store. The worker function itself was not executed against the job system: its body is one call to `executeSupplierPriceRun`, which the tests drive directly with a mocked store and database. What the job system does with an invocation when the worker restarts, and whether a ninety-minute invocation behaves as its documentation says, cannot be watched with the write flags off, because a run refuses to start without them: the first observation is the first small run itself. The ten-line trial by hand (§5.2) comes before any run, and the first run should be small: an update of a few hundred lines, watched.
+
+### 5.4 Stage 2, second part: hiding listings the supplier no longer lists (built, switched off)
+
+Owner decision, December 17, 2026: a listing the supplier no longer lists, once a person has marked it "to archive" and the update is approved, is hidden from shoppers and made not purchasable. The record is kept. Nothing is deleted, in the store or here.
+
+What "hidden" is in the store, checked against BigCommerce's own reference for updating a product (December 28, 2026): `is_visible: false` hides the listing, and `availability: "disabled"` stops it being bought. BigCommerce describes "disabled" as listed but not purchasable, so both are set. The reference says nothing about a hidden product's address changing; that is not verified here.
+
+| Piece | Where |
+|---|---|
+| The store writer: two fields, by PUT, and nothing else | `src/server/integrations/bigcommerce/listing-visibility-write.ts` |
+| The rules (pure) | `src/server/services/pricing/supplier-listing-archive/rules.ts` |
+| Hiding a batch, putting a batch back | `.../supplier-listing-archive/archive.ts` |
+| Counts and lists for the page (reads only) | `.../supplier-listing-archive/archive-read.ts` |
+| The approval | `.../supplier-listing-archive/approval.ts` |
+| The page | Products, Pricing, Supplier price updates, the reviewed update, "Hide off-list listings" |
+| The record of every attempt | `supplier_listing_archive_logs` |
+
+The controls:
+
+1. **Its own switch.** `pricing.supplier_listing_archive`, off by default, in the kill-switch set and reported by the health check. It is the owner's. The switch for sending prices is a different one: turning that on hides nothing, and turning this on sends no price. `pricing.intelligence` and `external.writebacks` must also be on.
+2. **The permission to write to the store** (`pricing.writeback_bigcommerce`), checked by the action and again by the service.
+3. **Its own Approval row**, type `supplier_listing_archive`, asked for on the page while the switch is on and decided on the Approvals page by a person who may approve pricing. The approval to send prices does not cover it. As for prices, the update's approver may give it. Putting listings back needs none.
+4. **Only lines a person marked.** A batch takes the update's "no longer on the list" lines that are ready, which is to say marked "to archive" before the update was approved. A line still waiting, kept, or of another kind is never taken.
+5. **Each listing is read first.** Its SKU in the store must be the one reviewed. A listing the store already shows as hidden and not purchasable is skipped and no record is written for it, so a later put-back cannot unhide what someone else hid.
+6. **Whole products only.** A line that is one option of a product with several is refused and left for a person: hiding works on the product, and its other options may still be the supplier's. Where the store's answer does not say whether the product has options, nothing is guessed.
+7. **The record before the request.** A row holding how the store showed the listing (shown or not, and its availability) is written before the request goes out.
+8. **Read again before every write**: the three flags, the update's status and the lease. The kill switch or a cancellation stops a batch before its next write.
+9. **An unclear answer is settled by reading.** The row stays open, the batch stops, and the next press reads that listing before anything else: hidden means the attempt landed and is marked so; not hidden means it did not, and it is tried again. A write that lands after it was judged lost is recognised the next time the line is read.
+10. **Putting back** sets the two fields to what the row recorded, only while the store still shows the listing exactly as this feature left it. A listing someone has changed since is left as it is, with the reason. It works for a cancelled update too.
+11. **A person presses each batch**, of ten or fifty. There is no background run for this and no schedule; a test fails if a worker function or a script names the service. A batch shares the update's lease with the price send, so the two never work one update at once, and it is refused while a background price run is going.
+
+Not done, and to be weighed before the switch is turned on:
+
+- **No request from this code has reached a real store.** Whether BigCommerce accepts an update that carries these two fields alone, and repeats them in its answer, is unproven. Both fail closed: nothing is written, or the row stays open and the batch stops.
+- **Stock and sales are not read again.** The decision to archive was made by a person looking at stock and ninety-day sales from the day the sheet was loaded. A listing that has sold since is still hidden. Until that is built, archive soon after approval, or look at the "has stock or recent sales" lines again first.
+- **Options are left for a person** (control 6), by hand in BigCommerce.
+- **The local copy is not changed.** The Command Center's product row keeps its old visibility until the next product sync reads the store.
+- **No operator rules for a first trial are written yet.** As for prices, a first trial should be a handful of listings on one store, checked by eye in BigCommerce, then put back.
+- It has had no independent review beyond the one that cleared its merge.
 
 ### 5.2 Operator rules for the first trial
 
@@ -360,7 +399,7 @@ Nothing here reaches a store or the product tables: the details sit on the draft
 Stage 2 (§5) now has three parts, each a store write that does not exist today and each the owner's to switch on:
 
 1. **Prices:** set the regular price on approved price lines, and nothing else on the listing: not its name, description, category, barcode, images, stock or sale price (§7.6.1).
-2. **Archive:** hide approved off-list listings and stop them being bought. Never delete; keep the address.
+2. **Archive:** hide approved off-list listings and stop them being bought. Never delete; keep the address. Built, switched off (§5.4).
 3. **New products:** create approved new products as hidden drafts through Product Studio, from the whole sheet line kept on the draft (§7.6.1), with content and images, published only on approval.
 
 ### 7.9 Verification record for this stage

@@ -233,6 +233,15 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                 </Link>
               </Button>
             ) : null}
+            {byKind.not_on_list.ready > 0 &&
+            (update.status === "approved" ||
+              (update.status === "cancelled" && update.approvedAt != null)) ? (
+              <Button asChild variant="outline">
+                <Link href={`/products/pricing/supplier-archives/${update.id}`}>
+                  {update.status === "approved" ? "Hide off-list listings" : "Listings hidden"}
+                </Link>
+              </Button>
+            ) : null}
             {canExport ? (
               <Button asChild variant="outline">
                 <a href={`/api/exports/pricing/supplier-updates/${update.id}`}>
