@@ -128,10 +128,11 @@ describe("the sidebar groups every destination and the header names the open one
     // Among the items the reader can see, not all of them.
     expect(sidebar).toContain("groups.flatMap((group) => group.items)");
     // A chosen item is lit before the address changes, and only until it does.
-    expect(sidebar).toContain("chosen && chosen.from === pathname");
-    expect(sidebar).toContain("if (seenPathname !== pathname) {");
+    expect(sidebar).toContain("chosen && chosen.from === address");
+    expect(sidebar).toContain("const address = `${pathname}?${useSearchParams().toString()}`;");
+    expect(sidebar).toContain("if (seenAddress !== address) {");
     expect(sidebar).toContain("setChosen(null);");
-    expect(sidebar).toContain("onChoose={() => setChosen({ href: item.href, from: pathname })}");
+    expect(sidebar).toContain("onChoose={() => setChosen({ href: item.href, from: address })}");
     expect(sidebar).not.toContain("isNavItemActive");
   });
 

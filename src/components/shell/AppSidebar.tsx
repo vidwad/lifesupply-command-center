@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import {
@@ -65,13 +65,17 @@ export function AppSidebar({ permissions, divisions, periods, counts }: Props) {
   const [chosen, setChosen] = useState<{ href: string; from: string } | null>(null);
   // A choice ends when the address moves, wherever to: left in place, coming
   // back to the page it was made on (the browser's Back) would light it again.
-  const [seenPathname, setSeenPathname] = useState(pathname);
-  if (seenPathname !== pathname) {
-    setSeenPathname(pathname);
+  // The query counts as a move: a filter or page link clicked on the old
+  // screen while the chosen one is still loading replaces that navigation,
+  // and the choice must go with it.
+  const address = `${pathname}?${useSearchParams().toString()}`;
+  const [seenAddress, setSeenAddress] = useState(address);
+  if (seenAddress !== address) {
+    setSeenAddress(address);
     setChosen(null);
   }
   const activeHref =
-    chosen && chosen.from === pathname
+    chosen && chosen.from === address
       ? chosen.href
       : activeNavItem(
           pathname,
@@ -107,7 +111,7 @@ export function AppSidebar({ permissions, divisions, periods, counts }: Props) {
                     key={item.href}
                     item={item}
                     active={item.href === activeHref}
-                    onChoose={() => setChosen({ href: item.href, from: pathname })}
+                    onChoose={() => setChosen({ href: item.href, from: address })}
                     badge={BADGES[item.href]?.(counts) ?? 0}
                   />
                 ))}
