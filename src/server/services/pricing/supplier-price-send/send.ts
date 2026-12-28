@@ -1045,8 +1045,10 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
       }
       // The batch stops; the row goes behind the others. The next batch
       // that reaches it reads the listing again, and if the old price did
-      // land it is marked put back then.
-      await setAside(ROLLBACK_RETRY_NOTE);
+      // land it is marked put back then. A store asking for fewer requests
+      // has said nothing about this listing: the row keeps its place, so
+      // that a run comes back to it instead of ending with it not put back.
+      if (!(!wrote.ok && wrote.status === 429)) await setAside(ROLLBACK_RETRY_NOTE);
       result.stopped = unknownOutcome(why)
         ? `The store did not answer clearly (${wrote.ok ? "it did not confirm the price" : wrote.message}), so it is not known whether that price was put back. Nothing further was put back; the next batch reads that listing again.`
         : `The store would not take a price (${wrote.ok ? "" : wrote.message}). Nothing further was put back.`;
