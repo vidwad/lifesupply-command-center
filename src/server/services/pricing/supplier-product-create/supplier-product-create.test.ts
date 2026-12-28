@@ -1727,6 +1727,10 @@ describe("approval to create", () => {
     expect(String(db.approvals[0]!.requestSummary)).toMatch(
       /creating 2 new products on Test Store .* hidden from shoppers and not purchasable/,
     );
+    // An approver is told what the request carries, the description included.
+    expect(String(db.approvals[0]!.requestSummary)).toContain(
+      "barcode and the supplier's own description, and no image, category or weight",
+    );
     expect(await approvedCreateApprovalId("u1")).toBeNull();
     expect(await getCreateApproval("u1")).toMatchObject({ status: "pending" });
     await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(

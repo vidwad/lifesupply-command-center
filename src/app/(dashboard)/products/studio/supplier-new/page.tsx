@@ -99,7 +99,7 @@ export default async function SupplierNewProductsPage({
             {formatNumber(list.ready)} need Product Studio
           </Badge>
           <Badge variant="outline" className="tabular-nums">
-            {formatNumber(list.inStudio)} in Product Studio
+            {formatNumber(list.inStudio)} already in Product Studio
           </Badge>
           <Badge variant="outline" className="tabular-nums">
             {formatNumber(list.waitingForSync)} waiting for the product sync
@@ -109,8 +109,8 @@ export default async function SupplierNewProductsPage({
         {list.rows.length === 0 ? (
           <EmptyState
             icon={PackagePlus}
-            title="Nothing created yet"
-            description={`No product has been created on ${store.name} from a supplier's sheet. Products marked to add in an approved supplier price update appear here once they are created.`}
+            title="Nothing waiting for Product Studio"
+            description={`No product created on ${store.name} from a supplier's sheet is waiting for a Studio project. Products marked to add in an approved supplier price update appear here once they are created.`}
           />
         ) : (
           <Card>
@@ -120,7 +120,7 @@ export default async function SupplierNewProductsPage({
                 Tick products and open them in Product Studio, at most {MAX_BATCH_SIZE} at a time. A
                 product can be ticked once a product sync has read it from the store.
                 {list.truncated
-                  ? ` Showing the newest ${formatNumber(SUPPLIER_NEW_PRODUCT_LIMIT)}.`
+                  ? ` Showing the newest ${formatNumber(SUPPLIER_NEW_PRODUCT_LIMIT)} that still need it.`
                   : ""}
               </CardDescription>
             </CardHeader>
@@ -145,7 +145,7 @@ export default async function SupplierNewProductsPage({
                   {list.rows.map((row) => (
                     <TR key={`${row.supplierPriceUpdateId}:${row.sku}`}>
                       <TD className="relative">
-                        {row.productId && !row.studioProjectId ? (
+                        {row.productId ? (
                           <input
                             type="checkbox"
                             name="productId"
@@ -173,14 +173,7 @@ export default async function SupplierNewProductsPage({
                         {row.createdAt ? formatDate(row.createdAt) : "not recorded"}
                       </TD>
                       <TD className="whitespace-nowrap">
-                        {row.studioProjectId ? (
-                          <Link
-                            href={`/products/studio/${row.studioProjectId}`}
-                            className="hover:underline"
-                          >
-                            {(row.studioStatus ?? "project").replaceAll("_", " ")}
-                          </Link>
-                        ) : row.productId ? (
+                        {row.productId ? (
                           <Badge variant="warning">needs Product Studio</Badge>
                         ) : (
                           <span className="text-muted-foreground">

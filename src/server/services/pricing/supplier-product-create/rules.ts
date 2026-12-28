@@ -80,8 +80,9 @@ export type CreateLine = {
  * The description a new product is created with (owner decision,
  * 2026-12-28): the supplier's description of the item, which is also its
  * name on a sheet with one descriptive column, and the manufacturer the
- * sheet names. The supplier's words only; Product Studio writes the listing
- * a shopper reads before the product is shown.
+ * sheet names, under the one label written here ("Manufacturer:"). Otherwise
+ * the supplier's words only; Product Studio writes the listing a shopper
+ * reads before the product is shown.
  */
 export function sheetDescriptionLines(name: string, manufacturer: string | null): string[] {
   const maker = (manufacturer ?? "").replace(/\s+/g, " ").trim();

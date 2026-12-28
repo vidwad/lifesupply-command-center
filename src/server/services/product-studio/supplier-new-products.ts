@@ -13,11 +13,15 @@
  * A created product is known to the Command Center only once a product sync
  * has read it from the store; until then it is listed as waiting for the
  * sync and cannot be ticked. A product the store no longer lists (retired,
- * docs/27 §5.5.1) is left out.
+ * docs/27 §5.5.1) is left out, and so is one that already has a live Studio
+ * project: those are counted, not listed, so the list drains as projects
+ * are opened however many products have been created.
  */
+import { Prisma } from "@prisma/client";
+
 import { prisma } from "@/server/db/client";
 
-/** Created products read per store; the newest first. */
+/** Products still needing Studio that are listed per store; the newest first. */
 export const SUPPLIER_NEW_PRODUCT_LIMIT = 500;
 
 export type SupplierNewProductRow = {
@@ -27,9 +31,6 @@ export type SupplierNewProductRow = {
   supplierPriceUpdateId: string;
   /** The Command Center's product, once a sync has read it; null before. */
   productId: string | null;
-  /** The product's live Studio project, when it has one. */
-  studioProjectId: string | null;
-  studioStatus: string | null;
 };
 
 export type SupplierNewProducts = {
@@ -38,97 +39,94 @@ export type SupplierNewProducts = {
   ready: number;
   /** Created in the store and not yet read by a product sync. */
   waitingForSync: number;
-  /** Already in Product Studio. */
+  /** Already in Product Studio: counted, not listed. */
   inStudio: number;
-  /** True when the store has more created products than are read here. */
+  /** True when more products need Studio than are listed here. */
   truncated: boolean;
 };
 
-type CreatedLog = {
-  bigcommerceProductId: string | null;
+export type PendingRow = {
+  bigcommerceProductId: string;
   sku: string;
   name: string;
   completedAt: Date | null;
   supplierPriceUpdateId: string;
+  productId: string | null;
 };
 
-type SyncedProduct = {
-  id: string;
-  sourceId: string | null;
-  deletedAt: Date | null;
-  studioProjects: { id: string; status: string }[];
-};
-
-/** Pure: the list, from the created-product record and the synced catalogue. */
+/** Pure: the list, from the created products that have no live Studio project. */
 export function buildSupplierNewProducts(
-  logs: readonly CreatedLog[],
-  products: readonly SyncedProduct[],
-  truncated = false,
+  pending: readonly PendingRow[],
+  inStudio: number,
+  limit: number = SUPPLIER_NEW_PRODUCT_LIMIT,
 ): SupplierNewProducts {
-  const bySourceId = new Map<string, SyncedProduct>();
-  for (const product of products) {
-    if (product.sourceId) bySourceId.set(product.sourceId, product);
-  }
   const seen = new Set<string>();
   const rows: SupplierNewProductRow[] = [];
-  for (const log of logs) {
-    const storeProductId = log.bigcommerceProductId;
-    if (!storeProductId || seen.has(storeProductId)) continue;
-    seen.add(storeProductId);
-    const product = bySourceId.get(storeProductId) ?? null;
-    // The store no longer lists it: nothing to enhance.
-    if (product?.deletedAt) continue;
-    const project = product?.studioProjects[0] ?? null;
+  for (const row of pending) {
+    // The record can name a product twice; it is one product.
+    if (seen.has(row.bigcommerceProductId)) continue;
+    seen.add(row.bigcommerceProductId);
     rows.push({
-      sku: log.sku,
-      name: log.name,
-      createdAt: log.completedAt,
-      supplierPriceUpdateId: log.supplierPriceUpdateId,
-      productId: product?.id ?? null,
-      studioProjectId: project?.id ?? null,
-      studioStatus: project?.status ?? null,
+      sku: row.sku,
+      name: row.name,
+      createdAt: row.completedAt,
+      supplierPriceUpdateId: row.supplierPriceUpdateId,
+      productId: row.productId,
     });
   }
+  const kept = rows.slice(0, limit);
   return {
-    rows,
-    ready: rows.filter((row) => row.productId && !row.studioProjectId).length,
-    waitingForSync: rows.filter((row) => !row.productId).length,
-    inStudio: rows.filter((row) => row.studioProjectId).length,
-    truncated,
+    rows: kept,
+    ready: kept.filter((row) => row.productId).length,
+    waitingForSync: kept.filter((row) => !row.productId).length,
+    inStudio,
+    truncated: rows.length > limit,
   };
 }
 
+/** A Studio project that counts as the product being in Studio. */
+const LIVE_PROJECT = Prisma.sql`s."status" NOT IN ('failed', 'archived')`;
+
 export async function listSupplierNewProducts(storeId: string): Promise<SupplierNewProducts> {
-  const logs = await prisma.supplierProductCreateLog.findMany({
-    where: { storeId, status: "sent", bigcommerceProductId: { not: null } },
-    select: {
-      bigcommerceProductId: true,
-      sku: true,
-      name: true,
-      completedAt: true,
-      supplierPriceUpdateId: true,
-    },
-    orderBy: { createdAt: "desc" },
-    take: SUPPLIER_NEW_PRODUCT_LIMIT + 1,
-  });
-  const truncated = logs.length > SUPPLIER_NEW_PRODUCT_LIMIT;
-  const kept = logs.slice(0, SUPPLIER_NEW_PRODUCT_LIMIT);
-  if (kept.length === 0) return buildSupplierNewProducts([], [], false);
-  const sourceIds = [...new Set(kept.map((log) => log.bigcommerceProductId!))];
-  // Keyed by store (DAT-01j): a BigCommerce id repeats across stores.
-  const products = await prisma.product.findMany({
-    where: { storeId, sourceSystem: "bigcommerce", sourceId: { in: sourceIds } },
-    select: {
-      id: true,
-      sourceId: true,
-      deletedAt: true,
-      studioProjects: {
-        where: { status: { notIn: ["failed", "archived"] } },
-        select: { id: true, status: true },
-        orderBy: { createdAt: "desc" },
-        take: 1,
-      },
-    },
-  });
-  return buildSupplierNewProducts(kept, products, truncated);
+  // Keyed by store (DAT-01j): a BigCommerce id repeats across stores, so the
+  // catalogue row is matched on the log's own store. Retired products and
+  // products with a live project are left out before the limit applies.
+  const pending = await prisma.$queryRaw<PendingRow[]>(Prisma.sql`
+    SELECT l."bigcommerceProductId", l."sku", l."name", l."completedAt",
+           l."supplierPriceUpdateId", p."id" AS "productId"
+    FROM "supplier_product_create_logs" l
+    LEFT JOIN "products" p
+      ON p."storeId" = l."storeId"
+     AND p."sourceSystem" = 'bigcommerce'
+     AND p."sourceId" = l."bigcommerceProductId"
+    WHERE l."storeId" = ${storeId}
+      AND l."status" = 'sent'
+      AND l."bigcommerceProductId" IS NOT NULL
+      AND (
+        p."id" IS NULL
+        OR (
+          p."deletedAt" IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM "product_studio_projects" s
+            WHERE s."productId" = p."id" AND ${LIVE_PROJECT}
+          )
+        )
+      )
+    ORDER BY l."createdAt" DESC
+    LIMIT ${SUPPLIER_NEW_PRODUCT_LIMIT * 2 + 1}`);
+  const counted = await prisma.$queryRaw<{ n: bigint }[]>(Prisma.sql`
+    SELECT count(DISTINCT p."id") AS n
+    FROM "supplier_product_create_logs" l
+    JOIN "products" p
+      ON p."storeId" = l."storeId"
+     AND p."sourceSystem" = 'bigcommerce'
+     AND p."sourceId" = l."bigcommerceProductId"
+    WHERE l."storeId" = ${storeId}
+      AND l."status" = 'sent'
+      AND p."deletedAt" IS NULL
+      AND EXISTS (
+        SELECT 1 FROM "product_studio_projects" s
+        WHERE s."productId" = p."id" AND ${LIVE_PROJECT}
+      )`);
+  return buildSupplierNewProducts(pending, Number(counted[0]?.n ?? 0));
 }

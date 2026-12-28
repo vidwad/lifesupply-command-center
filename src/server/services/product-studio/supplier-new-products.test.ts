@@ -10,62 +10,42 @@ import { describe, expect, it } from "vitest";
 
 import { buildSupplierNewProducts } from "./supplier-new-products";
 
-const log = (storeProductId: string | null, sku: string) => ({
+const pending = (storeProductId: string, sku: string, productId: string | null) => ({
   bigcommerceProductId: storeProductId,
   sku,
   name: `Product ${sku}`,
   completedAt: new Date("2026-12-28T12:00:00Z"),
   supplierPriceUpdateId: "u1",
+  productId,
 });
 
-const product = (
-  id: string,
-  sourceId: string,
-  overrides: Partial<{
-    deletedAt: Date | null;
-    studioProjects: { id: string; status: string }[];
-  }> = {},
-) => ({ id, sourceId, deletedAt: null, studioProjects: [], ...overrides });
-
 describe("products created from a supplier's sheet, for Product Studio", () => {
-  it("separates those ready to open, those in Studio and those not yet synced", () => {
+  it("separates those ready to open from those not yet synced, and counts those in Studio", () => {
     const list = buildSupplierNewProducts(
-      [log("501", "A"), log("502", "B"), log("503", "C")],
-      [
-        product("pA", "501"),
-        product("pB", "502", { studioProjects: [{ id: "proj1", status: "needs_review" }] }),
-      ],
+      [pending("501", "A", "pA"), pending("503", "C", null)],
+      7,
     );
     expect(list.rows).toEqual([
-      expect.objectContaining({ sku: "A", productId: "pA", studioProjectId: null }),
-      expect.objectContaining({
-        sku: "B",
-        productId: "pB",
-        studioProjectId: "proj1",
-        studioStatus: "needs_review",
-      }),
-      expect.objectContaining({ sku: "C", productId: null, studioProjectId: null }),
+      expect.objectContaining({ sku: "A", productId: "pA" }),
+      expect.objectContaining({ sku: "C", productId: null }),
     ]);
-    expect(list).toMatchObject({ ready: 1, inStudio: 1, waitingForSync: 1, truncated: false });
+    expect(list).toMatchObject({ ready: 1, inStudio: 7, waitingForSync: 1, truncated: false });
   });
 
-  it("leaves out a product the store no longer lists, and one with no store id", () => {
+  it("lists a product once when the record names it twice", () => {
     const list = buildSupplierNewProducts(
-      [log("501", "A"), log(null, "B")],
-      [product("pA", "501", { deletedAt: new Date() })],
-    );
-    expect(list.rows).toEqual([]);
-    expect(list).toMatchObject({ ready: 0, inStudio: 0, waitingForSync: 0 });
-  });
-
-  it("lists a product once when the record names it twice, newest first", () => {
-    const list = buildSupplierNewProducts(
-      [log("501", "A"), log("501", "A")],
-      [product("pA", "501")],
-      true,
+      [pending("501", "A", "pA"), pending("501", "A", "pA")],
+      0,
     );
     expect(list.rows).toHaveLength(1);
-    expect(list.truncated).toBe(true);
+    expect(list.truncated).toBe(false);
+  });
+
+  it("says so when more products need Studio than it lists", () => {
+    const many = Array.from({ length: 5 }, (_, i) => pending(String(600 + i), `S${i}`, `p${i}`));
+    const list = buildSupplierNewProducts(many, 0, 3);
+    expect(list.rows.map((row) => row.sku)).toEqual(["S0", "S1", "S2"]);
+    expect(list).toMatchObject({ ready: 3, truncated: true });
   });
 });
 
@@ -92,14 +72,12 @@ describe("the list only reads", () => {
     );
   });
 
-  it("the service reads a store's own rows: products are looked up by store", () => {
+  it("the service reads a store's own rows, and leaves out retired products and those in Studio", () => {
     const code = stripComments(read(SERVICE)).replace(/\s+/g, " ");
-    expect(code).toContain(
-      'where: { storeId, sourceSystem: "bigcommerce", sourceId: { in: sourceIds } }',
-    );
-    expect(code).toContain(
-      'where: { storeId, status: "sent", bigcommerceProductId: { not: null } }',
-    );
+    expect(code).toContain('ON p."storeId" = l."storeId" AND p."sourceSystem" = \'bigcommerce\'');
+    expect(code).toContain('WHERE l."storeId" = ${storeId} AND l."status" = \'sent\'');
+    expect(code).toContain('p."deletedAt" IS NULL AND NOT EXISTS');
+    expect(code).not.toMatch(/\$queryRawUnsafe|INSERT|UPDATE |DELETE /);
   });
 
   it("the page is behind Product Studio's permissions and offers creation only", () => {
