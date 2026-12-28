@@ -151,7 +151,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
   {
     name: "dashboard_snapshot",
     description:
-      "The executive dashboard: open-period financial KPIs against the prior period, order queue counts, active exceptions, top and low-margin products (90 days), recent campaigns and priority tasks. Redacted to the person's permissions.",
+      "The executive summary: store sales, orders and average order for the last thirty complete days against the thirty before (by day and by category), open-period financial KPIs against the prior period, order queue counts, active exceptions, top and low-margin products (90 days), recent campaigns and priority tasks. Redacted to the person's permissions.",
     permissions: [PERMISSIONS.AI_USE],
     parameters: { type: "object", properties: {}, additionalProperties: false },
     run: async (_args, ctx) => {

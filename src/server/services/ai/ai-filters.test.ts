@@ -23,7 +23,19 @@ function makeDashboard() {
       completedThisPeriod: 12,
       cancelledThisPeriod: 1,
     },
-    trend: [],
+    trend: [{ period: "2026-03", revenue: 800, grossProfit: 320, isCurrent: false }],
+    storeSales: {
+      windowDays: 30,
+      from: "2026-03-01",
+      to: "2026-03-30",
+      currency: "CAD",
+      otherCurrencies: ["USD"],
+      sales: { current: 9000, previous: 8000, deltaPct: 0.125 },
+      orders: { current: 90, previous: 80, deltaPct: 0.125 },
+      averageOrder: { current: 100, previous: 100, deltaPct: 0 },
+      daily: [{ date: "2026-03-01", sales: 300, orders: 3 }],
+      categoryMix: [{ name: "Wound Care", sales: 9000, share: 1 }],
+    },
     topProducts: [{ id: "p", name: "Walker", sku: "WK-1", revenue: 500, quantity: 5 }],
     lowMarginProducts: [{ id: "lm", name: "Cane", sku: "CN-1", revenue: 100, marginPct: 0.2 }],
     exceptions: [],
@@ -52,6 +64,9 @@ describe("filterDashboardForAi", () => {
     ]);
     expect(result.redactedSections).toEqual([]);
     expect(result.data.revenue.current).toBe(1000);
+    expect(result.data.storeSales.sales.current).toBe(9000);
+    expect(result.data.storeSales.daily).toHaveLength(1);
+    expect(result.data.trend).toHaveLength(1);
     expect(result.data.topProducts.length).toBe(1);
     expect(result.data.campaigns.length).toBe(1);
   });
@@ -66,6 +81,17 @@ describe("filterDashboardForAi", () => {
     expect(result.data.grossMargin.current).toBeNull();
     expect(result.data.cash.current).toBeNull();
     expect(result.data.workingCapital.current).toBeNull();
+    // Store sales and the period trend are dollar figures as well.
+    expect(result.data.storeSales).toMatchObject({
+      currency: null,
+      otherCurrencies: [],
+      sales: { current: 0, previous: 0, deltaPct: null },
+      orders: { current: 0, previous: 0, deltaPct: null },
+      averageOrder: { current: 0, previous: 0, deltaPct: null },
+      daily: [],
+      categoryMix: [],
+    });
+    expect(result.data.trend).toEqual([]);
     // Operations + period are not financial — must remain visible.
     expect(result.data.operations.openOrders).toBe(3);
     expect(result.data.period?.name).toBe("2026-04");

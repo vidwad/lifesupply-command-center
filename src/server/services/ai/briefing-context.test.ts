@@ -9,6 +9,18 @@ const reactivation = { candidateCount: 0, activeSegmentCount: 0, topSegmentName:
 
 function makeDashboard(seedNotice: string | null): DashboardData {
   return {
+    storeSales: {
+      windowDays: 30,
+      from: "2026-04-12",
+      to: "2026-05-11",
+      currency: null,
+      otherCurrencies: [],
+      sales: { current: 0, previous: 0, deltaPct: null },
+      orders: { current: 0, previous: 0, deltaPct: null },
+      averageOrder: { current: 0, previous: 0, deltaPct: null },
+      daily: [],
+      categoryMix: [],
+    },
     period: { id: "p1", name: "2026-05 MTD", status: "open" },
     previousPeriod: { id: "p0", name: "2026-04" },
     revenue: { current: 154_900, previous: 150_000, deltaPct: 0.03 },
