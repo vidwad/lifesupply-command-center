@@ -10,13 +10,15 @@
  * it, or a path that names a product.
  *
  * What a new product carries is fixed here (docs/46 §5.5): its name, SKU,
- * regular price, the supplier's marker, and the supplier's cost and barcode
- * when the sheet gave them. It is always created hidden and not purchasable,
- * as a physical product with no weight, no category, no description and no
- * image: those are a person's to add before it is shown. No caller can pass
- * a field through, and none can ask for a visible product.
+ * regular price, the supplier's marker, the supplier's own description as
+ * escaped paragraphs (owner decision, 2026-12-28), and the supplier's cost
+ * and barcode when the sheet gave them. It is always created hidden and not
+ * purchasable, as a physical product with no weight, no category and no
+ * image: those are a person's, or Product Studio's, to add before it is
+ * shown. No caller can pass a field through, none can pass markup, and none
+ * can ask for a visible product.
  */
-import { isSendableDraft, type NewProductDraft } from "@/lib/new-product-draft";
+import { descriptionHtmlOf, isSendableDraft, type NewProductDraft } from "@/lib/new-product-draft";
 
 import { BC_BASE, type StoreCredentials } from "./store-credentials";
 
@@ -49,6 +51,7 @@ const bodyOf = (draft: NewProductDraft) => ({
   is_visible: false as const,
   availability: "disabled" as const,
   bin_picking_number: draft.binPickingNumber,
+  description: descriptionHtmlOf(draft.descriptionLines),
   ...(draft.costPrice === null ? {} : { cost_price: draft.costPrice }),
   ...(draft.upc === null ? {} : { upc: draft.upc }),
 });
@@ -71,7 +74,7 @@ export async function createBigCommerceDraftProduct(args: {
       ok: false,
       status: "shape",
       message:
-        "Refusing to create a product without a name, a SKU, a price and a supplier marker that fit the store's limits.",
+        "Refusing to create a product without a name, a SKU, a price, a description and a supplier marker that fit the store's limits.",
     };
   }
 

@@ -12,6 +12,7 @@
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import {
   isSendableDraft,
+  MAX_DESCRIPTION_LINE,
   MAX_NEW_PRODUCT_PRICE,
   MAX_PRODUCT_NAME,
   MAX_PRODUCT_SKU,
@@ -72,7 +73,23 @@ export type CreateLine = {
   costPrice: number | null;
   heavyFee: number | null;
   upc: string | null;
+  manufacturer: string | null;
 };
+
+/**
+ * The description a new product is created with (owner decision,
+ * 2026-12-28): the supplier's description of the item, which is also its
+ * name on a sheet with one descriptive column, and the manufacturer the
+ * sheet names. The supplier's words only; Product Studio writes the listing
+ * a shopper reads before the product is shown.
+ */
+export function sheetDescriptionLines(name: string, manufacturer: string | null): string[] {
+  const maker = (manufacturer ?? "").replace(/\s+/g, " ").trim();
+  const makerLine = maker ? `Manufacturer: ${maker}` : "";
+  return [name, makerLine].filter(
+    (line) => line.length >= 1 && line.length <= MAX_DESCRIPTION_LINE,
+  );
+}
 
 export type DraftRefusal =
   | "no_sku"
@@ -122,6 +139,7 @@ export function buildDraft(
     binPickingNumber,
     costPrice: costPrice != null && costPrice <= MAX_NEW_PRODUCT_PRICE ? costPrice : null,
     upc: upc && upc.length <= MAX_PRODUCT_UPC ? upc : null,
+    descriptionLines: sheetDescriptionLines(name, line.manufacturer),
   };
   return isSendableDraft(draft) ? { ok: true, draft } : { ok: false, reason: "not_sendable" };
 }

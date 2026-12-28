@@ -1,5 +1,13 @@
 import Link from "next/link";
-import { ArrowLeft, LayoutGrid, List, ListOrdered, Plus, Sparkles } from "lucide-react";
+import {
+  ArrowLeft,
+  LayoutGrid,
+  List,
+  ListOrdered,
+  PackagePlus,
+  Plus,
+  Sparkles,
+} from "lucide-react";
 
 import { DataTable, TBody, TD, TH, THead, TR } from "@/components/data/DataTable";
 import { SortHeader } from "@/components/data/SortHeader";
@@ -159,6 +167,12 @@ export default async function ProductStudioPage({
             <Button asChild variant="outline">
               <Link href="/products/studio/queue">
                 <ListOrdered /> Candidate queue
+              </Link>
+            </Button>
+            {/* Products created from a supplier's sheet that still need Studio work. */}
+            <Button asChild variant="outline">
+              <Link href="/products/studio/supplier-new">
+                <PackagePlus /> New from supplier
               </Link>
             </Button>
             <Button asChild>

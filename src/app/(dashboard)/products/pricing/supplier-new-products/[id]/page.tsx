@@ -77,7 +77,7 @@ export default async function SupplierProductCreatePage({
     <div className="space-y-6">
       <PageHeader
         title={`Create new products on ${update.store.name}`}
-        description="This page creates the supplier's new products in the store as hidden drafts, a batch at a time. A draft cannot be seen or bought by shoppers. It has no description, image, category or weight yet: those are added before a person shows it."
+        description="This page creates the supplier's new products in the store as hidden drafts, a batch at a time. A draft cannot be seen or bought by shoppers. It carries the supplier's own description and no image, category or weight yet: Product Studio lists each one under New from a supplier's sheet, to be given images and a full description before a person shows it."
         breadcrumb={
           <Link
             href={`${REVIEW_BASE}/${id}`}

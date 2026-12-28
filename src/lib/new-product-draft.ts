@@ -10,6 +10,9 @@ export const MAX_PRODUCT_NAME = 250;
 export const MAX_PRODUCT_SKU = 255;
 export const MAX_PRODUCT_UPC = 32;
 export const MAX_BIN_PICKING_NUMBER = 255;
+/** Lines of the supplier's own words a new product's description may carry. */
+export const MAX_DESCRIPTION_LINES = 4;
+export const MAX_DESCRIPTION_LINE = 500;
 /** No regular price above this is created from a sheet. */
 export const MAX_NEW_PRODUCT_PRICE = 1_000_000;
 
@@ -24,7 +27,28 @@ export type NewProductDraft = {
   costPrice: number | null;
   /** The barcode on the supplier's line; null when there is none that fits. */
   upc: string | null;
+  /**
+   * The supplier's description of the product, as plain text, a line to a
+   * paragraph: the sheet's own words and nothing written here. The store
+   * writer turns it into escaped paragraphs; no markup passes through.
+   */
+  descriptionLines: string[];
 };
+
+const HTML_ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+/** The description as the store holds it: one escaped paragraph per line. */
+export function descriptionHtmlOf(lines: readonly string[]): string {
+  return lines
+    .map((line) => "<p>" + line.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char]!) + "</p>")
+    .join("");
+}
 
 const text = (value: unknown, max: number): boolean =>
   typeof value === "string" && value.trim() === value && value.length >= 1 && value.length <= max;
@@ -43,6 +67,10 @@ export function isSendableDraft(draft: NewProductDraft): boolean {
     amount(draft.price, 0.01) &&
     text(draft.binPickingNumber, MAX_BIN_PICKING_NUMBER) &&
     (draft.costPrice === null || amount(draft.costPrice, 0)) &&
-    (draft.upc === null || text(draft.upc, MAX_PRODUCT_UPC))
+    (draft.upc === null || text(draft.upc, MAX_PRODUCT_UPC)) &&
+    Array.isArray(draft.descriptionLines) &&
+    draft.descriptionLines.length >= 1 &&
+    draft.descriptionLines.length <= MAX_DESCRIPTION_LINES &&
+    draft.descriptionLines.every((line) => text(line, MAX_DESCRIPTION_LINE))
   );
 }
