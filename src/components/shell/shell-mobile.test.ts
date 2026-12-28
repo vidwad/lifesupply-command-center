@@ -70,7 +70,7 @@ describe("the app shell keeps a navigation route on narrow screens", () => {
     const header = read("PageHeader.tsx");
     expect(header).toContain("flex flex-col gap-3 sm:flex-row");
     expect(header).toContain('className="min-w-0 sm:flex-1"');
-    expect(header).toContain("px-4 py-4 md:px-6 md:py-5");
+    expect(header).toContain("px-4 pb-1 pt-5 md:px-6 md:pt-6");
   });
 });
 
@@ -194,7 +194,7 @@ describe("the Command Center opens from the Home Screen as an app (2026-11-04)",
     );
     // Full screen under the status bar, the shell draws the bar's band.
     expect(read("AppShell.tsx")).toContain(
-      'className="shrink-0 bg-slate-950 pt-[env(safe-area-inset-top)] md:hidden"',
+      'className="shrink-0 bg-shell pt-[env(safe-area-inset-top)] md:hidden"',
     );
     expect(readRoot("src/components/ui/sidebar.tsx")).toContain("pt-[env(safe-area-inset-top)]");
     expect(layout).not.toContain("appleWebApp");
@@ -202,9 +202,7 @@ describe("the Command Center opens from the Home Screen as an app (2026-11-04)",
     expect(layout).toContain(
       'className="min-h-dvh min-h-screen bg-background font-sans text-foreground antialiased"',
     );
-    expect(read("AppShell.tsx")).toContain(
-      'className="h-dvh h-screen overflow-hidden bg-muted/20"',
-    );
+    expect(read("AppShell.tsx")).toContain('className="h-dvh h-screen overflow-hidden bg-canvas"');
   });
 });
 

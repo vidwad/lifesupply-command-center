@@ -62,7 +62,7 @@ export function DivisionComparisonChart({ data }: Props) {
           }}
         />
         <Legend wrapperStyle={{ fontSize: 12 }} iconSize={10} />
-        <Bar dataKey="revenue" name="Revenue" fill="hsl(var(--primary))">
+        <Bar dataKey="revenue" name="Revenue" fill="hsl(var(--brand))">
           {data.map((d) => (
             <Cell
               key={d.code}

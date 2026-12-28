@@ -72,10 +72,7 @@ export async function AppShell({ user, signOutAction, children }: Props) {
   const canUseAi = user.permissions.includes("ai.use");
 
   return (
-    <SidebarProvider
-      defaultOpen={sidebarOpen}
-      className="h-dvh h-screen overflow-hidden bg-muted/20"
-    >
+    <SidebarProvider defaultOpen={sidebarOpen} className="h-dvh h-screen overflow-hidden bg-canvas">
       <AppSidebar
         permissions={user.permissions}
         divisions={divisionOptions}
@@ -88,7 +85,7 @@ export async function AppShell({ user, signOutAction, children }: Props) {
             height everywhere else. */}
         <div
           aria-hidden="true"
-          className="shrink-0 bg-slate-950 pt-[env(safe-area-inset-top)] md:hidden"
+          className="shrink-0 bg-shell pt-[env(safe-area-inset-top)] md:hidden"
         />
         <TopBar
           user={user}

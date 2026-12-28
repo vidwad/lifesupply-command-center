@@ -61,12 +61,12 @@ export function AppSidebar({ permissions, divisions, periods, counts }: Props) {
 
   return (
     <Sidebar
-      className="border-r border-white/10 bg-slate-950 text-slate-300"
+      className="border-r border-white/10 bg-shell text-slate-300"
       mobileTitle="LifeSupply Command Center"
     >
       <SidebarHeader className="hidden border-b border-white/10 px-3 py-3 md:flex">
         <Link href="/dashboard" className="flex items-center gap-2.5 px-1">
-          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-white text-sm font-bold text-slate-950">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-md bg-brand text-sm font-bold text-brand-foreground">
             LS
           </span>
           <span className="flex flex-col group-data-[collapsible=icon]:hidden">
@@ -119,7 +119,7 @@ function NavEntry({ item, active, badge }: { item: NavItem; active: boolean; bad
           aria-current={active ? "page" : undefined}
           className={cn(
             active
-              ? "bg-white font-medium text-slate-950"
+              ? "bg-brand font-medium text-brand-foreground shadow-sm hover:bg-brand hover:text-brand-foreground"
               : "text-slate-300 hover:bg-white/10 hover:text-white",
           )}
         >
@@ -128,7 +128,7 @@ function NavEntry({ item, active, badge }: { item: NavItem; active: boolean; bad
           {badge > 0 && (
             <SidebarMenuBadge
               className={
-                active ? "bg-slate-950 text-white" : "bg-destructive text-destructive-foreground"
+                active ? "bg-background text-foreground" : "bg-brand text-brand-foreground"
               }
             >
               {badge > 99 ? "99+" : badge}

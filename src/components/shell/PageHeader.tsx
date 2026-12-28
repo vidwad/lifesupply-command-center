@@ -10,7 +10,7 @@ type Props = {
 
 export function PageHeader({ title, description, actions, breadcrumb, className }: Props) {
   return (
-    <div className={cn("border-b bg-background px-4 py-4 md:px-6 md:py-5", className)}>
+    <div className={cn("px-4 pb-1 pt-5 md:px-6 md:pt-6", className)}>
       <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between sm:gap-4">
         <div className="min-w-0 sm:flex-1">
           {breadcrumb && (
@@ -18,7 +18,9 @@ export function PageHeader({ title, description, actions, breadcrumb, className 
               {breadcrumb}
             </p>
           )}
-          <h1 className="text-xl font-semibold tracking-tight md:text-2xl">{title}</h1>
+          <h1 className="text-xl font-bold tracking-tight md:text-[1.7rem] md:leading-tight">
+            {title}
+          </h1>
           {description && <p className="mt-1 text-sm text-muted-foreground">{description}</p>}
         </div>
         {actions && (
