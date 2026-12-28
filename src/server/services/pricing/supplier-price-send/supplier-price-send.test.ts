@@ -3022,6 +3022,191 @@ describe("sending a batch", () => {
     expect(timer.waits).toEqual([RUN_PAUSE_MS, RUN_PAUSE_MS, RUN_PAUSE_MS]);
   });
 
+  it("comes back to a price the store was too busy to take back, and says when a run left some undone", async () => {
+    const { rollbackSupplierPriceBatch } = await import("./send");
+    const { executeSupplierPriceRun } = await import("./run");
+    // A put-back answered 429 leaves the row where it was, not marked as tried.
+    db.logs = [sentLog("A", "1")];
+    liveStore({ 1: { sku: "A", price: 32 } }, () => jsonResponse({}, 429));
+    expect(await rollbackSupplierPriceBatch(batch)).toMatchObject({ stopKind: "rate_limited" });
+    expect(db.logs[0]!.rollbackNote ?? null).toBeNull();
+    expect(db.logs[0]!.rollbackTriedAt ?? null).toBeNull();
+
+    // So a rollback run that meets one 429 still puts every price back.
+    db.logs = ["1", "2", "3"].map((id) => sentLog(`L${id}`, id));
+    db.runs = [queuedRun({ kind: "rollback" })];
+    const listings: Record<string, Row> = Object.fromEntries(
+      ["1", "2", "3"].map((id) => [id, { sku: `L${id}`, price: 32 } as Row]),
+    );
+    liveStore(listings, (_id, _price, call) => (call === 2 ? jsonResponse({}, 429) : "ok"));
+    const result = await executeSupplierPriceRun("r1", noWait());
+    expect(result).toEqual({ status: "completed", message: null });
+    expect(Object.values(listings).every((found) => found.price === 20)).toBe(true);
+
+    // A run that worked through but left lines rejected says so, for a send and for a put-back.
+    db.lines = [item("BAD", "11"), item("GOOD", "12")];
+    db.logs = [];
+    db.runs = [queuedRun()];
+    liveStore({ 11: { sku: "BAD", price: 20 }, 12: { sku: "GOOD", price: 20 } }, (productId) =>
+      productId === "11" ? jsonResponse({ title: "no" }, 422) : "ok",
+    );
+    const sent = await executeSupplierPriceRun("r1", noWait());
+    expect(sent.status).toBe("completed");
+    expect(sent.message).toMatch(/rejected or failed and have not been sent/);
+    db.logs = [sentLog("STUCK", "21")];
+    db.runs = [queuedRun({ kind: "rollback" })];
+    liveStore({ 21: { sku: "STUCK", price: 32 } }, () => jsonResponse({ title: "no" }, 422));
+    const back = await executeSupplierPriceRun("r1", noWait());
+    expect(back.status).toBe("completed");
+    expect(back.message).toMatch(/could not be put back/);
+  });
+
+  it("gives way when taken up while another run is alive, and does nothing when delivered twice", async () => {
+    const { executeSupplierPriceRun } = await import("./run");
+    const many = numbered(5);
+    db.lines = many.lines;
+    // Two starts at the same instant each thought itself first; one is already running.
+    db.runs = [
+      queuedRun({ id: "first", status: "running", heartbeatAt: new Date() }),
+      queuedRun({ id: "second" }),
+    ];
+    const calls = liveStore(many.listings);
+    const result = await executeSupplierPriceRun("second", noWait());
+    expect(result.status).toBe("stopped");
+    expect(calls).toHaveLength(0);
+    expect(db.runs[1]).toMatchObject({ status: "stopped" });
+    expect(String(db.runs[1]!.message)).toMatch(/Another background run was already going/);
+    // A dead one is no obstacle.
+    db.runs = [
+      queuedRun({
+        id: "dead",
+        status: "running",
+        heartbeatAt: new Date(Date.now() - 10 * 60 * 1000),
+      }),
+      queuedRun({ id: "second" }),
+    ];
+    expect((await executeSupplierPriceRun("second", noWait())).status).toBe("completed");
+
+    // The same event delivered again while the run is going does nothing at all.
+    db.lines = numbered(5).lines;
+    db.logs = [];
+    db.runs = [queuedRun({ status: "running", heartbeatAt: new Date(), batches: 3, written: 70 })];
+    const again = liveStore(numbered(5).listings);
+    const audits = db.audits.length;
+    expect((await executeSupplierPriceRun("r1", noWait())).status).toBe("stopped");
+    expect(again).toHaveLength(0);
+    expect(db.runs[0]).toMatchObject({ status: "running", batches: 3, written: 70 });
+    expect(db.audits).toHaveLength(audits);
+  });
+
+  it("records a start, lets the earlier of two starts stand, and closes a run the worker was never told of", async () => {
+    const { startSupplierPriceRun } = await import("./run");
+    const { inngest } = await import("@/server/inngest/client");
+    const start = (at?: Date) =>
+      startSupplierPriceRun({
+        updateId: "u1",
+        kind: "send",
+        actorUserId: "user1",
+        actorPermissions: ["pricing.writeback_bigcommerce"],
+        now: at,
+      });
+    const made = await start();
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "pricing.supplier_price_run_started",
+      actorUserId: "user1",
+      afterData: { runId: made.runId, kind: "send" },
+    });
+
+    // An earlier run already queued (the other press, a hair sooner) stands; this one gives way.
+    db.runs = [];
+    db.sentEvents = [];
+    const create = vi.mocked(
+      (await import("@/server/db/client")).prisma.supplierPriceSendRun.create,
+    );
+    const real = create.getMockImplementation() as unknown as (args: unknown) => unknown;
+    create.mockImplementationOnce((async (args: unknown) => {
+      db.runs.push(queuedRun({ id: "earlier", startedAt: new Date(Date.now() - 50) }));
+      return real(args);
+    }) as never);
+    await expect(start()).rejects.toThrow(/already going/);
+    expect(db.runs.map((run) => [run.id, run.status])).toEqual([
+      ["earlier", "queued"],
+      ["run2", "stopped"],
+    ]);
+    expect(db.sentEvents).toHaveLength(0);
+
+    // The worker could not be told: the row is closed and the person is told nothing began.
+    db.runs = [];
+    vi.mocked(inngest.send).mockRejectedValueOnce(new Error("event service down"));
+    await expect(start()).rejects.toThrow(/did not begin/);
+    expect(db.runs[0]).toMatchObject({ status: "stopped" });
+    // And another can be started straight away.
+    await start();
+    expect(db.runs.filter((run) => run.status === "queued")).toHaveLength(1);
+  });
+
+  it("tries again a retry that was never timed, and stops at its batch limit", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    const { executeSupplierPriceRun, RUN_MAX_BATCHES } = await import("./run");
+    const began = new Date();
+    const before = new Date(began.getTime() - 60_000);
+    const after = new Date(began.getTime() + 60_000);
+    // Within a run: untimed and earlier-tried retries are taken; ones tried since it began are not.
+    db.lines = [
+      item("UNTIMED", "1", {
+        sendStatus: "failed",
+        sendNote: "store_rejected_price",
+        sendTriedAt: null,
+      }),
+      item("EARLIER", "2", {
+        sendStatus: "failed",
+        sendNote: "store_rejected_price",
+        sendTriedAt: before,
+      }),
+      item("SINCE", "3", {
+        sendStatus: "failed",
+        sendNote: "store_rejected_price",
+        sendTriedAt: after,
+      }),
+    ];
+    let calls = liveStore({
+      1: { sku: "UNTIMED", price: 20 },
+      2: { sku: "EARLIER", price: 20 },
+      3: { sku: "SINCE", price: 20 },
+    });
+    await sendSupplierPriceBatch({ ...batch, retryBefore: began });
+    expect(reads(calls).map((call) => call.url.split("/").pop())).toEqual(["1", "2"]);
+    db.logs = [
+      sentLog("a", "11", { rollbackNote: ROLLBACK_RETRY_NOTE, rollbackTriedAt: null }),
+      sentLog("b", "12", { rollbackNote: ROLLBACK_RETRY_NOTE, rollbackTriedAt: before }),
+      sentLog("c", "13", { rollbackNote: ROLLBACK_RETRY_NOTE, rollbackTriedAt: after }),
+    ];
+    calls = liveStore({
+      11: { sku: "a", price: 32 },
+      12: { sku: "b", price: 32 },
+      13: { sku: "c", price: 32 },
+    });
+    await rollbackSupplierPriceBatch({ ...batch, retryBefore: began });
+    expect(reads(calls).map((call) => call.url.split("/").pop())).toEqual(["11", "12"]);
+
+    // A run whose clock made every batch look useful would still stop at its batch limit.
+    db.lines = [item("LOOP", "21", { sendStatus: "failed", sendNote: "store_rejected_price" })];
+    db.logs = [];
+    const far = Date.now() + 24 * 60 * 60 * 1000;
+    db.runs = [queuedRun({ startedAt: new Date(far) })];
+    calls = liveStore({ 21: { sku: "LOOP", price: 20 } }, () => jsonResponse({ title: "no" }, 422));
+    let ticks = 0;
+    const result = await executeSupplierPriceRun("r1", {
+      sleep: async () => undefined,
+      // Began "tomorrow", so every retry looks earlier than the run; time then stands still.
+      now: () => far + (ticks += 1),
+    });
+    expect(result.status).toBe("stopped");
+    expect(result.message).toMatch(/reached its limit/);
+    expect(Number(db.runs[0]!.batches)).toBe(RUN_MAX_BATCHES);
+    expect(puts(calls)).toHaveLength(RUN_MAX_BATCHES);
+  }, 60_000);
+
   it("stops a running batch when the switch goes off or the update is cancelled", async () => {
     const { sendSupplierPriceBatch } = await import("./send");
     for (const interrupt of ["switch", "cancel"] as const) {

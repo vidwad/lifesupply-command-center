@@ -51,7 +51,7 @@ import { approvedSendApprovalId } from "./approval";
 import { SEND_PERMISSION } from "./rules";
 import { ACTIVE_RUN_STATUSES, inNightlySyncWindow, RUN_STALE_MS, runIsLive } from "./run-state";
 import { rollbackSupplierPriceBatch, sendSupplierPriceBatch, type BatchResult } from "./send";
-import { flagsBlockingSupplierPriceSend } from "./send-read";
+import { flagsBlockingSupplierPriceSend, rollbackEligibleWhere } from "./send-read";
 
 export const SUPPLIER_PRICE_RUN_EVENT = "pricing/supplier-price-send.run";
 
@@ -195,11 +195,28 @@ export async function startSupplierPriceRun(args: {
     entityId: update.id,
     afterData: { runId: run.id, kind: args.kind },
   });
-  await inngest.send({
-    id: "supplier-price-run-" + run.id,
-    name: SUPPLIER_PRICE_RUN_EVENT,
-    data: { runId: run.id },
-  });
+  try {
+    await inngest.send({
+      id: "supplier-price-run-" + run.id,
+      name: SUPPLIER_PRICE_RUN_EVENT,
+      data: { runId: run.id },
+    });
+  } catch (error) {
+    // The worker was never told. The row is closed, so that it does not sit
+    // as a run about to begin and keep another from being started.
+    await prisma.supplierPriceSendRun.updateMany({
+      where: { id: run.id, status: "queued" },
+      data: {
+        status: "stopped",
+        finishedAt: new Date(),
+        message: "The run could not be handed to the worker and did not begin.",
+      },
+    });
+    logger.error({ runId: run.id, error }, "supplier price run could not be queued");
+    throw new PricingValidationError(
+      "The run could not be handed to the worker, so it did not begin. Nothing was sent. Try again in a moment.",
+    );
+  }
   return { runId: run.id };
 }
 
@@ -282,6 +299,24 @@ export async function executeSupplierPriceRun(
     select: { id: true, supplierPriceUpdateId: true, kind: true, startedById: true },
   });
   const kind: RunKind = run.kind === "rollback" ? "rollback" : "send";
+  // One run at a time, checked again here: two starts at the very same
+  // moment can each have thought itself first. Whichever is taken up while
+  // another is alive gives way without touching the store.
+  const others = await prisma.supplierPriceSendRun.findMany({
+    where: { id: { not: run.id }, status: { in: [...ACTIVE] } },
+    select: { status: true, startedAt: true, heartbeatAt: true },
+  });
+  if (others.some((other) => runIsLive(other, new Date(began)))) {
+    await prisma.supplierPriceSendRun.updateMany({
+      where: { id: run.id, status: "running" },
+      data: {
+        status: "stopped",
+        finishedAt: new Date(began),
+        message: "Another background run was already going, so this one did not begin.",
+      },
+    });
+    return { status: "stopped", message: "Another background run was already going." };
+  }
   const totals: Totals = {
     attempted: 0,
     written: 0,
@@ -404,7 +439,33 @@ export async function executeSupplierPriceRun(
       // Anything else that ended a batch early needs a person.
       if (result.stopKind != null) return finish("stopped", result.stopped);
       // A batch that found nothing to do means the update is worked through.
-      if (result.attempted === 0) return finish("completed", null);
+      if (result.attempted === 0) {
+        // Worked through is not the same as all done: lines the store
+        // rejected, or that failed, are still to be looked at.
+        // Counted from what is there now, not from this run's attempts: a
+        // line that failed once and went through later is not left.
+        const left =
+          kind === "send"
+            ? await prisma.supplierPriceUpdateItem.count({
+                where: {
+                  supplierPriceUpdateId: run.supplierPriceUpdateId,
+                  kind: "price_update",
+                  status: "ready",
+                  sendStatus: { in: ["queued", "refused", "failed"] },
+                },
+              })
+            : await prisma.supplierPriceSendLog.count({
+                where: rollbackEligibleWhere(run.supplierPriceUpdateId),
+              });
+        return finish(
+          "completed",
+          left > 0
+            ? kind === "send"
+              ? "Worked through, but some lines were rejected or failed and have not been sent. They are listed below; another run tries them again."
+              : "Worked through, but some prices could not be put back. Look at the count of prices still to put back; another run tries them again."
+            : null,
+        );
+      }
     }
   } catch (error) {
     // Something unexpected. The row is closed so the page does not show the
