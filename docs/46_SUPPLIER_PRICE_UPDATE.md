@@ -350,6 +350,44 @@ Operator rules for a first trial, once the owner has turned the switch on (not r
 
 Review. The independent review of this part (PR #368) cleared its merge with the switch off and held the switch on two points it reproduced, both ways for a product this feature created to go unrecorded: a conflict followed by a failed read marked the line refused for good; and a draft whose name the store held differently was called someone else's. Control 10 as now written answers them, each with a test. It also found that a refusal of access was reported as an unclear answer, that an attempt the store had plainly refused could claim a product made later by someone else, and that the guard against anything turning the switch on did not read the migrations; all three are corrected. Lines that share a name, and settling with the switch off, are recorded above as not done. The fixes were not themselves reviewed.
 
+### 5.6 Progress and the verification check (built; reads only)
+
+Owner request, December 28, 2026: while an update runs, one screen shows what is progressing and on which store, how many prices went up, went down or did not change, how many products were added and how many archived; and afterwards a random check, on about a hundred products, that the right things happened under the rules.
+
+**The progress page** (`/products/pricing/supplier-progress/{update}`, "Progress and verification" on a reviewed update). An update is for one store, and the page names it; other approved updates are linked with whether each is running. It shows:
+
+- **What is running:** the background price run (batches, lines tried, written, when last heard from), a batch a person pressed, and whether new products or hidden listings were written in the last minute and a half. While any of these is true the page refreshes itself every ten seconds.
+- **Prices:** of the approved lines, how many are sent, waiting, skipped, refused, failed or put back; among those sent, how many were adjusted upward, downward or sent at the same price, comparing the price sent with the regular price reviewed; how many still waiting will go each way; and how many listings needed no change and were never sent.
+- **New products** and **listings no longer on the supplier's list:** approved, added or hidden, waiting, refused, failed, put back.
+- **Latest activity:** the ten most recent attempts across the three.
+
+It is one grouped read of the update's own lines and a few small reads of its logs, one after another (`supplier-update-progress/progress.ts`). It imports no integration and writes nothing; sending, creating and hiding stay on their own pages.
+
+**The verification check** (`supplier-update-verify/`). A person holding `pricing.run_checks` presses it; `pricing.intelligence` must be on. It needs no write switch, so it can be run after the kill switch has stopped everything else. It takes up to 100 lines at random: at least ten of each kind that has lines (so a few created or hidden listings are not crowded out by thousands of prices), the rest in proportion. Each sampled listing is read from the store, at most two GET requests a line, four lines at a time, within 75 seconds; lines not reached are reported as not checked. What each kind is held to:
+
+| Kind of line | Checks |
+|---|---|
+| Price sent | The approved price is the rule's (cost with the heavy-item fee, times the multiplier, with the update's rounding); the price sent is the price approved; the store shows it; same SKU; the sale price is as it was before the write; name and description match the catalogue's copy. |
+| Price left alone: already at the right price | This update sent no price that still stands; the store shows the regular price that was reviewed; same SKU; name and description unchanged. |
+| Price left alone: skipped by the send (on sale, or the store's price had moved since the review) | This update sent no price that still stands; same SKU; name and description unchanged. The store's price is not compared with the one reviewed: for these lines it is expected to differ, or the sale may since have ended. |
+| New product | Same SKU and name as asked; the approved price; the supplier's marker; hidden; not purchasable; the description that was sent. |
+| Listing hidden | Still in the store; hidden; not purchasable; same SKU; price, name and description unchanged. |
+
+A listing the store says it does not have is a failed line. A read that fails for another reason is "could not be read", neither passed nor failed. Each check is stored with what was expected and what was found in `supplier_update_verifications`; a description is never stored, only its length.
+
+What the check does not prove, stated on the page as well:
+
+- A sample that passes says those lines are right. It does not prove every line of the update is.
+- Name and description are compared with the catalogue's copy from the last product sync. If that sync ran before the update was sent, this is a true before and after. If it ran since, it can only show a change made after that sync. The price writer cannot send either field, so this check corroborates that rule and does not replace it.
+- A price a person changed in the store after the send shows as a failed line. That is a difference worth seeing, not proof the send was wrong. The same goes for a created product since published through Product Studio, which then fails "hidden" and "description" by design.
+- Lines the send refused or failed on, lines still waiting, and prices put back are not sampled. The check says nothing about them; they are listed on the send page.
+- The rule is recomputed from the cost as stored, to the cent. A sheet cost with more than two decimals that sits on a half cent can price one cent apart from the draft, and would show as a failed rule check.
+- The "catalogue's copy" date is when the catalogue row last changed, which is normally its last sync.
+- While a price send is running, a batch is held, or the nightly syncs are on (06:30 to 09:30 UTC), the check refuses to start, because it shares the store's request limit. If the store asks for fewer requests during a check, no further line is started and the rest are reported as not checked.
+- A price the store already showed when the send read it is counted under "no change needed", not as adjusted by this update.
+
+The store reader it adds (`integrations/bigcommerce/listing-audit-read.ts`) makes one GET and nothing else. `verify.ts` imports the store's readers and no writer, and writes only its own table; tests hold both.
+
 ### 5.2 Operator rules for the first trial
 
 Most of these come from the fifth review; rules 3 and 4 were corrected after the sixth, which read them against what the page actually shows, and rules 1, 3 and 4 again after the seventh. The corrections after the seventh were not themselves reviewed. They are conditions on which the reviews judged the code fit for the trial. They apply once the owner has turned the switch on. The update must also have its approval to send (control 3) before the first batch.
