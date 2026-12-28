@@ -204,7 +204,7 @@ export async function startSupplierPriceRun(args: {
   } catch (error) {
     // The worker was never told. The row is closed, so that it does not sit
     // as a run about to begin and keep another from being started.
-    await prisma.supplierPriceSendRun.updateMany({
+    const closed = await prisma.supplierPriceSendRun.updateMany({
       where: { id: run.id, status: "queued" },
       data: {
         status: "stopped",
@@ -213,8 +213,12 @@ export async function startSupplierPriceRun(args: {
       },
     });
     logger.error({ runId: run.id, error }, "supplier price run could not be queued");
+    // The call can fail after the worker was told all the same. If the row
+    // was no longer waiting, the run may be going: say that, not "nothing".
     throw new PricingValidationError(
-      "The run could not be handed to the worker, so it did not begin. Nothing was sent. Try again in a moment.",
+      closed.count === 1
+        ? "The run could not be handed to the worker, so it did not begin. Nothing was sent. Try again in a moment."
+        : "Handing the run to the worker reported an error, but the run may have begun. Look at the runs below before starting another.",
     );
   }
   return { runId: run.id };
@@ -444,25 +448,43 @@ export async function executeSupplierPriceRun(
         // rejected, or that failed, are still to be looked at.
         // Counted from what is there now, not from this run's attempts: a
         // line that failed once and went through later is not left.
-        const left =
-          kind === "send"
-            ? await prisma.supplierPriceUpdateItem.count({
-                where: {
-                  supplierPriceUpdateId: run.supplierPriceUpdateId,
-                  kind: "price_update",
-                  status: "ready",
-                  sendStatus: { in: ["queued", "refused", "failed"] },
-                },
-              })
-            : await prisma.supplierPriceSendLog.count({
-                where: rollbackEligibleWhere(run.supplierPriceUpdateId),
-              });
+        if (kind === "rollback") {
+          const left = await prisma.supplierPriceSendLog.count({
+            where: rollbackEligibleWhere(run.supplierPriceUpdateId),
+          });
+          return finish(
+            "completed",
+            left > 0
+              ? "Worked through, but some prices could not be put back. Look at the count of prices still to put back; another run tries them again."
+              : null,
+          );
+        }
+        const lines = (sendStatus: "queued" | "failed" | "refused") =>
+          prisma.supplierPriceUpdateItem.count({
+            where: {
+              supplierPriceUpdateId: run.supplierPriceUpdateId,
+              kind: "price_update",
+              status: "ready",
+              sendStatus,
+            },
+          });
+        // Failed lines are tried again by another run; refused ones never
+        // are (the listing is gone, or is not the one reviewed), so the two
+        // are told apart.
+        const again = (await lines("queued")) + (await lines("failed"));
+        const refused = await lines("refused");
+        const parts = [
+          again > 0
+            ? "some lines were rejected or failed and have not been sent; another run tries them again"
+            : null,
+          refused > 0
+            ? "some lines were refused and are left for a person; a run does not try those again"
+            : null,
+        ].filter((part) => part != null);
         return finish(
           "completed",
-          left > 0
-            ? kind === "send"
-              ? "Worked through, but some lines were rejected or failed and have not been sent. They are listed below; another run tries them again."
-              : "Worked through, but some prices could not be put back. Look at the count of prices still to put back; another run tries them again."
+          parts.length > 0
+            ? `Worked through, but ${parts.join(", and ")}. They are listed below.`
             : null,
         );
       }

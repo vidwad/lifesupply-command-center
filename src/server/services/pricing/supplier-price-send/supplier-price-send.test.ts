@@ -3053,6 +3053,17 @@ describe("sending a batch", () => {
     const sent = await executeSupplierPriceRun("r1", noWait());
     expect(sent.status).toBe("completed");
     expect(sent.message).toMatch(/rejected or failed and have not been sent/);
+    expect(sent.message).not.toMatch(/refused/);
+    // A refused line (its listing is gone) is said to be for a person, not for another run.
+    db.lines = [item("GONE", "31"), item("FINE", "32")];
+    db.logs = [];
+    db.runs = [queuedRun()];
+    liveStore({ 32: { sku: "FINE", price: 20 } });
+    const gone = await executeSupplierPriceRun("r1", noWait());
+    expect(db.lines[0]).toMatchObject({ sendStatus: "refused" });
+    expect(gone.status).toBe("completed");
+    expect(gone.message).toMatch(/refused and are left for a person/);
+    expect(gone.message).not.toMatch(/another run tries them again/);
     db.logs = [sentLog("STUCK", "21")];
     db.runs = [queuedRun({ kind: "rollback" })];
     liveStore({ 21: { sku: "STUCK", price: 32 } }, () => jsonResponse({ title: "no" }, 422));
@@ -3140,6 +3151,15 @@ describe("sending a batch", () => {
     vi.mocked(inngest.send).mockRejectedValueOnce(new Error("event service down"));
     await expect(start()).rejects.toThrow(/did not begin/);
     expect(db.runs[0]).toMatchObject({ status: "stopped" });
+    // The call failed after the worker had taken the run up: the row is left, and nobody is told nothing began.
+    db.runs = [];
+    vi.mocked(inngest.send).mockImplementationOnce(async () => {
+      Object.assign(db.runs[0]!, { status: "running", heartbeatAt: new Date() });
+      throw new Error("timed out");
+    });
+    await expect(start()).rejects.toThrow(/may have begun/);
+    expect(db.runs[0]).toMatchObject({ status: "running" });
+    db.runs = [];
     // And another can be started straight away.
     await start();
     expect(db.runs.filter((run) => run.status === "queued")).toHaveLength(1);
