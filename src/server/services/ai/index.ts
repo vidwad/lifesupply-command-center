@@ -1,3 +1,4 @@
+import { EMPTY_STORE_SALES_KPI } from "@/server/services/dashboard/store-sales";
 import { revalidatePath } from "next/cache";
 
 import type { AiOutput } from "@prisma/client";
@@ -149,6 +150,18 @@ export function filterDashboardForAi(
       operatingIncome: blankKpi,
       cash: { current: null },
       workingCapital: { current: null },
+      // Store sales and the period trend are dollar figures too.
+      trend: [],
+      storeSales: {
+        ...next.storeSales,
+        currency: null,
+        otherCurrencies: [],
+        sales: EMPTY_STORE_SALES_KPI,
+        orders: EMPTY_STORE_SALES_KPI,
+        averageOrder: EMPTY_STORE_SALES_KPI,
+        daily: [],
+        categoryMix: [],
+      },
     };
     redactedSections.push("financial KPIs");
   }

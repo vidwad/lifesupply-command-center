@@ -13,6 +13,8 @@ function makeDashboard(seedNotice: string | null): DashboardData {
       windowDays: 30,
       from: "2026-04-12",
       to: "2026-05-11",
+      currency: null,
+      otherCurrencies: [],
       sales: { current: 0, previous: 0, deltaPct: null },
       orders: { current: 0, previous: 0, deltaPct: null },
       averageOrder: { current: 0, previous: 0, deltaPct: null },

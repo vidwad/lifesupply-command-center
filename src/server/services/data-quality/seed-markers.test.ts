@@ -166,7 +166,8 @@ describe("notices appear only when seed rows are present", () => {
     expect(dashboardPage).toMatch(
       /\.\.\.\(data\.financialSource\.seedNotice\s*\?\s*\{ dataSource: data\.financialSource\.seedNotice \}\s*:\s*\{\}\)/,
     );
-    expect(dashboardPage.match(/seedNotice/g)).toHaveLength(4);
+    // The notice itself, the assistant note, and the line beside the AI briefing.
+    expect(dashboardPage.match(/seedNotice/g)).toHaveLength(5);
     expect(analyticsPage).toMatch(/\{data\.metricSource\.seedNotice && \(/);
     expect(analyticsPage).toMatch(
       /\.\.\.\(data\.metricSource\.seedNotice \? \{ dataSource: data\.metricSource\.seedNotice \} : \{\}\)/,

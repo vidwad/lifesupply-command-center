@@ -36,14 +36,15 @@ export const metadata = { title: "Executive Summary" };
 export const dynamic = "force-dynamic";
 
 /**
- * The Executive Summary (rebuilt 2026-12-28 after the owner's dashboard
+ * The Executive Summary (rebuilt December 2026 after the owner's dashboard
  * mockups). The top of the page is store activity, which is real and
  * current: thirty days of sales from the stores' orders, by day and by
  * category, with what needs attention beside it. The accounting figures come
  * after, under their own heading and their own source note, because they are
  * period figures from the financial summaries and, until QuickBooks is
- * connected, may be sample rows. No margin or profit is derived from store
- * orders: supplier costs are not verified.
+ * connected, may be sample rows. The store-activity figures derive no margin
+ * or profit: supplier costs are not verified. (The low-margin board lower
+ * down predates this and rests on estimated costs.)
  */
 export default async function DashboardPage() {
   const user = await requirePermission(PERMISSIONS.DASHBOARD_VIEW);
@@ -52,6 +53,7 @@ export default async function DashboardPage() {
 
   const sales = data.storeSales;
   const windowCaption = `vs. prior ${sales.windowDays} days`;
+  const currencyNote = sales.currency && sales.currency !== "CAD" ? ` (${sales.currency})` : "";
   const periodLabel = data.period?.name ?? "No open period";
   const compareCaption = data.previousPeriod
     ? `vs. ${data.previousPeriod.name}`
@@ -64,7 +66,10 @@ export default async function DashboardPage() {
           route: "/dashboard",
           title: "Executive Summary",
           filters: {
-            storeSalesWindow: `${sales.from} to ${sales.to} (UTC days)`,
+            storeSalesWindow: `${sales.from} to ${sales.to} (complete UTC days; today is not included)`,
+            ...(sales.otherCurrencies.length > 0
+              ? { storeSalesLeftOut: `orders in ${sales.otherCurrencies.join(", ")}` }
+              : {}),
             period: periodLabel,
             ...(data.financialSource.seedNotice
               ? { dataSource: data.financialSource.seedNotice }
@@ -106,19 +111,31 @@ export default async function DashboardPage() {
         breadcrumb="Command Center"
         actions={
           <Badge variant="outline" className="font-medium">
-            Last {sales.windowDays} days · {sales.from} to {sales.to}
+            Last {sales.windowDays} complete days · {sales.from} to {sales.to} UTC
           </Badge>
         }
       />
 
       <div className="space-y-6 p-4 md:p-6">
+        {/* Amounts in another currency are never added in; say so when there are any. */}
+        {sales.otherCurrencies.length > 0 && (
+          <p
+            role="note"
+            data-testid="dashboard-currency-notice"
+            className="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 text-xs text-warning-foreground"
+          >
+            Sales, orders and the average order below are in {sales.currency} only. Orders in{" "}
+            {sales.otherCurrencies.join(", ")} in the same days are not included.
+          </p>
+        )}
+
         {/* Row 1: store activity, from the stores' own orders */}
         <section
           aria-label="Store activity, last thirty days"
           className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6"
         >
           <KpiCard
-            label="Sales"
+            label={`Sales${currencyNote}`}
             value={formatCurrency(sales.sales.current)}
             caption={windowCaption}
             deltaPct={sales.sales.deltaPct}
@@ -163,7 +180,7 @@ export default async function DashboardPage() {
         <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <ChartCard
             title="Sales trend"
-            description="Sales from store orders, by day"
+            description="Sales from store orders, by day (UTC). Today is not included."
             className="lg:col-span-2"
             action={
               <p className="text-right text-lg font-bold tabular-nums leading-tight">
@@ -189,9 +206,17 @@ export default async function DashboardPage() {
           </ChartCard>
           <CategoryMix
             categories={sales.categoryMix}
-            description={`Product sales by category, last ${sales.windowDays} days`}
+            description="Product lines before tax and shipping, by each listing's primary store category"
           />
         </section>
+
+        {/* The briefing draws on the period figures; where those are sample rows, say so here too. */}
+        {data.financialSource.seedNotice && (
+          <p role="note" className="text-xs text-muted-foreground">
+            The AI daily briefing below draws on the financial period figures, which are sample data
+            at present: see &ldquo;Financial period&rdquo; further down.
+          </p>
+        )}
 
         {/* Row 3: what to do, what the briefing says, what went wrong */}
         <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
