@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 
 import { ContextOptionLists } from "./ContextOptionLists";
 import type { ContextOption } from "./context-params";
-import { NAV_GROUPS, isNavItemActive, type NavItem } from "./nav-config";
+import { NAV_GROUPS, activeNavItem, type NavItem } from "./nav-config";
 
 type Props = {
   permissions: string[];
@@ -58,6 +58,11 @@ export function AppSidebar({ permissions, divisions, periods, counts }: Props) {
     ...group,
     items: group.items.filter((item) => permissions.includes(item.permission)),
   })).filter((group) => group.items.length > 0);
+  // One item is lit: the deepest the reader can see that the address is under.
+  const activeHref = activeNavItem(
+    pathname,
+    groups.flatMap((group) => group.items),
+  )?.href;
 
   return (
     <Sidebar
@@ -87,7 +92,7 @@ export function AppSidebar({ permissions, divisions, periods, counts }: Props) {
                   <NavEntry
                     key={item.href}
                     item={item}
-                    active={isNavItemActive(pathname, item)}
+                    active={item.href === activeHref}
                     badge={BADGES[item.href]?.(counts) ?? 0}
                   />
                 ))}

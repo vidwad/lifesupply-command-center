@@ -240,20 +240,31 @@ export const NAV_GROUPS: NavGroup[] = GROUP_HREFS.map(([label, hrefs]) => ({
     .filter((item): item is NavItem => item != null),
 }));
 
-/** Whether the address is the item's page or one beneath it. */
-export function isNavItemActive(pathname: string, item: NavItem): boolean {
-  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+/**
+ * The one item of `items` an address belongs to: the deepest matching one.
+ *
+ * Several items live under another's address (`/products/studio` and the
+ * pricing pages under `/products`, Product Studio runs under `/automation`),
+ * so a page there matches its parent too. The sidebar lights one item, the
+ * deepest, or the parent stays lit after moving to the child (owner report,
+ * 2026-12-28). Given the items a reader may see, a page whose own item is
+ * hidden from them falls back to the nearest one above it.
+ */
+export function activeNavItem<T extends Pick<NavItem, "href">>(
+  pathname: string,
+  items: readonly T[],
+): T | null {
+  let best: T | null = null;
+  for (const item of items) {
+    const matches = pathname === item.href || pathname.startsWith(`${item.href}/`);
+    if (matches && (!best || item.href.length > best.href.length)) best = item;
+  }
+  return best;
 }
 
 /** The navigation item an address belongs to: the deepest matching one. */
 export function navItemForPath(pathname: string): NavItem | null {
-  let best: NavItem | null = null;
-  for (const item of PRIMARY_NAV) {
-    if (isNavItemActive(pathname, item) && (!best || item.href.length > best.href.length)) {
-      best = item;
-    }
-  }
-  return best;
+  return activeNavItem(pathname, PRIMARY_NAV);
 }
 
 export function navGroupForPath(pathname: string): NavGroup | null {
