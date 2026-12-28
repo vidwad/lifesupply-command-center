@@ -61,7 +61,7 @@ export function FinancialTrendChart({ data }: Props) {
           type="monotone"
           dataKey="revenue"
           name="Revenue"
-          stroke="hsl(var(--primary))"
+          stroke="hsl(var(--brand))"
           strokeWidth={2}
           dot={{ r: 3 }}
         />

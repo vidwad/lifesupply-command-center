@@ -55,8 +55,8 @@ export function NotificationBell({ counts }: Props) {
           {counts.total > 0 && (
             <span
               className={cn(
-                "absolute -right-0.5 -top-0.5 inline-flex min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-medium tabular-nums text-destructive-foreground",
-                "bg-destructive",
+                "absolute -right-0.5 -top-0.5 inline-flex min-w-[18px] items-center justify-center rounded-full px-1 text-[10px] font-medium tabular-nums text-brand-foreground",
+                "bg-brand",
               )}
             >
               {counts.total > 99 ? "99+" : counts.total}

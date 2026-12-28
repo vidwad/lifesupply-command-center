@@ -35,21 +35,26 @@ export function KpiCard({
 }: Props) {
   return (
     <Card>
-      <CardContent className="flex flex-col gap-2 p-5">
-        <div className="flex items-start justify-between gap-2">
-          <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-            {label}
-          </span>
-          {Icon && <Icon className="h-4 w-4 text-muted-foreground" />}
-        </div>
-        <div className={cn("text-2xl font-semibold tracking-tight", TONE_CLASS[tone])}>{value}</div>
-        <div className="flex items-center justify-between gap-2 text-xs">
-          {caption ? (
-            <span className="text-muted-foreground">{caption}</span>
-          ) : (
-            <span className="text-muted-foreground">&nbsp;</span>
+      <CardContent className="flex flex-col gap-2.5 p-4">
+        <div className="flex items-center gap-2.5">
+          {Icon && (
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-brand-soft text-brand">
+              <Icon className="h-4 w-4" />
+            </span>
           )}
+          <span className="text-sm font-medium leading-tight text-foreground/80">{label}</span>
+        </div>
+        <div
+          className={cn(
+            "text-[1.35rem] font-bold leading-tight tracking-tight 2xl:text-[1.75rem]",
+            TONE_CLASS[tone],
+          )}
+        >
+          {value}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
           <DeltaBadge deltaPct={deltaPct} polarity={deltaPolarity} />
+          {caption ? <span className="text-muted-foreground">{caption}</span> : null}
         </div>
       </CardContent>
     </Card>
@@ -63,7 +68,7 @@ function DeltaBadge({
   deltaPct: Props["deltaPct"];
   polarity: NonNullable<Props["deltaPolarity"]>;
 }) {
-  if (deltaPct == null) return <span className="text-muted-foreground">—</span>;
+  if (deltaPct == null) return null;
 
   const pct = Math.abs(deltaPct) * 100;
   const isPositive = deltaPct > 0;

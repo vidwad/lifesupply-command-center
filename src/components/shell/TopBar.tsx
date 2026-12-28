@@ -40,10 +40,10 @@ type Props = {
 export function TopBar({ user, divisions, periods, notificationCounts, signOutAction }: Props) {
   const canUseAi = user.permissions.includes("ai.use");
   return (
-    <header className="sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-2 border-b bg-background/95 px-3 backdrop-blur md:gap-4 md:px-5">
+    <header className="dark sticky top-0 z-20 flex h-16 shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-shell px-3 text-foreground md:gap-4 md:px-5">
       <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
         <SidebarTrigger />
-        <div className="hidden h-5 w-px bg-border sm:block" />
+        <div className="hidden h-5 w-px bg-white/20 sm:block" />
         <HeaderTitle />
       </div>
       <div className="flex shrink-0 items-center gap-1 md:gap-2">
