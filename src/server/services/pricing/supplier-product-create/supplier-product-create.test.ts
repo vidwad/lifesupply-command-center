@@ -9,7 +9,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { isSendableDraft, type NewProductDraft } from "@/lib/new-product-draft";
+import { descriptionHtmlOf, isSendableDraft, type NewProductDraft } from "@/lib/new-product-draft";
 import {
   findStoreListingsBySku,
   readDraftListing,
@@ -50,10 +50,11 @@ const line: CreateLine = {
   costPrice: 100,
   heavyFee: null,
   upc: " 0123456789012 ",
+  manufacturer: "  Acme   Mobility ",
 };
 
 describe("what a new product is created with", () => {
-  it("carries the name, SKU, price, marker, cost and barcode, trimmed", () => {
+  it("carries the name, SKU, price, marker, cost, barcode and description, trimmed", () => {
     expect(buildDraft(line, "BBM01")).toEqual({
       ok: true,
       draft: {
@@ -63,8 +64,29 @@ describe("what a new product is created with", () => {
         binPickingNumber: "BBM01",
         costPrice: 100,
         upc: "0123456789012",
+        descriptionLines: ["Folding Walker", "Manufacturer: Acme Mobility"],
       },
     });
+  });
+
+  it("describes a product in the supplier's words only, without the maker when none is given", () => {
+    expect(buildDraft({ ...line, manufacturer: null }, "BBM01")).toMatchObject({
+      draft: { descriptionLines: ["Folding Walker"] },
+    });
+    expect(buildDraft({ ...line, manufacturer: "   " }, "BBM01")).toMatchObject({
+      draft: { descriptionLines: ["Folding Walker"] },
+    });
+    // A maker too long for a line is left out, never cut.
+    expect(buildDraft({ ...line, manufacturer: "M".repeat(600) }, "BBM01")).toMatchObject({
+      draft: { descriptionLines: ["Folding Walker"] },
+    });
+  });
+
+  it("writes the description as escaped paragraphs: no markup from a sheet reaches the store", () => {
+    expect(descriptionHtmlOf(["Walker <b>4\" & 5'</b>", "Manufacturer: A&B"])).toBe(
+      "<p>Walker &lt;b&gt;4&quot; &amp; 5&#39;&lt;/b&gt;</p><p>Manufacturer: A&amp;B</p>",
+    );
+    expect(descriptionHtmlOf(["<script>alert(1)</script>"])).not.toContain("<script");
   });
 
   it("adds the heavy-item fee to the cost, as the price was built", () => {
@@ -295,6 +317,7 @@ const draft: NewProductDraft = {
   binPickingNumber: "BBM01",
   costPrice: 100,
   upc: "0123456789012",
+  descriptionLines: ["Folding Walker", "Manufacturer: Acme <Mobility>"],
 };
 
 describe("asking the store what it holds under a SKU", () => {
@@ -458,6 +481,7 @@ describe("creating a product in the store", () => {
       is_visible: false,
       availability: "disabled",
       bin_picking_number: "BBM01",
+      description: "<p>Folding Walker</p><p>Manufacturer: Acme &lt;Mobility&gt;</p>",
       cost_price: 100,
       upc: "0123456789012",
     };
@@ -479,6 +503,7 @@ describe("creating a product in the store", () => {
       [
         "availability",
         "bin_picking_number",
+        "description",
         "is_visible",
         "name",
         "price",
@@ -512,6 +537,7 @@ describe("creating a product in the store", () => {
       is_visible: false,
       availability: "disabled",
       bin_picking_number: "BBM01",
+      description: "<p>Folding Walker</p><p>Manufacturer: Acme &lt;Mobility&gt;</p>",
       cost_price: 100,
       upc: "0123456789012",
     });
@@ -535,6 +561,14 @@ describe("creating a product in the store", () => {
       { costPrice: Number.NaN },
       { upc: "" },
       { upc: "9".repeat(33) },
+      { descriptionLines: [] },
+      { descriptionLines: undefined },
+      { descriptionLines: "Folding Walker" },
+      { descriptionLines: [""] },
+      { descriptionLines: [" padded "] },
+      { descriptionLines: ["D".repeat(501)] },
+      { descriptionLines: ["a", "b", "c", "d", "e"] },
+      { descriptionLines: ["ok", 5] },
     ]) {
       const candidate = { ...draft, ...bad } as NewProductDraft;
       expect(isSendableDraft(candidate), JSON.stringify(bad)).toBe(false);
@@ -756,6 +790,7 @@ const toAdd = (id: string, overrides: Row = {}): Row => ({
   costPrice: 10,
   heavyFee: null,
   upc: null,
+  manufacturer: null,
   ...overrides,
 });
 
@@ -914,7 +949,7 @@ describe("creating a batch", () => {
   it("creates the products marked to add, hidden, recording each before the request", async () => {
     const { createSupplierProductsBatch } = await import("./create");
     db.lines = [
-      toAdd("A", { costPrice: 10, heavyFee: 2.5, upc: "0123456789012" }),
+      toAdd("A", { costPrice: 10, heavyFee: 2.5, upc: "0123456789012", manufacturer: "Acme" }),
       toAdd("B", { costPrice: null }),
       // Not part of it: a price line, a product still waiting for a decision, one ignored.
       toAdd("PRICE", { kind: "price_update" }),
@@ -946,6 +981,7 @@ describe("creating a batch", () => {
         is_visible: false,
         availability: "disabled",
         bin_picking_number: "BBM01",
+        description: "<p>Product A</p><p>Manufacturer: Acme</p>",
         cost_price: 12.5,
         upc: "0123456789012",
       },
@@ -958,6 +994,7 @@ describe("creating a batch", () => {
         is_visible: false,
         availability: "disabled",
         bin_picking_number: "BBM01",
+        description: "<p>Product B</p>",
       },
     ]);
     // Every request that was not a read is a POST to the product collection.
@@ -1690,6 +1727,10 @@ describe("approval to create", () => {
     expect(String(db.approvals[0]!.requestSummary)).toMatch(
       /creating 2 new products on Test Store .* hidden from shoppers and not purchasable/,
     );
+    // An approver is told what the request carries, the description included.
+    expect(String(db.approvals[0]!.requestSummary)).toContain(
+      "barcode and the supplier's own description, and no image, category or weight",
+    );
     expect(await approvedCreateApprovalId("u1")).toBeNull();
     expect(await getCreateApproval("u1")).toMatchObject({ status: "pending" });
     await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
@@ -1808,6 +1849,7 @@ describe("the create path stays narrow", () => {
         "availability",
         "bin_picking_number",
         "cost_price",
+        "description",
         "draft",
         "is_visible",
         "name",
@@ -1818,8 +1860,9 @@ describe("the create path stays narrow", () => {
         "weight",
       ].sort(),
     );
+    // The description is built here from plain lines, escaped: never passed in whole.
+    expect(flat).toContain("description: descriptionHtmlOf(draft.descriptionLines),");
     for (const forbidden of [
-      "description",
       "images",
       "categories",
       "custom_url",

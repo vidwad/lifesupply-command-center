@@ -241,6 +241,7 @@ const LINE_SELECT = {
   costPrice: true,
   heavyFee: true,
   upc: true,
+  manufacturer: true,
   sendStatus: true,
 } as const;
 
@@ -458,6 +459,7 @@ export async function createSupplierProductsBatch(
           costPrice: amount(line.costPrice),
           heavyFee: amount(line.heavyFee),
           upc: line.upc,
+          manufacturer: line.manufacturer,
         },
         opened.marker,
       );
