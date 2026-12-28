@@ -15,6 +15,7 @@ const APPROVAL_TYPES = [
   // Approval to send supplier prices to a store (docs/46 §5.1).
   "supplier_price_send",
   "supplier_listing_archive",
+  "supplier_product_create",
 ];
 
 export type NotificationCounts = {

@@ -1,0 +1,1927 @@
+/**
+ * Supplier product create (docs/46 §5.5): the rules, the store reader and
+ * writer against a mocked fetch, the service against a mocked database and
+ * store, and guards that read the source so the write path cannot widen
+ * unnoticed.
+ */
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { isSendableDraft, type NewProductDraft } from "@/lib/new-product-draft";
+import {
+  findStoreListingsBySku,
+  readDraftListing,
+} from "@/server/integrations/bigcommerce/new-listing-read";
+import {
+  buildProductCreateRequestPayload,
+  createBigCommerceDraftProduct,
+} from "@/server/integrations/bigcommerce/product-create-write";
+
+import {
+  attemptMayHaveLanded,
+  buildDraft,
+  chooseMarker,
+  CREATE_ACCESS_REFUSED,
+  CREATE_MAYBE_OURS,
+  CREATE_BATCH_SIZES,
+  CREATE_LANDED_REASON,
+  CREATE_NOT_CONFIRMED_HIDDEN,
+  CREATE_NOT_LANDED_REASON,
+  CREATE_NOTE_LABELS,
+  CREATE_TIME_BUDGET_MS,
+  CREATE_UNKNOWN_REASON,
+  isOurDraft,
+  mayBeOurDraft,
+  MAX_CREATE_BATCH,
+  REQUIRED_CREATE_FLAGS,
+  storedMarkers,
+  storeMessage,
+  type CreateLine,
+} from "./rules";
+
+// ---------------------------------------------------------------- rules ----
+
+const line: CreateLine = {
+  sku: " ABC-1 ",
+  productName: "  Folding Walker  ",
+  proposedPrice: 160,
+  costPrice: 100,
+  heavyFee: null,
+  upc: " 0123456789012 ",
+};
+
+describe("what a new product is created with", () => {
+  it("carries the name, SKU, price, marker, cost and barcode, trimmed", () => {
+    expect(buildDraft(line, "BBM01")).toEqual({
+      ok: true,
+      draft: {
+        name: "Folding Walker",
+        sku: "ABC-1",
+        price: 160,
+        binPickingNumber: "BBM01",
+        costPrice: 100,
+        upc: "0123456789012",
+      },
+    });
+  });
+
+  it("adds the heavy-item fee to the cost, as the price was built", () => {
+    expect(buildDraft({ ...line, heavyFee: 12.5 }, "BBM01")).toMatchObject({
+      draft: { costPrice: 112.5 },
+    });
+    expect(buildDraft({ ...line, heavyFee: -3 }, "BBM01")).toMatchObject({
+      draft: { costPrice: 100 },
+    });
+  });
+
+  it("leaves out a cost the sheet did not give and a barcode that does not fit", () => {
+    expect(buildDraft({ ...line, costPrice: null }, "BBM01")).toMatchObject({
+      draft: { costPrice: null },
+    });
+    expect(buildDraft({ ...line, upc: null }, "BBM01")).toMatchObject({ draft: { upc: null } });
+    expect(buildDraft({ ...line, upc: "9".repeat(33) }, "BBM01")).toMatchObject({
+      draft: { upc: null },
+    });
+    expect(buildDraft({ ...line, upc: "9".repeat(32) }, "BBM01")).toMatchObject({
+      draft: { upc: "9".repeat(32) },
+    });
+  });
+
+  it("refuses a line it cannot create faithfully, and shortens nothing", () => {
+    const refused = (overrides: Partial<CreateLine>, marker: string | null = "BBM01") =>
+      buildDraft({ ...line, ...overrides }, marker);
+    expect(refused({ sku: "  " })).toEqual({ ok: false, reason: "no_sku" });
+    expect(refused({ sku: "S".repeat(256) })).toEqual({ ok: false, reason: "sku_too_long" });
+    expect(refused({ productName: null })).toEqual({ ok: false, reason: "no_name" });
+    expect(refused({ productName: "   " })).toEqual({ ok: false, reason: "no_name" });
+    expect(refused({ productName: "N".repeat(251) })).toEqual({
+      ok: false,
+      reason: "name_too_long",
+    });
+    expect(refused({ productName: "N".repeat(250) })).toMatchObject({ ok: true });
+    expect(refused({ proposedPrice: null })).toEqual({ ok: false, reason: "no_price" });
+    expect(refused({ proposedPrice: 0 })).toEqual({ ok: false, reason: "no_price" });
+    expect(refused({ proposedPrice: -5 })).toEqual({ ok: false, reason: "no_price" });
+    expect(refused({ proposedPrice: Number.NaN })).toEqual({ ok: false, reason: "no_price" });
+    expect(refused({ proposedPrice: 1_000_001 })).toEqual({
+      ok: false,
+      reason: "price_out_of_range",
+    });
+    expect(refused({}, null)).toEqual({ ok: false, reason: "no_marker" });
+    expect(refused({}, "  ")).toEqual({ ok: false, reason: "no_marker" });
+    // Every reason a line can be refused for has words on the page.
+    for (const reason of [
+      "no_sku",
+      "sku_too_long",
+      "no_name",
+      "name_too_long",
+      "no_price",
+      "price_out_of_range",
+      "no_marker",
+      "not_sendable",
+      "sku_already_in_store",
+      "read_failed",
+      "store_rejected",
+      "store_busy",
+      CREATE_UNKNOWN_REASON,
+      CREATE_NOT_LANDED_REASON,
+      CREATE_LANDED_REASON,
+      CREATE_NOT_CONFIRMED_HIDDEN,
+      CREATE_MAYBE_OURS,
+      CREATE_ACCESS_REFUSED,
+    ]) {
+      expect(CREATE_NOTE_LABELS[reason], reason).toBeTruthy();
+    }
+  });
+
+  it("rounds the price to the cent", () => {
+    expect(buildDraft({ ...line, proposedPrice: 15.999 }, "BBM01")).toMatchObject({
+      draft: { price: 16 },
+    });
+  });
+});
+
+describe("whether a product in the store is the one an attempt asked for", () => {
+  const asked = { sku: "ABC-1", name: "Folding Walker", binPickingNumber: "BBM01" };
+  const ours = {
+    sku: "abc-1",
+    name: "folding walker ",
+    isVisible: false,
+    availability: "disabled",
+    binPickingNumber: "bbm01",
+  };
+
+  it("takes the same SKU, name and marker, hidden and not purchasable", () => {
+    expect(isOurDraft(ours, asked)).toBe(true);
+  });
+
+  it("reads a name as a person does, and knows a draft that differs only in its name", () => {
+    expect(isOurDraft({ ...ours, name: "Folding   Walker" }, asked)).toBe(true);
+    const renamed = { ...ours, name: "Walker, folding" };
+    expect(isOurDraft(renamed, asked)).toBe(false);
+    expect(mayBeOurDraft(renamed, asked)).toBe(true);
+    for (const other of [
+      { ...renamed, sku: "ABC-10" },
+      { ...renamed, binPickingNumber: "MCK" },
+      { ...renamed, isVisible: true },
+      { ...renamed, availability: "available" },
+    ]) {
+      expect(mayBeOurDraft(other, asked), JSON.stringify(other)).toBe(false);
+    }
+  });
+
+  it("lets only an attempt that could have reached the store claim a product", () => {
+    expect(attemptMayHaveLanded({ status: "queued", reason: null })).toBe(true);
+    expect(attemptMayHaveLanded({ status: "queued", reason: CREATE_UNKNOWN_REASON })).toBe(true);
+    expect(attemptMayHaveLanded({ status: "failed", reason: CREATE_NOT_LANDED_REASON })).toBe(true);
+    for (const reason of ["store_busy", "store_rejected", "sku_already_in_store", null]) {
+      expect(attemptMayHaveLanded({ status: "failed", reason }), String(reason)).toBe(false);
+    }
+    expect(attemptMayHaveLanded({ status: "sent", reason: null })).toBe(false);
+  });
+
+  it("takes nothing else for ours", () => {
+    for (const other of [
+      { ...ours, sku: "ABC-10" },
+      { ...ours, sku: null },
+      { ...ours, name: "Folding Walker, blue" },
+      { ...ours, name: null },
+      { ...ours, binPickingNumber: "MCK" },
+      { ...ours, binPickingNumber: null },
+      { ...ours, isVisible: true },
+      { ...ours, isVisible: null },
+      { ...ours, availability: "available" },
+      { ...ours, availability: null },
+    ]) {
+      expect(isOurDraft(other, asked), JSON.stringify(other)).toBe(false);
+    }
+  });
+});
+
+describe("the supplier marker a new product is given", () => {
+  it("is the store's commonest plain way of writing the supplier", () => {
+    expect(
+      chooseMarker(
+        ["bbm", "bb"],
+        [
+          { tag: "BBM01", count: 900 },
+          { tag: "BBM01-No Image", count: 2000 },
+          { tag: "BBM01 no image", count: 3000 },
+          { tag: "BB", count: 30 },
+          { tag: "MCK", count: 5000 },
+          { tag: "BBraun", count: 4000 },
+          { tag: null, count: 9000 },
+        ],
+      ),
+    ).toBe("BBM01");
+  });
+
+  it("is the update's first marker, in capitals, when the store has none plain", () => {
+    expect(chooseMarker(["bbm", "bb"], [{ tag: "BBM01-No Image", count: 10 }])).toBe("BBM");
+    expect(chooseMarker(["bbm"], [])).toBe("BBM");
+    // A longer number is another supplier's marker, however common.
+    expect(chooseMarker(["bbm01"], [{ tag: "BBM011", count: 99 }])).toBe("BBM01");
+  });
+
+  it("breaks a tie the same way every time, and is nothing without a marker", () => {
+    const tags = [
+      { tag: "BBM02", count: 5 },
+      { tag: "BBM01", count: 5 },
+    ];
+    expect(chooseMarker(["bbm"], tags)).toBe("BBM01");
+    expect(chooseMarker(["bbm"], [...tags].reverse())).toBe("BBM01");
+    expect(chooseMarker([], tags)).toBeNull();
+  });
+
+  it("reads the markers an update stores", () => {
+    expect(storedMarkers("bbm, bb,  Best Buy ")).toEqual(["bbm", "bb", "best buy"]);
+    expect(storedMarkers(null)).toEqual([]);
+    expect(storedMarkers(" , ")).toEqual([]);
+  });
+
+  it("offers small batches and needs its own flag", () => {
+    expect([...CREATE_BATCH_SIZES]).toEqual([10, 50]);
+    expect(MAX_CREATE_BATCH).toBe(50);
+    expect([...REQUIRED_CREATE_FLAGS]).toEqual([
+      "pricing.intelligence",
+      "pricing.supplier_product_create",
+      "external.writebacks",
+    ]);
+    expect(REQUIRED_CREATE_FLAGS).not.toContain("pricing.supplier_price_writes");
+    expect(REQUIRED_CREATE_FLAGS).not.toContain("pricing.supplier_listing_archive");
+  });
+
+  it("puts what the store said into a short plain line", () => {
+    expect(
+      storeMessage({
+        status: 409,
+        title: "The product name is a duplicate",
+        errors: { name: "The product name\u0007 is a duplicate" },
+      }),
+    ).toBe("The product name is a duplicate name: The product name is a duplicate");
+    expect(storeMessage(null)).toBe("");
+    expect(storeMessage("no")).toBe("");
+    expect(storeMessage({ title: "x".repeat(900) })).toHaveLength(300);
+  });
+});
+
+// ------------------------------------------------------ reader / writer ----
+
+const realFetch = globalThis.fetch;
+const credentials = { storeHash: "abc123", apiToken: "token-xyz", connectionId: "conn-1" };
+type Call = { url: string; init?: RequestInit };
+
+function installFetch(handler: (url: string, init?: RequestInit) => Response): Call[] {
+  const calls: Call[] = [];
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    calls.push({ url: String(input), init });
+    return handler(String(input), init);
+  }) as typeof fetch;
+  return calls;
+}
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
+const draft: NewProductDraft = {
+  name: "Folding Walker",
+  sku: "ABC-1",
+  price: 160,
+  binPickingNumber: "BBM01",
+  costPrice: 100,
+  upc: "0123456789012",
+};
+
+describe("asking the store what it holds under a SKU", () => {
+  it("asks by SKU, with a GET, and returns only rows under that SKU", async () => {
+    const calls = installFetch(() =>
+      jsonResponse({
+        data: [
+          { id: 7, product_id: 3, sku: "abc-1" },
+          { id: 8, product_id: 4, sku: "ABC-10" },
+        ],
+      }),
+    );
+    expect(await findStoreListingsBySku({ credentials, sku: " ABC-1 " })).toEqual({
+      ok: true,
+      matches: [{ productId: "3", variantId: "7", sku: "abc-1" }],
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe(
+      "https://api.bigcommerce.com/stores/abc123/v3/catalog/variants?sku=ABC-1&limit=50&include_fields=sku,product_id",
+    );
+    expect(calls[0]!.init?.method).toBe("GET");
+    installFetch(() => jsonResponse({ data: [] }));
+    expect(await findStoreListingsBySku({ credentials, sku: "ABC-1" })).toEqual({
+      ok: true,
+      matches: [],
+    });
+  });
+
+  it("escapes a SKU with characters a query cannot carry", async () => {
+    const calls = installFetch(() => jsonResponse({ data: [] }));
+    await findStoreListingsBySku({ credentials, sku: "A&B/1 #2" });
+    expect(calls[0]!.url).toContain("?sku=A%26B%2F1%20%232&limit=");
+  });
+
+  it("gives no answer rather than half of one", async () => {
+    const calls = installFetch(() => jsonResponse({ data: {} }));
+    expect(await findStoreListingsBySku({ credentials, sku: "ABC-1" })).toMatchObject({
+      ok: false,
+      status: "shape",
+    });
+    installFetch(() => jsonResponse({}));
+    expect(await findStoreListingsBySku({ credentials, sku: "ABC-1" })).toMatchObject({
+      ok: false,
+      status: "shape",
+    });
+    // A full page: there may be more the answer did not carry.
+    installFetch(() =>
+      jsonResponse({
+        data: Array.from({ length: 50 }, (_, i) => ({ id: i + 1, product_id: 1, sku: "other" })),
+      }),
+    );
+    expect(await findStoreListingsBySku({ credentials, sku: "ABC-1" })).toMatchObject({
+      ok: false,
+      status: "shape",
+    });
+    // The SKU is there, and the row does not say on which product.
+    installFetch(() => jsonResponse({ data: [{ id: 7, sku: "ABC-1" }] }));
+    expect(await findStoreListingsBySku({ credentials, sku: "ABC-1" })).toMatchObject({
+      ok: false,
+      status: "shape",
+    });
+    installFetch(() => jsonResponse({ data: ["ABC-1"] }));
+    expect(await findStoreListingsBySku({ credentials, sku: "ABC-1" })).toMatchObject({
+      ok: false,
+      status: "shape",
+    });
+    installFetch(() => jsonResponse({}, 429));
+    expect(await findStoreListingsBySku({ credentials, sku: "ABC-1" })).toMatchObject({
+      ok: false,
+      status: 429,
+    });
+    installFetch(() => {
+      throw new Error("timeout");
+    });
+    expect(await findStoreListingsBySku({ credentials, sku: "ABC-1" })).toMatchObject({
+      ok: false,
+      status: "network",
+    });
+    expect(calls).toHaveLength(1);
+  });
+
+  it("makes no request for an empty SKU", async () => {
+    const calls = installFetch(() => jsonResponse({ data: [] }));
+    expect(await findStoreListingsBySku({ credentials, sku: "  " })).toMatchObject({ ok: false });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("reads how one product stands, and only the product it asked for", async () => {
+    const calls = installFetch(() =>
+      jsonResponse({
+        data: {
+          id: 3,
+          sku: "ABC-1",
+          name: "Folding Walker",
+          is_visible: false,
+          availability: "disabled",
+          bin_picking_number: "BBM01",
+        },
+      }),
+    );
+    expect(await readDraftListing({ credentials, productId: "3" })).toEqual({
+      ok: true,
+      listing: {
+        id: "3",
+        sku: "ABC-1",
+        name: "Folding Walker",
+        isVisible: false,
+        availability: "disabled",
+        binPickingNumber: "BBM01",
+      },
+    });
+    expect(calls[0]!.url).toBe(
+      "https://api.bigcommerce.com/stores/abc123/v3/catalog/products/3?include_fields=sku,name,is_visible,availability,bin_picking_number",
+    );
+    expect(calls[0]!.init?.method).toBe("GET");
+    expect(await readDraftListing({ credentials, productId: "4" })).toMatchObject({
+      ok: false,
+      status: "shape",
+    });
+    expect(await readDraftListing({ credentials, productId: "3/variants/1" })).toMatchObject({
+      ok: false,
+      status: "shape",
+    });
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe("creating a product in the store", () => {
+  it("sends a hidden, not purchasable product with the fixed fields, to the collection", async () => {
+    const calls = installFetch(() =>
+      jsonResponse({
+        data: {
+          id: 501,
+          sku: "ABC-1",
+          name: "Folding Walker",
+          is_visible: false,
+          availability: "disabled",
+        },
+      }),
+    );
+    const outcome = await createBigCommerceDraftProduct({ credentials, draft });
+    expect(outcome).toMatchObject({
+      ok: true,
+      created: {
+        id: "501",
+        sku: "ABC-1",
+        name: "Folding Walker",
+        isVisible: false,
+        availability: "disabled",
+      },
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("https://api.bigcommerce.com/stores/abc123/v3/catalog/products");
+    expect(calls[0]!.init?.method).toBe("POST");
+    const body = {
+      name: "Folding Walker",
+      type: "physical",
+      sku: "ABC-1",
+      price: 160,
+      weight: 0,
+      is_visible: false,
+      availability: "disabled",
+      bin_picking_number: "BBM01",
+      cost_price: 100,
+      upc: "0123456789012",
+    };
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual(body);
+    expect(buildProductCreateRequestPayload(draft)).toEqual({
+      method: "POST",
+      path: "/v3/catalog/products",
+      body,
+    });
+  });
+
+  it("leaves out the cost and the barcode when the sheet gave none", async () => {
+    const calls = installFetch(() => jsonResponse({ data: { id: 1 } }));
+    await createBigCommerceDraftProduct({
+      credentials,
+      draft: { ...draft, costPrice: null, upc: null },
+    });
+    expect(Object.keys(JSON.parse(String(calls[0]!.init?.body)) as object).sort()).toEqual(
+      [
+        "availability",
+        "bin_picking_number",
+        "is_visible",
+        "name",
+        "price",
+        "sku",
+        "type",
+        "weight",
+      ].sort(),
+    );
+  });
+
+  it("cannot be asked for a visible product, or handed a field to pass through", async () => {
+    const calls = installFetch(() => jsonResponse({ data: { id: 1 } }));
+    await createBigCommerceDraftProduct({
+      credentials,
+      draft: {
+        ...draft,
+        is_visible: true,
+        isVisible: true,
+        availability: "available",
+        description: "<p>x</p>",
+        categories: [1],
+        images: [{ image_url: "https://example.com/x.png" }],
+      } as never,
+    });
+    expect(JSON.parse(String(calls[0]!.init?.body))).toEqual({
+      name: "Folding Walker",
+      type: "physical",
+      sku: "ABC-1",
+      price: 160,
+      weight: 0,
+      is_visible: false,
+      availability: "disabled",
+      bin_picking_number: "BBM01",
+      cost_price: 100,
+      upc: "0123456789012",
+    });
+  });
+
+  it("refuses a draft that does not fit, without a request", async () => {
+    const calls = installFetch(() => jsonResponse({}));
+    for (const bad of [
+      { name: "" },
+      { name: " padded " },
+      { name: "N".repeat(251) },
+      { sku: "" },
+      { sku: "S".repeat(256) },
+      { price: 0 },
+      { price: -1 },
+      { price: Number.POSITIVE_INFINITY },
+      { price: 1_000_001 },
+      { price: "160" },
+      { binPickingNumber: "" },
+      { costPrice: -1 },
+      { costPrice: Number.NaN },
+      { upc: "" },
+      { upc: "9".repeat(33) },
+    ]) {
+      const candidate = { ...draft, ...bad } as NewProductDraft;
+      expect(isSendableDraft(candidate), JSON.stringify(bad)).toBe(false);
+      expect(await createBigCommerceDraftProduct({ credentials, draft: candidate })).toMatchObject({
+        ok: false,
+        status: "shape",
+      });
+    }
+    expect(calls).toHaveLength(0);
+    expect(isSendableDraft(draft)).toBe(true);
+    expect(isSendableDraft({ ...draft, costPrice: 0 })).toBe(true);
+  });
+
+  it("reports a refusal, a lost answer, and an answer that does not say what was created", async () => {
+    installFetch(() => jsonResponse({ title: "duplicate" }, 409));
+    expect(await createBigCommerceDraftProduct({ credentials, draft })).toMatchObject({
+      ok: false,
+      status: 409,
+      response: { title: "duplicate" },
+    });
+    installFetch(() => {
+      throw new Error("timeout");
+    });
+    expect(await createBigCommerceDraftProduct({ credentials, draft })).toMatchObject({
+      ok: false,
+      status: "network",
+    });
+    installFetch(() => jsonResponse({ data: {} }));
+    expect(await createBigCommerceDraftProduct({ credentials, draft })).toMatchObject({
+      ok: true,
+      created: { id: null, sku: null, isVisible: null, availability: null },
+    });
+    installFetch(() => jsonResponse({ data: { id: "501", sku: 5 } }));
+    expect(await createBigCommerceDraftProduct({ credentials, draft })).toMatchObject({
+      ok: true,
+      created: { id: null, sku: null },
+    });
+  });
+});
+
+// -------------------------------------------------------------- service ----
+
+type Row = Record<string, unknown>;
+const db = vi.hoisted(() => ({
+  flagsOff: [] as string[],
+  update: null as Row | null,
+  lines: [] as Row[],
+  logs: [] as Row[],
+  events: [] as string[],
+  audits: [] as Row[],
+  approvals: [] as Row[],
+  runs: [] as Row[],
+  tags: [] as Row[],
+  credentialsOk: true,
+}));
+
+vi.mock("@/server/audit", () => ({
+  writeAudit: vi.fn(async (input: Row) => {
+    db.audits.push(input);
+  }),
+}));
+vi.mock("@/server/services/feature-flags", () => ({
+  isFeatureOn: vi.fn(async (flag: string) => !db.flagsOff.includes(flag)),
+}));
+vi.mock("@/server/integrations/bigcommerce/store-credentials", () => ({
+  BC_BASE: "https://api.bigcommerce.com",
+  resolveStoreCredentials: vi.fn(async () =>
+    db.credentialsOk
+      ? {
+          ok: true,
+          credentials: { storeHash: "abc123", apiToken: "token-xyz", connectionId: "conn-1" },
+        }
+      : { ok: false, reason: "This store has no working BigCommerce connection." },
+  ),
+}));
+
+/**
+ * An in-memory database that evaluates the where, order and take it is
+ * given. A mock that ignored them would pass whatever the service asked for,
+ * and a dropped filter is exactly the regression these tests exist to catch.
+ */
+vi.mock("@/server/db/client", () => {
+  const time = (value: unknown) => (value instanceof Date ? value.getTime() : null);
+  const holds = (cond: unknown, value: unknown): boolean => {
+    if (cond === undefined) return true;
+    if (cond === null) return value == null;
+    if (cond instanceof Date) return time(value) === cond.getTime();
+    if (typeof cond === "object") {
+      const c = cond as Row;
+      if ("in" in c) return value != null && (c.in as unknown[]).includes(value);
+      if ("lt" in c) return time(value) != null && time(value)! < time(c.lt)!;
+      if ("not" in c) return c.not === null ? value != null : value !== c.not;
+      throw new Error(`mock database: unsupported condition ${JSON.stringify(cond)}`);
+    }
+    return value === cond;
+  };
+  const matches = (row: Row, where: Row | undefined): boolean =>
+    Object.entries(where ?? {}).every(([key, cond]) =>
+      key === "OR"
+        ? (cond as Row[]).some((branch) => matches(row, branch))
+        : holds(cond, row[key] ?? null),
+    );
+  const ordered = (rows: Row[], orderBy: Row[] | undefined): Row[] =>
+    [...rows].sort((x, y) => {
+      for (const clause of orderBy ?? []) {
+        const [field, how] = Object.entries(clause)[0]!;
+        const spec = typeof how === "string" ? { sort: how, nulls: "last" } : (how as Row);
+        const a = x[field] ?? null;
+        const b = y[field] ?? null;
+        if (a === null || b === null) {
+          if (a === b) continue;
+          return (a === null) === (spec.nulls === "first") ? -1 : 1;
+        }
+        const ra = a instanceof Date ? a.getTime() : (a as number | string);
+        const rb = b instanceof Date ? b.getTime() : (b as number | string);
+        if (ra === rb) continue;
+        return (ra < rb ? -1 : 1) * (spec.sort === "desc" ? -1 : 1);
+      }
+      return 0;
+    });
+  const find = (rows: Row[], args: { where?: Row; orderBy?: Row[]; take?: number }) =>
+    ordered(
+      rows.filter((row) => matches(row, args.where)),
+      args.orderBy,
+    ).slice(0, args.take ?? rows.length);
+  const table = (rows: () => Row[], label: string) => ({
+    findMany: vi.fn(async (args: { where?: Row; orderBy?: Row[]; take?: number }) =>
+      find(rows(), args),
+    ),
+    findFirst: vi.fn(
+      async (args: { where?: Row; orderBy?: Row[] }) => find(rows(), args)[0] ?? null,
+    ),
+    update: vi.fn(async (args: { where: { id: string }; data: Row }) => {
+      const found = rows().find((row) => row.id === args.where.id);
+      if (!found) throw new Error(`mock database: no ${label} ${args.where.id}`);
+      Object.assign(found, args.data);
+      const what = args.data.sendStatus ?? args.data.status ?? args.data.reason ?? "answered";
+      db.events.push(`${label} ${args.where.id} ${String(what)}`);
+      return found;
+    }),
+    updateMany: vi.fn(async (args: { where: Row; data: Row }) => {
+      const hit = rows().filter((row) => matches(row, args.where));
+      for (const row of hit) Object.assign(row, args.data);
+      return { count: hit.length };
+    }),
+    count: vi.fn(
+      async (args: { where?: Row }) => rows().filter((row) => matches(row, args.where)).length,
+    ),
+  });
+  return {
+    prisma: {
+      supplierPriceUpdate: {
+        findUnique: vi.fn(async () => db.update),
+        updateMany: vi.fn(async (args: { where: Row; data: Row }) => {
+          if (!db.update || !matches(db.update, args.where)) return { count: 0 };
+          Object.assign(db.update, args.data);
+          return { count: 1 };
+        }),
+      },
+      supplierPriceUpdateItem: {
+        ...table(() => db.lines, "item"),
+        groupBy: vi.fn(async (args: { where?: Row }) => {
+          const counts = new Map<unknown, number>();
+          for (const row of db.lines.filter((candidate) => matches(candidate, args.where))) {
+            counts.set(row.sendStatus ?? null, (counts.get(row.sendStatus ?? null) ?? 0) + 1);
+          }
+          return [...counts].map(([sendStatus, n]) => ({ sendStatus, _count: { _all: n } }));
+        }),
+      },
+      supplierPriceSendRun: table(() => db.runs, "run"),
+      product: {
+        groupBy: vi.fn(async (args: { where?: Row }) =>
+          db.tags
+            .filter((row) => matches(row, args.where))
+            .map((row) => ({ supplierTag: row.supplierTag, _count: { _all: row.count } })),
+        ),
+      },
+      approval: {
+        ...table(() => db.approvals, "approval"),
+        create: vi.fn(async (args: { data: Row }) => {
+          const row: Row = { id: `approval${db.approvals.length + 1}`, ...args.data };
+          db.approvals.push(row);
+          return row;
+        }),
+      },
+      supplierProductCreateLog: {
+        ...table(() => db.logs, "log"),
+        create: vi.fn(async (args: { data: Row }) => {
+          const row: Row = {
+            id: `log${db.logs.length + 1}`,
+            reason: null,
+            bigcommerceProductId: null,
+            completedAt: null,
+            createdAt: new Date(Date.now() + db.logs.length),
+            ...args.data,
+          };
+          db.logs.push(row);
+          db.events.push(`log created ${String(row.status)} ${String(row.sku)}`);
+          return row;
+        }),
+      },
+    },
+  };
+});
+
+/** A new product a person marked "to add" in an approved update. */
+const toAdd = (id: string, overrides: Row = {}): Row => ({
+  id,
+  supplierPriceUpdateId: "u1",
+  kind: "new_product",
+  status: "ready",
+  sendStatus: null,
+  sendNote: null,
+  sendTriedAt: null,
+  sentAt: null,
+  sku: id,
+  productName: `Product ${id}`,
+  proposedPrice: 16,
+  costPrice: 10,
+  heavyFee: null,
+  upc: null,
+  ...overrides,
+});
+
+let seeded = 0;
+/** An attempt as the service leaves it. */
+const attempt = (id: string, itemId: string, overrides: Row = {}): Row => ({
+  id,
+  supplierPriceUpdateId: "u1",
+  supplierPriceUpdateItemId: itemId,
+  storeId: "store1",
+  sku: itemId,
+  name: `Product ${itemId}`,
+  binPickingNumber: "BBM01",
+  price: 16,
+  bigcommerceProductId: null,
+  status: "queued",
+  reason: null,
+  completedAt: null,
+  createdAt: new Date(2026, 0, 1, 0, 0, (seeded += 1)),
+  ...overrides,
+});
+
+const approvedUpdate = (): Row => ({
+  id: "u1",
+  storeId: "store1",
+  status: "approved",
+  approvedAt: new Date(2026, 0, 1),
+  sendLeaseUntil: null,
+  supplierMarkers: "bbm, bb",
+  fileName: "catalogue.xlsx",
+  store: { name: "Test Store" },
+});
+
+const createApproval = (overrides: Row = {}): Row => ({
+  id: "ap1",
+  approvalType: "supplier_product_create",
+  relatedEntityType: "SupplierPriceUpdate",
+  relatedEntityId: "u1",
+  status: "approved",
+  requestedAt: new Date(2026, 0, 2),
+  decidedAt: new Date(2026, 0, 3),
+  ...overrides,
+});
+
+type StoreProduct = {
+  id: number;
+  sku: string;
+  name: string;
+  is_visible: boolean;
+  availability: string;
+  bin_picking_number: string;
+};
+const inStore = (id: number, sku: string, overrides: Partial<StoreProduct> = {}): StoreProduct => ({
+  id,
+  sku,
+  name: `Product ${sku}`,
+  is_visible: true,
+  availability: "available",
+  bin_picking_number: "BBM01",
+  ...overrides,
+});
+
+type WriteOutcome = "ok" | "lost-answer" | "lost-request" | Response;
+/**
+ * A store that keeps its state: it answers a SKU search from what it holds,
+ * rejects a duplicate SKU or name as BigCommerce does, and a product whose
+ * answer is lost is created all the same.
+ */
+function liveStore(
+  products: StoreProduct[],
+  hooks: {
+    onWrite?: (sku: string, call: number) => WriteOutcome;
+    onFind?: (sku: string, call: number) => Response | undefined;
+    onRead?: (productId: string) => Response | undefined;
+    echo?: (created: StoreProduct) => unknown;
+  } = {},
+): Call[] {
+  let writes = 0;
+  let finds = 0;
+  let nextId = 500;
+  return installFetch((url, init) => {
+    const path = url.split("/v3")[1] ?? "";
+    db.events.push(`${init?.method} ${path.split("&")[0]}`);
+    if (init?.method === "POST") {
+      if (path !== "/catalog/products") return jsonResponse({}, 404);
+      writes += 1;
+      const body = JSON.parse(String(init.body)) as StoreProduct;
+      const outcome = hooks.onWrite ? hooks.onWrite(body.sku, writes) : "ok";
+      if (outcome instanceof Response) return outcome;
+      if (outcome === "lost-request") throw new Error("connection refused");
+      const lower = (value: string) => value.trim().toLowerCase();
+      if (
+        products.some((p) => lower(p.sku) === lower(body.sku) || lower(p.name) === lower(body.name))
+      ) {
+        return jsonResponse({ status: 409, title: "The product sku or name is a duplicate" }, 409);
+      }
+      const created = { ...body, id: (nextId += 1) };
+      products.push(created);
+      if (outcome === "lost-answer") throw new Error("The operation was aborted due to timeout");
+      return jsonResponse({ data: hooks.echo ? hooks.echo(created) : created });
+    }
+    if (init?.method !== "GET") return jsonResponse({}, 405);
+    const bySku = /^\/catalog\/variants\?sku=([^&]*)/.exec(path);
+    if (bySku) {
+      finds += 1;
+      const sku = decodeURIComponent(bySku[1]!);
+      const forced = hooks.onFind?.(sku, finds);
+      if (forced) return forced;
+      return jsonResponse({
+        data: products
+          .filter((p) => p.sku.toLowerCase() === sku.toLowerCase())
+          .map((p) => ({ id: p.id + 10_000, product_id: p.id, sku: p.sku })),
+      });
+    }
+    const byId = /^\/catalog\/products\/(\d+)\?/.exec(path);
+    if (byId) {
+      const forced = hooks.onRead?.(byId[1]!);
+      if (forced) return forced;
+      const found = products.find((p) => String(p.id) === byId[1]);
+      return found ? jsonResponse({ data: found }) : jsonResponse({}, 404);
+    }
+    return jsonResponse({}, 404);
+  });
+}
+
+const posts = (calls: Call[]) => calls.filter((call) => call.init?.method === "POST");
+const nonGets = (calls: Call[]) => calls.filter((call) => call.init?.method !== "GET");
+const batch = {
+  updateId: "u1",
+  actorUserId: "user1",
+  actorPermissions: ["pricing.writeback_bigcommerce"],
+  batchSize: 10,
+};
+const lineOf = (id: string) => db.lines.find((row) => row.id === id)!;
+
+beforeEach(() => {
+  db.flagsOff = [];
+  db.update = approvedUpdate();
+  db.lines = [];
+  db.logs = [];
+  db.events = [];
+  db.audits = [];
+  db.approvals = [createApproval()];
+  db.runs = [];
+  db.tags = [
+    { storeId: "store1", deletedAt: null, supplierTag: "BBM01", count: 40 },
+    { storeId: "store1", deletedAt: null, supplierTag: "BBM01-No Image", count: 90 },
+    { storeId: "store1", deletedAt: null, supplierTag: "MCK", count: 500 },
+    { storeId: "store2", deletedAt: null, supplierTag: "BBM", count: 900 },
+    { storeId: "store1", deletedAt: new Date(), supplierTag: "BB", count: 900 },
+  ];
+  db.credentialsOk = true;
+});
+
+describe("creating a batch", () => {
+  it("creates the products marked to add, hidden, recording each before the request", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [
+      toAdd("A", { costPrice: 10, heavyFee: 2.5, upc: "0123456789012" }),
+      toAdd("B", { costPrice: null }),
+      // Not part of it: a price line, a product still waiting for a decision, one ignored.
+      toAdd("PRICE", { kind: "price_update" }),
+      toAdd("OFF", { kind: "not_on_list" }),
+      toAdd("WAIT", { status: "needs_review" }),
+      toAdd("IGNORED", { status: "excluded" }),
+      // Marked to add, in another update.
+      toAdd("OTHER-UPDATE", { supplierPriceUpdateId: "u2" }),
+    ];
+    const products: StoreProduct[] = [inStore(1, "EXISTING")];
+    const calls = liveStore(products);
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toEqual({
+      attempted: 2,
+      created: 2,
+      alreadyThere: 0,
+      refused: 0,
+      failed: 0,
+      stopped: null,
+      stopKind: null,
+    });
+    expect(posts(calls).map((call) => JSON.parse(String(call.init?.body)))).toEqual([
+      {
+        name: "Product A",
+        type: "physical",
+        sku: "A",
+        price: 16,
+        weight: 0,
+        is_visible: false,
+        availability: "disabled",
+        bin_picking_number: "BBM01",
+        cost_price: 12.5,
+        upc: "0123456789012",
+      },
+      {
+        name: "Product B",
+        type: "physical",
+        sku: "B",
+        price: 16,
+        weight: 0,
+        is_visible: false,
+        availability: "disabled",
+        bin_picking_number: "BBM01",
+      },
+    ]);
+    // Every request that was not a read is a POST to the product collection.
+    expect(
+      nonGets(calls).map((call) => `${call.init?.method} ${call.url.split("/v3")[1]}`),
+    ).toEqual(["POST /catalog/products", "POST /catalog/products"]);
+    expect(products.map((p) => p.sku)).toEqual(["EXISTING", "A", "B"]);
+    expect(products[0]).toEqual(inStore(1, "EXISTING"));
+    expect(db.logs).toHaveLength(2);
+    expect(db.logs[0]).toMatchObject({
+      supplierPriceUpdateId: "u1",
+      supplierPriceUpdateItemId: "A",
+      storeId: "store1",
+      sku: "A",
+      name: "Product A",
+      binPickingNumber: "BBM01",
+      price: 16,
+      status: "sent",
+      reason: null,
+      bigcommerceProductId: "501",
+      responseStatus: "200",
+      actorUserId: "user1",
+      requestPayload: { method: "POST", path: "/v3/catalog/products" },
+    });
+    expect(lineOf("A")).toMatchObject({ sendStatus: "sent", sendNote: null });
+    expect(lineOf("A").sentAt).toBeInstanceOf(Date);
+    for (const id of ["PRICE", "OFF", "WAIT", "IGNORED", "OTHER-UPDATE"]) {
+      expect(lineOf(id).sendStatus, id).toBeNull();
+    }
+    // For each line: the store is asked, the row is written, then the request goes out.
+    expect(db.events.slice(0, 5)).toEqual([
+      "GET /catalog/variants?sku=A",
+      "log created queued A",
+      "item A queued",
+      "POST /catalog/products",
+      "log log1 sent",
+    ]);
+    expect(db.update?.sendLeaseUntil).toBeNull();
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "pricing.supplier_product_create_batch",
+      entityId: "u1",
+      afterData: { created: 2 },
+    });
+  });
+
+  it("gives each product the store's own way of writing the supplier, from this store only", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A")];
+    db.tags = [
+      { storeId: "store1", deletedAt: null, supplierTag: "BBM01-No Image", count: 90 },
+      { storeId: "store2", deletedAt: null, supplierTag: "BBM07", count: 900 },
+      { storeId: "store1", deletedAt: new Date(), supplierTag: "BB", count: 900 },
+      { storeId: "store1", deletedAt: null, supplierTag: null, count: 5000 },
+    ];
+    const calls = liveStore([]);
+    await createSupplierProductsBatch(batch);
+    expect(JSON.parse(String(posts(calls)[0]!.init?.body))).toMatchObject({
+      bin_picking_number: "BBM",
+    });
+  });
+
+  it("creates nothing under a SKU the store already has, and leaves that listing alone", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A"), toAdd("B")];
+    const existing = inStore(1, "a", { name: "Something else entirely" });
+    const products = [existing];
+    const calls = liveStore(products);
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 2, created: 1, refused: 1, stopped: null });
+    expect(posts(calls)).toHaveLength(1);
+    expect(nonGets(calls)).toHaveLength(1);
+    expect(products[0]).toEqual(inStore(1, "a", { name: "Something else entirely" }));
+    expect(lineOf("A")).toMatchObject({ sendStatus: "refused", sendNote: "sku_already_in_store" });
+    expect(db.logs.map((log) => log.sku)).toEqual(["B"]);
+  });
+
+  it("does not take a hidden draft for its own when no attempt of this line asked for it", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A")];
+    // Exactly what this feature would create, made by someone else.
+    const products = [inStore(1, "A", { is_visible: false, availability: "disabled" })];
+    const calls = liveStore(products);
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ created: 0, alreadyThere: 0, refused: 1 });
+    expect(posts(calls)).toHaveLength(0);
+    expect(lineOf("A")).toMatchObject({ sendStatus: "refused", sendNote: "sku_already_in_store" });
+    expect(db.logs).toHaveLength(0);
+  });
+
+  it("does not take a draft for its own on the strength of another line's attempt", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A")];
+    // Another line once asked for exactly this product; this line never did.
+    db.logs = [attempt("log1", "Z", { sku: "A", name: "Product A", status: "failed" })];
+    const products = [inStore(1, "A", { is_visible: false, availability: "disabled" })];
+    const calls = liveStore(products);
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ alreadyThere: 0, refused: 1 });
+    expect(posts(calls)).toHaveLength(0);
+    expect(db.logs[0]).toMatchObject({ status: "failed", bigcommerceProductId: null });
+  });
+
+  it("tries failed lines again least recently tried first", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [
+      toAdd("A", { sendStatus: "failed", sendTriedAt: new Date(2026, 0, 3) }),
+      toAdd("B", { sendStatus: "failed", sendTriedAt: new Date(2026, 0, 1) }),
+      toAdd("C", { sendStatus: "failed", sendTriedAt: new Date(2026, 0, 2) }),
+    ];
+    const calls = liveStore([]);
+    await createSupplierProductsBatch({ ...batch, batchSize: 10 });
+    expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual([
+      "B",
+      "C",
+      "A",
+    ]);
+  });
+
+  it("refuses a line it cannot create faithfully without a request", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [
+      toAdd("A", { productName: null }),
+      toAdd("B", { proposedPrice: null }),
+      toAdd("C", { productName: "N".repeat(251) }),
+      toAdd("D"),
+    ];
+    const calls = liveStore([]);
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 4, created: 1, refused: 3 });
+    expect(posts(calls)).toHaveLength(1);
+    expect(lineOf("A")).toMatchObject({ sendStatus: "refused", sendNote: "no_name" });
+    expect(lineOf("B")).toMatchObject({ sendStatus: "refused", sendNote: "no_price" });
+    expect(lineOf("C")).toMatchObject({ sendStatus: "refused", sendNote: "name_too_long" });
+    expect(db.logs).toHaveLength(1);
+  });
+
+  it("takes at most the batch size, untried lines by SKU, and never more than the maximum", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = Array.from({ length: 70 }, (_, i) => toAdd(`S${String(i).padStart(2, "0")}`));
+    const calls = liveStore([]);
+    expect(await createSupplierProductsBatch({ ...batch, batchSize: 10 })).toMatchObject({
+      attempted: 10,
+      created: 10,
+    });
+    expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual(
+      Array.from({ length: 10 }, (_, i) => `S0${i}`),
+    );
+    expect(await createSupplierProductsBatch({ ...batch, batchSize: 5000 })).toMatchObject({
+      attempted: 50,
+      created: 50,
+    });
+    for (const bad of [0, -1, 2.5, Number.NaN]) {
+      await expect(createSupplierProductsBatch({ ...batch, batchSize: bad })).rejects.toThrow(
+        /how many/,
+      );
+    }
+    expect(posts(calls)).toHaveLength(60);
+  });
+
+  it("stops taking lines when the time budget is spent", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A"), toAdd("B"), toAdd("C")];
+    const calls = liveStore([]);
+    let ticks = 0;
+    const result = await createSupplierProductsBatch({
+      ...batch,
+      now: () => (ticks++ < 2 ? 0 : CREATE_TIME_BUDGET_MS + 1),
+    });
+    expect(result).toMatchObject({ attempted: 1, created: 1, stopKind: "time_limit" });
+    expect(posts(calls)).toHaveLength(1);
+    expect(db.update?.sendLeaseUntil).toBeNull();
+  });
+});
+
+describe("what holds a batch back", () => {
+  const refusal = async (reason: string, message: RegExp) => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A")];
+    const calls = liveStore([]);
+    await expect(createSupplierProductsBatch(batch)).rejects.toThrow(message);
+    expect(calls).toHaveLength(0);
+    expect(db.logs).toHaveLength(0);
+    expect(lineOf("A").sendStatus).toBeNull();
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "pricing.supplier_product_create_refused",
+      afterData: { reason },
+    });
+  };
+
+  it("the permission to write to the store", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A")];
+    const calls = liveStore([]);
+    await expect(
+      createSupplierProductsBatch({
+        ...batch,
+        actorPermissions: ["pricing.approve_recommendations", "pricing.view"],
+      }),
+    ).rejects.toThrow(/permission to write to BigCommerce/);
+    expect(calls).toHaveLength(0);
+    expect(db.audits.at(-1)).toMatchObject({ afterData: { reason: "missing_permission" } });
+  });
+
+  it("each of the three flags, and neither of the other features' switches stands in", async () => {
+    for (const flag of REQUIRED_CREATE_FLAGS) {
+      db.flagsOff = [flag];
+      await refusal("flags_off", /switched off/);
+    }
+    // With every other flag in the world on, its own being off is enough.
+    db.flagsOff = ["pricing.supplier_product_create"];
+    await refusal("flags_off", /pricing\.supplier_product_create/);
+  });
+
+  it("an update that is not approved, or is gone", async () => {
+    db.update = { ...approvedUpdate(), status: "draft", approvedAt: null };
+    await refusal("not_approved", /only for an approved update/);
+    db.update = { ...approvedUpdate(), status: "cancelled" };
+    await refusal("not_approved", /only for an approved update/);
+    db.update = { ...approvedUpdate(), approvedAt: null };
+    await refusal("not_approved", /only for an approved update/);
+    db.update = null;
+    await refusal("not_found", /no longer exists/);
+  });
+
+  it("an approval of its own: pending, rejected, another type's or another update's is none", async () => {
+    for (const approvals of [
+      [],
+      [createApproval({ status: "pending" })],
+      [createApproval({ status: "rejected" })],
+      [createApproval({ approvalType: "supplier_price_send" })],
+      [createApproval({ approvalType: "supplier_listing_archive" })],
+      [createApproval({ relatedEntityId: "u2" })],
+      [createApproval({ relatedEntityType: "Report" })],
+    ]) {
+      db.approvals = approvals;
+      await refusal("no_create_approval", /has not been approved/);
+    }
+  });
+
+  it("a background price run on the update", async () => {
+    db.runs = [
+      {
+        id: "r1",
+        supplierPriceUpdateId: "u1",
+        status: "running",
+        startedAt: new Date(),
+        heartbeatAt: new Date(),
+      },
+    ];
+    await refusal("run_going", /background price run/);
+  });
+
+  it("an update with no supplier marker: nothing is created unmarked", async () => {
+    db.update = { ...approvedUpdate(), supplierMarkers: null };
+    await refusal("no_marker", /no supplier marker/);
+    db.update = { ...approvedUpdate(), supplierMarkers: " , " };
+    await refusal("no_marker", /no supplier marker/);
+  });
+
+  it("a store with no working connection", async () => {
+    db.credentialsOk = false;
+    await refusal("no_store_connection", /no working BigCommerce connection/);
+  });
+
+  it("another batch that holds the update", async () => {
+    db.update = { ...approvedUpdate(), sendLeaseUntil: new Date(Date.now() + 60_000) };
+    await refusal("batch_running", /Another batch/);
+    // A lease that has run out holds nothing.
+    const { createSupplierProductsBatch } = await import("./create");
+    db.update = { ...approvedUpdate(), sendLeaseUntil: new Date(Date.now() - 1000) };
+    db.lines = [toAdd("A")];
+    liveStore([]);
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ created: 1 });
+  });
+});
+
+describe("stopping a batch that is running", () => {
+  it("the kill switch stops it before the next product", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A"), toAdd("B"), toAdd("C")];
+    const products: StoreProduct[] = [];
+    const calls = liveStore(products, {
+      onWrite: () => {
+        db.flagsOff = ["external.writebacks"];
+        return "ok";
+      },
+    });
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 1, created: 1, stopKind: "store" });
+    expect(result.stopped).toMatch(/switched off while this batch ran/);
+    expect(posts(calls)).toHaveLength(1);
+    expect(products.map((p) => p.sku)).toEqual(["A"]);
+    expect(lineOf("B").sendStatus).toBeNull();
+    expect(db.logs).toHaveLength(1);
+  });
+
+  it("a cancellation stops it before the next product", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A"), toAdd("B")];
+    const calls = liveStore([], {
+      onWrite: () => {
+        db.update!.status = "cancelled";
+        return "ok";
+      },
+    });
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 1, created: 1, stopKind: "store" });
+    expect(result.stopped).toMatch(/cancelled/);
+    expect(posts(calls)).toHaveLength(1);
+    expect(lineOf("B").sendStatus).toBeNull();
+  });
+});
+
+describe("answers that are not clear", () => {
+  it("a lost answer stops the batch, and the next press finds the product without creating another", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A"), toAdd("B")];
+    const products: StoreProduct[] = [];
+    const calls = liveStore(products, {
+      onWrite: (_sku, call) => (call === 1 ? "lost-answer" : "ok"),
+    });
+    const first = await createSupplierProductsBatch(batch);
+    expect(first).toMatchObject({ attempted: 1, created: 0, failed: 1, stopKind: "unclear" });
+    expect(lineOf("A")).toMatchObject({ sendStatus: "queued", sendNote: CREATE_UNKNOWN_REASON });
+    expect(db.logs[0]).toMatchObject({ status: "queued", reason: CREATE_UNKNOWN_REASON });
+    expect(lineOf("B").sendStatus).toBeNull();
+    expect(products.map((p) => p.sku)).toEqual(["A"]);
+
+    const second = await createSupplierProductsBatch(batch);
+    expect(second).toMatchObject({ attempted: 2, created: 1, alreadyThere: 1, failed: 0 });
+    expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual([
+      "A",
+      "B",
+    ]);
+    expect(products.map((p) => p.sku)).toEqual(["A", "B"]);
+    expect(db.logs[0]).toMatchObject({
+      status: "sent",
+      reason: CREATE_LANDED_REASON,
+      bigcommerceProductId: "501",
+    });
+    expect(lineOf("A")).toMatchObject({ sendStatus: "sent", sendNote: null });
+  });
+
+  it("a request that never arrived is found not to have landed, and the product is created then", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A")];
+    const products: StoreProduct[] = [];
+    const calls = liveStore(products, {
+      onWrite: (_sku, call) => (call === 1 ? "lost-request" : "ok"),
+    });
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ stopKind: "unclear" });
+    expect(products).toHaveLength(0);
+    const second = await createSupplierProductsBatch(batch);
+    expect(second).toMatchObject({ attempted: 1, created: 1, alreadyThere: 0 });
+    expect(posts(calls)).toHaveLength(2);
+    expect(db.logs.map((log) => [log.status, log.reason])).toEqual([
+      ["failed", CREATE_NOT_LANDED_REASON],
+      ["sent", null],
+    ]);
+    expect(db.logs[0]!.completedAt).toBeInstanceOf(Date);
+    expect(products.map((p) => p.sku)).toEqual(["A"]);
+  });
+
+  it("an unsettled attempt whose SKU now belongs to someone else's listing is closed, and nothing is created", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A", { sendStatus: "queued", sendNote: CREATE_UNKNOWN_REASON })];
+    db.logs = [attempt("log1", "A")];
+    // The same SKU, shown to shoppers: not what the attempt asked for.
+    for (const theirs of [
+      inStore(1, "A"),
+      inStore(1, "A", { is_visible: false, availability: "disabled", bin_picking_number: "MCK" }),
+      inStore(1, "A", { is_visible: false, availability: "available" }),
+    ]) {
+      db.lines = [toAdd("A", { sendStatus: "queued", sendNote: CREATE_UNKNOWN_REASON })];
+      db.logs = [attempt("log1", "A")];
+      const products = [theirs];
+      const before = { ...theirs };
+      const calls = liveStore(products);
+      const result = await createSupplierProductsBatch(batch);
+      expect(result).toMatchObject({ created: 0, alreadyThere: 0, refused: 1 });
+      expect(nonGets(calls)).toHaveLength(0);
+      expect(products).toEqual([before]);
+      expect(db.logs[0]).toMatchObject({ status: "failed", reason: "sku_already_in_store" });
+      expect(lineOf("A")).toMatchObject({
+        sendStatus: "refused",
+        sendNote: "sku_already_in_store",
+      });
+    }
+  });
+
+  it("a hidden draft with our marker under another name is neither claimed nor disowned", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A", { sendStatus: "queued", sendNote: CREATE_UNKNOWN_REASON }), toAdd("B")];
+    db.logs = [attempt("log1", "A", { reason: CREATE_UNKNOWN_REASON })];
+    const products = [
+      inStore(9, "A", { is_visible: false, availability: "disabled", name: "Product A (tidied)" }),
+    ];
+    const calls = liveStore(products);
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({
+      attempted: 2,
+      created: 1,
+      alreadyThere: 0,
+      refused: 0,
+      failed: 1,
+    });
+    expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual([
+      "B",
+    ]);
+    expect(products[0]).toMatchObject({ name: "Product A (tidied)", is_visible: false });
+    // Still on the line, with the store's id for a person to look at.
+    expect(db.logs[0]).toMatchObject({
+      status: "queued",
+      reason: CREATE_MAYBE_OURS,
+      bigcommerceProductId: "9",
+    });
+    expect(lineOf("A")).toMatchObject({ sendStatus: "queued", sendNote: CREATE_MAYBE_OURS });
+    // Once the name is as asked again, the next press takes it for ours.
+    products[0]!.name = "Product  A";
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ alreadyThere: 1, created: 0 });
+    expect(db.logs[0]).toMatchObject({ status: "sent", bigcommerceProductId: "9" });
+    expect(posts(calls)).toHaveLength(1);
+  });
+
+  it("a conflict the store cannot then explain leaves the line unsettled, not refused", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A"), toAdd("B")];
+    const products: StoreProduct[] = [];
+    let down = false;
+    const calls = liveStore(products, {
+      onWrite: (sku) => {
+        if (sku !== "A") return "ok";
+        // The earlier request lands just before this one, and the store then stops answering reads.
+        products.push(inStore(77, "A", { is_visible: false, availability: "disabled" }));
+        down = true;
+        return "ok";
+      },
+      onFind: () => (down ? jsonResponse({}, 503) : undefined),
+    });
+    const first = await createSupplierProductsBatch(batch);
+    expect(first).toMatchObject({
+      attempted: 1,
+      created: 0,
+      refused: 0,
+      failed: 1,
+      stopKind: "unclear",
+    });
+    expect(first.stopped).toMatch(/conflict/);
+    expect(lineOf("A")).toMatchObject({ sendStatus: "queued", sendNote: CREATE_UNKNOWN_REASON });
+    expect(db.logs[0]).toMatchObject({ status: "queued", responseStatus: "409" });
+    down = false;
+    const second = await createSupplierProductsBatch(batch);
+    expect(second).toMatchObject({ alreadyThere: 1, created: 1 });
+    expect(db.logs[0]).toMatchObject({ status: "sent", bigcommerceProductId: "77" });
+    expect(posts(calls)).toHaveLength(2);
+    expect(products.filter((p) => p.sku === "A")).toHaveLength(1);
+  });
+
+  it("a conflict over a draft of ours under another name keeps the store's id on the line", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A")];
+    const products: StoreProduct[] = [];
+    liveStore(products, {
+      onWrite: () => {
+        products.push(
+          inStore(77, "A", { is_visible: false, availability: "disabled", name: "Renamed" }),
+        );
+        return "ok";
+      },
+    });
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ refused: 0, failed: 1 });
+    expect(db.logs[0]).toMatchObject({
+      status: "queued",
+      reason: CREATE_MAYBE_OURS,
+      bigcommerceProductId: "77",
+      responseStatus: "409",
+    });
+    expect(lineOf("A").sendStatus).toBe("queued");
+  });
+
+  it("an attempt the store plainly refused claims nothing found later", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    for (const reason of [
+      "store_busy",
+      "store_rejected",
+      CREATE_ACCESS_REFUSED,
+      "sku_already_in_store",
+    ]) {
+      db.lines = [toAdd("A", { sendStatus: "failed" })];
+      db.logs = [attempt("log1", "A", { status: "failed", reason })];
+      const calls = liveStore([inStore(1, "A", { is_visible: false, availability: "disabled" })]);
+      const result = await createSupplierProductsBatch(batch);
+      expect(result, reason).toMatchObject({ alreadyThere: 0, refused: 1 });
+      expect(posts(calls)).toHaveLength(0);
+      expect(db.logs[0]).toMatchObject({ status: "failed", bigcommerceProductId: null });
+      expect(lineOf("A").sendNote).toBe("sku_already_in_store");
+    }
+  });
+
+  it("a SKU held by two products is never taken for ours", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A", { sendStatus: "queued" })];
+    db.logs = [attempt("log1", "A")];
+    const draftLike = { is_visible: false, availability: "disabled" };
+    const calls = liveStore([inStore(1, "A", draftLike), inStore(2, "A", draftLike)]);
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ refused: 1, alreadyThere: 0 });
+    expect(nonGets(calls)).toHaveLength(0);
+    expect(db.logs[0]).toMatchObject({ status: "failed", bigcommerceProductId: null });
+  });
+
+  it("a conflict because an earlier attempt landed late is recognised by asking the store", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A"), toAdd("B")];
+    const products: StoreProduct[] = [];
+    const calls = liveStore(products, {
+      onWrite: (sku) => {
+        if (sku !== "A") return "ok";
+        // The earlier request arrives just before this one.
+        products.push(inStore(77, "A", { is_visible: false, availability: "disabled" }));
+        return "ok";
+      },
+    });
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 2, created: 1, alreadyThere: 1, refused: 0 });
+    expect(posts(calls)).toHaveLength(2);
+    expect(db.logs[0]).toMatchObject({
+      status: "sent",
+      reason: CREATE_LANDED_REASON,
+      bigcommerceProductId: "77",
+      responseStatus: "409",
+    });
+    expect(lineOf("A")).toMatchObject({ sendStatus: "sent" });
+    expect(products.filter((p) => p.sku === "A")).toHaveLength(1);
+  });
+
+  it("a product the store created without confirming it is hidden stops the batch and says which", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    for (const echo of [
+      (created: StoreProduct) => ({ ...created, is_visible: true }),
+      (created: StoreProduct) => ({ ...created, availability: "available" }),
+      (created: StoreProduct) => ({ id: created.id, sku: created.sku }),
+    ]) {
+      db.lines = [toAdd("A"), toAdd("B")];
+      db.logs = [];
+      const calls = liveStore([], { echo });
+      const result = await createSupplierProductsBatch(batch);
+      expect(result).toMatchObject({ attempted: 1, created: 1, stopKind: "unclear" });
+      expect(result.stopped).toMatch(/SKU A .*Look at it in BigCommerce now/);
+      expect(posts(calls)).toHaveLength(1);
+      expect(db.logs[0]).toMatchObject({
+        status: "sent",
+        reason: CREATE_NOT_CONFIRMED_HIDDEN,
+        bigcommerceProductId: "501",
+      });
+      expect(lineOf("A")).toMatchObject({
+        sendStatus: "sent",
+        sendNote: CREATE_NOT_CONFIRMED_HIDDEN,
+      });
+      expect(lineOf("B").sendStatus).toBeNull();
+    }
+  });
+
+  it("an answer that does not say what was created leaves the line unsettled", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    for (const echo of [
+      () => ({}),
+      (created: StoreProduct) => ({ ...created, id: undefined }),
+      (created: StoreProduct) => ({ ...created, sku: "SOMETHING-ELSE" }),
+    ]) {
+      db.lines = [toAdd("A"), toAdd("B")];
+      db.logs = [];
+      const calls = liveStore([], { echo });
+      const result = await createSupplierProductsBatch(batch);
+      expect(result).toMatchObject({ attempted: 1, created: 0, failed: 1, stopKind: "unclear" });
+      expect(posts(calls)).toHaveLength(1);
+      expect(db.logs[0]).toMatchObject({ status: "queued", reason: CREATE_UNKNOWN_REASON });
+      expect(lineOf("A").sendStatus).toBe("queued");
+    }
+  });
+});
+
+describe("a store that says no, or cannot be read", () => {
+  it("a rejected product is left for a person with what the store said, and three running stop the batch", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = ["A", "B", "C", "D", "E"].map((id) => toAdd(id));
+    const calls = liveStore([], {
+      onWrite: (sku) =>
+        sku === "A" ? "ok" : jsonResponse({ status: 422, title: "categories is required" }, 422),
+    });
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({
+      attempted: 4,
+      created: 1,
+      refused: 3,
+      failed: 0,
+      stopKind: "rejections",
+    });
+    expect(posts(calls)).toHaveLength(4);
+    expect(lineOf("B")).toMatchObject({ sendStatus: "refused", sendNote: "store_rejected" });
+    expect(lineOf("E").sendStatus).toBeNull();
+    expect(db.logs[1]).toMatchObject({
+      status: "failed",
+      reason: "store_rejected",
+      responseStatus: "422",
+      responseBody: { title: "categories is required" },
+      bigcommerceProductId: null,
+    });
+    // A refused line is not taken again: the same request would be refused again.
+    const again = await createSupplierProductsBatch(batch);
+    expect(again).toMatchObject({ attempted: 1, refused: 1 });
+    expect(posts(calls)).toHaveLength(5);
+  });
+
+  it("a rejection between two products that are created does not count towards the stop", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = ["A", "B", "C", "D", "E", "F"].map((id) => toAdd(id));
+    liveStore([], {
+      onWrite: (sku) => (["B", "C", "E", "F"].includes(sku) ? jsonResponse({}, 400) : "ok"),
+    });
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({
+      attempted: 6,
+      created: 2,
+      refused: 4,
+      stopKind: null,
+    });
+  });
+
+  it("a duplicate name is the store's refusal, and nothing of ours is claimed", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A")];
+    const products = [inStore(1, "OTHER-SKU", { name: "Product A" })];
+    const calls = liveStore(products);
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ created: 0, refused: 1 });
+    expect(posts(calls)).toHaveLength(1);
+    expect(products).toHaveLength(1);
+    expect(db.logs[0]).toMatchObject({ status: "failed", reason: "store_rejected" });
+    expect(lineOf("A").sendNote).toBe("store_rejected");
+  });
+
+  it("a store that refuses access stops the batch at once and says so", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    for (const status of [401, 403]) {
+      db.lines = [toAdd("A"), toAdd("B")];
+      db.logs = [];
+      const calls = liveStore([], {
+        onWrite: () => jsonResponse({ status, title: "You don't have a required scope" }, status),
+      });
+      const result = await createSupplierProductsBatch(batch);
+      expect(result).toMatchObject({ attempted: 1, created: 0, failed: 1, stopKind: "store" });
+      expect(result.stopped).toMatch(/may not be allowed to create products/);
+      expect(posts(calls)).toHaveLength(1);
+      expect(db.logs[0]).toMatchObject({
+        status: "failed",
+        reason: CREATE_ACCESS_REFUSED,
+        responseStatus: String(status),
+      });
+      expect(lineOf("A")).toMatchObject({ sendStatus: "failed", sendNote: CREATE_ACCESS_REFUSED });
+      expect(lineOf("B").sendStatus).toBeNull();
+    }
+  });
+
+  it("a busy store stops the batch; the line it was on keeps its place or is tried again", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A"), toAdd("B")];
+    let calls = liveStore([], { onFind: () => jsonResponse({}, 429) });
+    let result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 0, stopKind: "rate_limited" });
+    expect(posts(calls)).toHaveLength(0);
+    expect(lineOf("A").sendStatus).toBeNull();
+
+    calls = liveStore([], { onWrite: () => jsonResponse({}, 429) });
+    result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 1, failed: 1, stopKind: "rate_limited" });
+    expect(posts(calls)).toHaveLength(1);
+    expect(lineOf("A")).toMatchObject({ sendStatus: "failed", sendNote: "store_busy" });
+    expect(db.logs[0]).toMatchObject({ status: "failed", reason: "store_busy" });
+
+    // Tried again, after the lines never tried.
+    calls = liveStore([]);
+    result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 2, created: 2 });
+    expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual([
+      "B",
+      "A",
+    ]);
+  });
+
+  it("a store that cannot be read three times running stops the batch, creating nothing", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = ["A", "B", "C", "D"].map((id) => toAdd(id));
+    const calls = liveStore([], { onFind: () => jsonResponse({}, 500) });
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 3, created: 0, failed: 3, stopKind: "store" });
+    expect(posts(calls)).toHaveLength(0);
+    expect(lineOf("A")).toMatchObject({ sendStatus: "failed", sendNote: "read_failed" });
+    expect(lineOf("D").sendStatus).toBeNull();
+  });
+
+  it("an unsettled line that cannot be read stays unsettled, and nothing is created for it", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.lines = [toAdd("A", { sendStatus: "queued", sendNote: CREATE_UNKNOWN_REASON }), toAdd("B")];
+    db.logs = [attempt("log1", "A")];
+    const products = [inStore(9, "A", { is_visible: false, availability: "disabled" })];
+    const calls = liveStore(products, { onRead: () => jsonResponse({}, 503) });
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 2, created: 1, failed: 1 });
+    expect(lineOf("A")).toMatchObject({ sendStatus: "queued", sendNote: CREATE_UNKNOWN_REASON });
+    expect(db.logs[0]).toMatchObject({ status: "queued" });
+    expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual([
+      "B",
+    ]);
+  });
+});
+
+describe("approval to create", () => {
+  it("is asked for once, for an approved update with products to add, while the switch is on", async () => {
+    const { requestCreateApproval, getCreateApproval, approvedCreateApprovalId } =
+      await import("./approval");
+    db.approvals = [];
+    db.lines = [toAdd("A"), toAdd("B"), toAdd("X", { kind: "not_on_list" })];
+    const asked = await requestCreateApproval({ updateId: "u1", actorUserId: "user1" });
+    expect(db.approvals).toHaveLength(1);
+    expect(db.approvals[0]).toMatchObject({
+      id: asked.approvalId,
+      approvalType: "supplier_product_create",
+      relatedEntityType: "SupplierPriceUpdate",
+      relatedEntityId: "u1",
+      status: "pending",
+      requestedById: "user1",
+    });
+    expect(String(db.approvals[0]!.requestSummary)).toMatch(
+      /creating 2 new products on Test Store .* hidden from shoppers and not purchasable/,
+    );
+    expect(await approvedCreateApprovalId("u1")).toBeNull();
+    expect(await getCreateApproval("u1")).toMatchObject({ status: "pending" });
+    await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+      /already been asked for/,
+    );
+    db.approvals[0]!.status = "approved";
+    expect(await approvedCreateApprovalId("u1")).toBe(asked.approvalId);
+    await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+      /already been approved/,
+    );
+    expect(db.audits.map((audit) => audit.action)).toContain(
+      "pricing.supplier_product_create_approval_requested",
+    );
+  });
+
+  it("is refused while the switch is off, for an unapproved update, and with nothing to add", async () => {
+    const { requestCreateApproval } = await import("./approval");
+    db.approvals = [];
+    db.lines = [toAdd("A")];
+    db.flagsOff = ["pricing.supplier_product_create"];
+    await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+      /switched off/,
+    );
+    db.flagsOff = [];
+    db.update = { ...approvedUpdate(), status: "draft", approvedAt: null };
+    await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+      /only for an approved update/,
+    );
+    db.update = approvedUpdate();
+    db.lines = [toAdd("A", { status: "needs_review" }), toAdd("P", { kind: "price_update" })];
+    await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+      /no new products marked to add/,
+    );
+    expect(db.approvals).toHaveLength(0);
+  });
+});
+
+describe("the counts the page shows", () => {
+  it("count the lines marked to add by where each stands", async () => {
+    const { getSupplierProductCreateSummary, supplierMarkerToWrite } =
+      await import("./create-read");
+    db.lines = [
+      toAdd("A"),
+      toAdd("B"),
+      toAdd("C", { sendStatus: "sent" }),
+      toAdd("D", { sendStatus: "refused" }),
+      toAdd("E", { sendStatus: "failed" }),
+      toAdd("F", { sendStatus: "queued" }),
+      toAdd("G", { status: "excluded", sendStatus: "sent" }),
+      toAdd("H", { kind: "price_update", sendStatus: "sent" }),
+    ];
+    expect(await getSupplierProductCreateSummary("u1")).toMatchObject({
+      total: 6,
+      waiting: 4,
+      counts: { sent: 1, refused: 1, failed: 1, queued: 1 },
+    });
+    expect(await supplierMarkerToWrite({ storeId: "store1", supplierMarkers: "bbm, bb" })).toBe(
+      "BBM01",
+    );
+    expect(await supplierMarkerToWrite({ storeId: "store1", supplierMarkers: null })).toBeNull();
+  });
+});
+
+// --------------------------------------------------------------- guards ----
+
+describe("the create path stays narrow", () => {
+  const ROOT = join(__dirname, "..", "..", "..", "..", "..");
+  const read = (path: string) => readFileSync(join(ROOT, path), "utf8").replace(/\r\n/g, "\n");
+  const stripComments = (source: string): string =>
+    source.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/(^|[^:])\/\/.*$/gm, "$1");
+  const walk = (dir: string): string[] =>
+    readdirSync(join(ROOT, dir)).flatMap((entry) => {
+      const path = `${dir}/${entry}`;
+      return statSync(join(ROOT, path)).isDirectory()
+        ? walk(path)
+        : /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(entry)
+          ? [path]
+          : [];
+    });
+  const source = [...walk("src"), ...walk("scripts")].filter((file) => !/\.test\.tsx?$/.test(file));
+  const naming = (pattern: RegExp) =>
+    source.filter((file) => pattern.test(stripComments(read(file)))).sort();
+
+  const WRITER = "src/server/integrations/bigcommerce/product-create-write.ts";
+  const READER = "src/server/integrations/bigcommerce/new-listing-read.ts";
+  const DIR = "src/server/services/pricing/supplier-product-create";
+  const SERVICE = `${DIR}/create.ts`;
+  const READ_ONLY = `${DIR}/create-read.ts`;
+  const APPROVAL = `${DIR}/approval.ts`;
+  const RULES = `${DIR}/rules.ts`;
+  const ACTIONS = "src/app/(dashboard)/products/pricing/supplier-new-products/actions.ts";
+  const FORMS = "src/app/(dashboard)/products/pricing/supplier-new-products/forms.tsx";
+  const PAGE = "src/app/(dashboard)/products/pricing/supplier-new-products/[id]/page.tsx";
+
+  it("the writer can only create, only hidden, and only the fixed fields", () => {
+    const code = stripComments(read(WRITER));
+    expect(code.match(/JSON\.stringify\(/g)).toHaveLength(1);
+    expect(code).toContain("body: JSON.stringify(bodyOf(args.draft))");
+    expect(new Set(code.match(/method:\s*"[A-Z]+"/g))).toEqual(new Set(['method: "POST"']));
+    // One request, to the product collection: no path that names a product.
+    expect(code.match(/fetch\(/g)).toHaveLength(1);
+    expect(code).toContain('const PRODUCTS_PATH = "/v3/catalog/products";');
+    expect(code).not.toMatch(/\/catalog\/products\/|productId|encodeURIComponent\(args\.draft/);
+    expect(code).not.toMatch(
+      /DELETE|PUT|PATCH|Object\.assign|as any|as unknown as|\.\.\.args|\.\.\.draft\b/,
+    );
+    // The fields that keep a new product from shoppers are constants.
+    const flat = code.replace(/\s+/g, " ");
+    expect(flat).toContain("is_visible: false as const,");
+    expect(flat).toContain('availability: "disabled" as const,');
+    expect(flat).toContain('type: "physical" as const,');
+    // Every key the body can carry, and no other.
+    const body = flat.slice(flat.indexOf("const bodyOf"), flat.indexOf("export function build"));
+    expect([...body.matchAll(/(\w+):/g)].map((match) => match[1]).sort()).toEqual(
+      [
+        "availability",
+        "bin_picking_number",
+        "cost_price",
+        "draft",
+        "is_visible",
+        "name",
+        "price",
+        "sku",
+        "type",
+        "upc",
+        "weight",
+      ].sort(),
+    );
+    for (const forbidden of [
+      "description",
+      "images",
+      "categories",
+      "custom_url",
+      "custom_fields",
+      "inventory",
+      // Written in two halves: a canary elsewhere counts files that name it.
+      "sale" + "_price",
+      "brand",
+      "variants",
+    ]) {
+      expect(code, forbidden).not.toContain(forbidden);
+    }
+  });
+
+  it("the reader only reads", () => {
+    const code = stripComments(read(READER));
+    expect(new Set(code.match(/method:\s*"[A-Z]+"/g))).toEqual(new Set(['method: "GET"']));
+    expect(code).not.toMatch(/\b(POST|PUT|DELETE|PATCH)\b|JSON\.stringify/);
+  });
+
+  it("only the create service names the writer and the reader; only the actions name the service", () => {
+    expect(naming(/createBigCommerceDraftProduct|buildProductCreateRequestPayload/)).toEqual(
+      [WRITER, SERVICE].sort(),
+    );
+    expect(naming(/product-create-write/)).toEqual([SERVICE]);
+    expect(naming(/new-listing-read/)).toEqual([SERVICE]);
+    expect(naming(/createSupplierProductsBatch\b/)).toEqual([SERVICE, ACTIONS].sort());
+    expect(naming(/supplier-product-create\/create["'`]/)).toEqual([ACTIONS]);
+    // The page's forms reach the service only through the actions.
+    expect(stripComments(read(FORMS))).not.toMatch(/@\/server\//);
+  });
+
+  it("no background function, script or schedule can create a product", () => {
+    for (const file of source) {
+      if (!/^src\/server\/inngest\/|^scripts\/|^src\/worker\.ts$|^src\/instrumentation/.test(file))
+        continue;
+      expect(stripComments(read(file)), file).not.toMatch(
+        /supplier-product-create|SupplierProductsBatch|product-create-write/,
+      );
+    }
+  });
+
+  it("the page, the read module, the approval and the rules have no route to a store", () => {
+    for (const file of [READ_ONLY, APPROVAL, RULES, PAGE]) {
+      const code = stripComments(read(file));
+      expect(code, file).not.toMatch(/integrations\/bigcommerce|fetch\(|\/create["'`]/);
+    }
+    // The service asks before its one write, writes its row before the
+    // request, and names no writer that changes a listing the store has.
+    const service = stripComments(read(SERVICE));
+    expect(service.match(/await stillAllowed\(/g)).toHaveLength(1);
+    expect(service.match(/createBigCommerceDraftProduct\(/g)).toHaveLength(1);
+    expect(service).not.toMatch(
+      /\.delete\(|deleteMany|regular-price-write|price-writeback|listing-visibility-write|catalog-publish/,
+    );
+    expect(service.indexOf("supplierProductCreateLog.create")).toBeLessThan(
+      service.indexOf("createBigCommerceDraftProduct({"),
+    );
+    expect(service.indexOf("await stillAllowed(")).toBeLessThan(
+      service.indexOf("supplierProductCreateLog.create"),
+    );
+    // The store is asked about the SKU before a draft is even built.
+    expect(service.indexOf("await lookForSku(opened.credentials, line.sku")).toBeLessThan(
+      service.indexOf("const built = buildDraft("),
+    );
+  });
+
+  it("each action checks the permission and creating needs a ticked box", () => {
+    const actions = stripComments(read(ACTIONS));
+    expect(actions.match(/export async function \w+Action/g)).toHaveLength(2);
+    expect(
+      actions.match(/requirePermission\(PERMISSIONS\.PRICING_WRITEBACK_BIGCOMMERCE\)/g),
+    ).toHaveLength(2);
+    expect(actions.match(/formData\.get\("confirm"\) !== "on"/g)).toHaveLength(1);
+  });
+
+  it("the switch is off by default, in the kill-switch set, and probed by health", () => {
+    expect(read("src/server/services/feature-flags/kill-switch.ts")).toContain(
+      "FEATURE_FLAGS.PRICING_SUPPLIER_PRODUCT_CREATE",
+    );
+    expect(read("src/app/api/health/route.ts")).toContain(
+      "FEATURE_FLAGS.PRICING_SUPPLIER_PRODUCT_CREATE",
+    );
+    // Nothing in the repository turns it on: no seed, script or migration names the key.
+    const key = '"pricing.supplier_product_create"';
+    // Every file under prisma is read, the migrations' SQL included, with or without quotes.
+    const everyFile = (dir: string): string[] =>
+      readdirSync(join(ROOT, dir)).flatMap((entry) =>
+        statSync(join(ROOT, `${dir}/${entry}`)).isDirectory()
+          ? everyFile(`${dir}/${entry}`)
+          : [`${dir}/${entry}`],
+      );
+    const prismaFiles = everyFile("prisma");
+    expect(prismaFiles.some((file) => file.endsWith("migration.sql"))).toBe(true);
+    for (const file of prismaFiles) {
+      expect(read(file), file).not.toContain("pricing.supplier_product_create");
+    }
+    const mentions = [...walk("src"), ...walk("scripts")].filter((file) =>
+      read(file).includes(key),
+    );
+    expect(mentions.filter((file) => !/\.test\.tsx?$/.test(file))).toEqual([
+      "src/lib/feature-flags.ts",
+    ]);
+  });
+});

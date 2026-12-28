@@ -19,6 +19,7 @@ const APPROVE_PERMISSION_BY_TYPE: Record<string, PermissionKey | null> = {
   // Sending a supplier price update's prices to a store (docs/46 §5.1).
   supplier_price_send: PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS,
   supplier_listing_archive: PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS,
+  supplier_product_create: PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS,
   investor_material: PERMISSIONS.INVESTORS_APPROVE_MATERIALS,
   forecast: PERMISSIONS.FINANCIALS_APPROVE,
 };
@@ -31,6 +32,7 @@ export const APPROVAL_TYPE_LABEL: Record<string, string> = {
   external_update: "External update",
   supplier_price_send: "Supplier prices to a store",
   supplier_listing_archive: "Hide a supplier's off-list listings",
+  supplier_product_create: "Create a supplier's new products",
   investor_material: "Investor material",
   forecast: "Forecast scenario",
 };
@@ -100,8 +102,15 @@ async function resolveRelatedEntity(
         where: { id: entityId },
         select: { fileName: true, store: { select: { name: true } } },
       });
-      // Two decisions hang on one update: sending its prices, and hiding
-      // its off-list listings. Each is named and linked as what it is.
+      // Three decisions hang on one update: sending its prices, hiding its
+      // off-list listings, and creating its new products. Each is named
+      // and linked as what it is.
+      if (approvalType === "supplier_product_create") {
+        return {
+          label: update ? `Create new products on ${update.store.name}: ${update.fileName}` : null,
+          href: `/products/pricing/supplier-new-products/${entityId}`,
+        };
+      }
       if (approvalType === "supplier_listing_archive") {
         return {
           label: update
@@ -445,6 +454,7 @@ async function decide(args: {
   if (before.relatedEntityType === "SupplierPriceUpdate" && before.relatedEntityId) {
     revalidatePath(`/products/pricing/supplier-sends/${before.relatedEntityId}`);
     revalidatePath(`/products/pricing/supplier-archives/${before.relatedEntityId}`);
+    revalidatePath(`/products/pricing/supplier-new-products/${before.relatedEntityId}`);
   }
   if (before.relatedEntityType === "InvestorUpdate" && before.relatedEntityId) {
     revalidatePath("/investors/updates");
