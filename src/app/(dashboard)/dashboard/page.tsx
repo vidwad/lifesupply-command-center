@@ -221,7 +221,18 @@ export default async function DashboardPage() {
         {/* Row 3: what to do, what the briefing says, what went wrong */}
         <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
           <TaskList tasks={data.priorityTasks} title="Task queue" />
-          <AiBriefingPanel briefing={data.aiBriefing} canRegenerate={canRegenerateBriefing} />
+          {/* From `lg` the briefing takes its height from the cards beside it
+              and scrolls inside, so a long briefing no longer stretches the
+              row (owner request, 2026-12-28). The floor keeps it readable
+              when both neighbours are short. Stacked on a phone it is shown
+              in full: the page scrolls. */}
+          <div className="lg:relative lg:min-h-[24rem]">
+            <AiBriefingPanel
+              briefing={data.aiBriefing}
+              canRegenerate={canRegenerateBriefing}
+              className="lg:absolute lg:inset-0 lg:h-auto"
+            />
+          </div>
           <ExceptionList exceptions={data.exceptions} />
         </section>
 

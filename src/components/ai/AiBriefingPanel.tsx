@@ -3,7 +3,9 @@ import { Bot, Clock } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/feedback/EmptyState";
+import { CARD_SCROLL_BODY } from "@/components/data/card-scroll";
 import { formatDateTime } from "@/lib/format";
+import { cn } from "@/lib/utils";
 
 import { RegenerateBriefingButton } from "./RegenerateBriefingButton";
 
@@ -15,12 +17,14 @@ type Props = {
     status: string;
   } | null;
   canRegenerate?: boolean;
+  /** Added to the card, so a page can size it (the dashboard pins it to its row). */
+  className?: string;
 };
 
-export function AiBriefingPanel({ briefing, canRegenerate = false }: Props) {
+export function AiBriefingPanel({ briefing, canRegenerate = false, className }: Props) {
   if (!briefing) {
     return (
-      <Card className="flex h-full flex-col">
+      <Card className={cn("flex h-full flex-col", className)}>
         <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
             <Bot className="h-4 w-4" /> AI Daily Briefing
@@ -40,7 +44,7 @@ export function AiBriefingPanel({ briefing, canRegenerate = false }: Props) {
   }
 
   return (
-    <Card className="flex h-full flex-col">
+    <Card className={cn("flex h-full flex-col", className)}>
       <CardHeader className="pb-3">
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -60,10 +64,22 @@ export function AiBriefingPanel({ briefing, canRegenerate = false }: Props) {
           </div>
         </div>
       </CardHeader>
-      <CardContent className="flex-1 overflow-y-auto pt-0">
-        <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-foreground">
-          {briefing.output}
-        </pre>
+      {/* The briefing is the long card of its row: its text scrolls here once
+          the card has a height to fill. The scrolling box sits inside the
+          card's padding, so the text stops short of the card's edge, and it
+          is focusable, so the keyboard can scroll it. */}
+      <CardContent className="flex min-h-0 flex-1 flex-col pt-0">
+        <div
+          className={cn("flex-1 lg:pr-2", CARD_SCROLL_BODY)}
+          role="region"
+          aria-label="AI daily briefing text"
+          tabIndex={0}
+          data-testid="ai-briefing-text"
+        >
+          <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-foreground">
+            {briefing.output}
+          </pre>
+        </div>
       </CardContent>
     </Card>
   );

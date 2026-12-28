@@ -29,6 +29,26 @@ Render Starter instance with 512 MB. Three facts follow and shaped every change 
 
 Raising the plan is the owner's billing decision and would change all of these at once.
 
+### 2.1 The plan was raised on December 28, 2026
+
+The owner moved the database to half a CPU and 1 GB of memory (256 MB of shared buffers, 6.6 MB of
+`work_mem`) at 18:13 UTC on December 28, 2026, after loads that day of 14.3 s (`/products`, full
+page), 11.9 s (`/operations`) and 4.5 s (`/dashboard`) with the web service idle. By then the
+database held 2.5 GB. Measured on production before and after, each query alone:
+
+| Read | Before (18:07 UTC) | After (18:19 UTC) |
+| --- | --- | --- |
+| Orders counted by status (whole heap) | 2,540 ms, 27,514 pages from disk | 218 ms, 3,661 pages from disk |
+| Orders completed today (status index, 2,639 heap rows) | 2,281 ms, 2,367 pages from disk | 11 ms |
+| `/operations` on the server | 11,934 ms | 1,221 ms full page, 1,273 ms `?_rsc` |
+| `/dashboard` on the server (`?_rsc`) | 4,505 ms | 409 ms |
+| All six warm-ups at process start | not measured that day | 11 s in all, the sales figures 2.6 s of it |
+
+The figures in §2 and in the record below were taken on the old plan and are kept as measured. The
+rules in §4 stay: the data (2.5 GB) is still larger than memory, so a first read after a restart
+still comes from disk, and `/operations` still runs nine order counts a visit and shares none of
+them.
+
 ## 3. How a slow page is measured
 
 1. **The server's own timing.** Render's request logs (`type=request`) carry `responseTimeMS` for
@@ -219,6 +239,7 @@ The list keeps its index. The counts lose their index-only scans, but those scan
 | `VACUUM (ANALYZE) orders` | 5,208 heap fetches on the open-order count | Owner's decision; see §5 |
 | `ANALYZE orders` after the `deletedAt` migration | Planner estimated 484 live orders of 96,922; an orders-to-items join took 24.7 s on a nested loop | DONE December 12, 2026 on the owner's instruction (§5, DAT-01q): about 9 s cold on a hash join afterwards, a new baseline |
 | Trigram index for customer search | about 1 s per search | Needs `pg_trgm` and a migration |
-| Postgres plan | a tenth of a core, 64 MB of cache | Owner's billing decision; every figure above moves with it |
+| Postgres plan | a tenth of a core, 64 MB of cache | DONE December 28, 2026: raised by the owner to half a core and 1 GB (§2.1) |
+| `/operations` counts | 1.2 s a visit on the new plan (December 28, 2026) | Nine order counts, a 2,000-order delay pass and a supplier join on every visit, none shared; the same treatment as the dashboard would take it under half a second |
 | `(storeId, orderDate)` index on orders | 3.6 s and 4.0 s cold on the cohort queries, 3.7 s on the candidate-queue pool, 81 ms on the pack's month pass | Added by migration `20261210130000_orders_store_date_index` (DAT-01h, December 10, 2026) and live on production at 04:39 UTC. Re-measured alone after the deploy: the cohort customers query runs an Index Scan on the new index (no `BitmapAnd`) in **3.2 s** cold, from 3.6 s; the candidate-queue pool reads the new index too. The remaining cost is heap reads: 5,782 pages read from disk for 9,071 index hits, a 1.5 kB-wide heap against 64 MB of cache. Warm runs are faster; a narrower heap, more cache (plan) or `VACUUM` are the owner's calls (§6). Two of these queries run at once take 5–6 s each, so the 30-minute caches and the one-at-a-time rule stay |
 | Covered single-column indexes | 17 non-unique indexes are the leading column of another index (production, December 11, 2026) | Migration `20261211020000_drop_covered_store_indexes` (DAT-01s) drops five on the BigCommerce tables, about 11 MB, each covered by a DAT-01j store-scoped unique key: `order_shipments(orderId)`, `product_variants(productId)` and `storeId` on products, customers and categories. `order_items(orderId)` stays: it drives the nested loops of the lines, category-mix and cohort queries above, and its covering key is 13 MB against 9.4 MB. The other eleven are 8 to 136 kB each and not worth a migration |
