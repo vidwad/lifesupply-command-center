@@ -54,7 +54,7 @@ export default async function ApprovalsPage({
     : "pending";
 
   const [approvals, counts] = await Promise.all([
-    listApprovals({ view, currentUserId: user.id }),
+    listApprovals({ view, currentUserId: user.id, viewerPermissions: user.permissions }),
     getApprovalCounts(user.id),
   ]);
 

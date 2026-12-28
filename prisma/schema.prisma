@@ -68,6 +68,9 @@ model User {
   triggeredAutomationRuns     AutomationRun[]       @relation("AutomationRunTrigger")
   ownedCapitalRaises          CapitalRaise[]        @relation("CapitalRaiseOwner")
   createdCommitments          CapitalRaiseCommitment[] @relation("CommitmentCreator")
+  clinicMemberships           ClinicAccountMember[]
+  clinicDraftsCreated         ReorderDraft[]        @relation("ClinicDraftCreator")
+  clinicDraftsSubmitted       ReorderDraft[]        @relation("ClinicDraftSubmitter")
   ownedDiligenceItems         DiligenceItem[]       @relation("DiligenceOwner")
   completedDiligenceItems     DiligenceItem[]       @relation("DiligenceCompleter")
   preparedInvestorUpdates     InvestorUpdate[]      @relation("InvestorUpdatePreparer")
@@ -257,6 +260,7 @@ model Store {
   supplierPriceUpdates   SupplierPriceUpdate[]
   priceWritebackLogs     PriceWritebackLog[]
   productStudioPublishLogs ProductStudioPublishLog[]
+  clinicAccounts         ClinicAccount[]
 
   @@unique([sourceSystem, externalStoreId])
   @@index([divisionId])
@@ -306,6 +310,7 @@ model Customer {
   orders            Order[]
   marketingContacts MarketingContact[]
   segmentMembers    CustomerSegmentMember[]
+  clinicAccount     ClinicAccount?
 
   /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
   /// the key is scoped by storeId so two stores' records never share a row.
@@ -454,6 +459,8 @@ model Product {
   priceWritebackLogs PriceWritebackLog[]
   productStudioPublishLogs ProductStudioPublishLog[]
   competitorUrls   ProductCompetitorUrl[]
+  supplyListLines  SupplyListLine[]
+  reorderDraftLines ReorderDraftLine[]
 
   /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
   /// the key is scoped by storeId so two stores' records never share a row.
@@ -938,6 +945,8 @@ model ProductVariant {
   supplierPriceUpdateItems SupplierPriceUpdateItem[]
   priceWritebackLogs PriceWritebackLog[]
   competitorUrls   ProductCompetitorUrl[]
+  supplyListLines  SupplyListLine[]
+  reorderDraftLines ReorderDraftLine[]
 
   /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
   /// the key is scoped by productId so two stores' records never share a row.
@@ -3301,4 +3310,194 @@ enum ProductCompetitorUrlStatus {
   active
   needs_review
   disabled
+}
+
+// =============================================================================
+// Clinic supply accounts: supply lists and reorder drafts (CLN-02)
+// docs/90-day-program/work-packages/CLN-01.md
+//
+// Procurement and delivery administration only. No model here holds, or may
+// come to hold, anything about the people a clinic looks after. A draft is a
+// request inside the Command Center: it creates no order and reaches no store.
+// =============================================================================
+
+model ClinicAccount {
+  id             String    @id @default(cuid())
+  customerId     String    @unique
+  storeId        String
+  name           String
+  status         String    @default("active") // active, suspended
+  termsReference String?
+  approvedById   String?
+  approvedAt     DateTime?
+  /// True for a demonstration account made by the synthetic seed script.
+  isSynthetic    Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  customer    Customer              @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  store       Store                 @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  sites       ClinicSite[]
+  members     ClinicAccountMember[]
+  supplyLists SupplyList[]
+  drafts      ReorderDraft[]
+
+  @@index([storeId])
+  @@map("clinic_accounts")
+}
+
+model ClinicSite {
+  id              String   @id @default(cuid())
+  clinicAccountId String
+  name            String
+  address         Json?
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  account     ClinicAccount  @relation(fields: [clinicAccountId], references: [id], onDelete: Cascade)
+  supplyLists SupplyList[]
+  drafts      ReorderDraft[]
+
+  @@index([clinicAccountId])
+  @@map("clinic_sites")
+}
+
+enum ClinicMemberRole {
+  buyer
+  admin
+}
+
+model ClinicAccountMember {
+  id              String           @id @default(cuid())
+  clinicAccountId String
+  userId          String
+  role            ClinicMemberRole
+  /// Sites a buyer works for. Ignored for an admin, who has every site.
+  siteIds         String[]
+  addedById       String?
+  createdAt       DateTime         @default(now())
+
+  account ClinicAccount @relation(fields: [clinicAccountId], references: [id], onDelete: Cascade)
+  user    User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([clinicAccountId, userId])
+  @@index([userId])
+  @@map("clinic_account_members")
+}
+
+model SupplyList {
+  id              String   @id @default(cuid())
+  clinicAccountId String
+  siteId          String
+  name            String
+  createdById     String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  account ClinicAccount    @relation(fields: [clinicAccountId], references: [id], onDelete: Cascade)
+  site    ClinicSite       @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  lines   SupplyListLine[]
+  drafts  ReorderDraft[]
+
+  @@index([clinicAccountId])
+  @@index([siteId])
+  @@map("supply_lists")
+}
+
+model SupplyListLine {
+  id              String   @id @default(cuid())
+  supplyListId    String
+  productId       String?
+  variantId       String?
+  /// The listing's name and SKU when the line was added, kept so a line
+  /// whose listing has since gone can still be named.
+  productName     String
+  sku             String
+  /// Copied from the variant's option summary, never typed.
+  packDescription String?
+  defaultQty      Int
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  supplyList SupplyList      @relation(fields: [supplyListId], references: [id], onDelete: Cascade)
+  product    Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant    ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@unique([supplyListId, variantId])
+  @@index([productId])
+  @@index([variantId])
+  @@map("supply_list_lines")
+}
+
+enum ReorderDraftKind {
+  order
+  quote
+}
+
+enum ReorderDraftStatus {
+  draft
+  submitted
+  approved
+  returned
+  placed
+  acknowledged
+  cancelled
+}
+
+model ReorderDraft {
+  id              String             @id @default(cuid())
+  clinicAccountId String
+  supplyListId    String?
+  siteId          String
+  kind            ReorderDraftKind   @default(order)
+  status          ReorderDraftStatus @default(draft)
+  notes           String?
+  createdById     String?
+  submittedById   String?
+  submittedAt     DateTime?
+  approvalId      String?
+  returnReason    String?
+  decidedById     String?
+  decidedAt       DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  account     ClinicAccount      @relation(fields: [clinicAccountId], references: [id], onDelete: Cascade)
+  supplyList  SupplyList?        @relation(fields: [supplyListId], references: [id], onDelete: SetNull)
+  site        ClinicSite         @relation(fields: [siteId], references: [id], onDelete: Restrict)
+  createdBy   User?              @relation("ClinicDraftCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  submittedBy User?              @relation("ClinicDraftSubmitter", fields: [submittedById], references: [id], onDelete: SetNull)
+  lines       ReorderDraftLine[]
+
+  @@index([clinicAccountId, status])
+  @@index([siteId])
+  @@index([approvalId])
+  @@map("reorder_drafts")
+}
+
+model ReorderDraftLine {
+  id                  String   @id @default(cuid())
+  reorderDraftId      String
+  productId           String?
+  variantId           String?
+  productName         String
+  sku                 String
+  packDescription     String?
+  requestedQty        Int
+  /// A number a person typed after looking at a shelf. No device supplies it.
+  cabinetCountEntered Int?
+  unitPriceAtDraft    Decimal  @db.Decimal(12, 2)
+  priceSource         String   @default("list_unverified") // list_unverified, term
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  draft   ReorderDraft    @relation(fields: [reorderDraftId], references: [id], onDelete: Cascade)
+  product Product?        @relation(fields: [productId], references: [id], onDelete: SetNull)
+  variant ProductVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+
+  @@index([reorderDraftId])
+  @@index([productId])
+  @@index([variantId])
+  @@map("reorder_draft_lines")
 }

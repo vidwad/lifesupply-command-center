@@ -39,6 +39,7 @@
     "ai:live-voice": "tsx scripts/ai/set-live-voice.ts",
     "catalog:restore-studio-listing": "tsx scripts/catalog/restore-studio-listing.ts",
     "catalog:retire-removed": "tsx scripts/catalog/retire-removed-listings.ts",
+    "clinic:seed-synthetic": "tsx scripts/clinic/seed-synthetic-clinic.ts",
     "db:reset": "prisma migrate reset",
     "db:studio": "prisma studio",
     "perf:seed": "tsx scripts/perf/seed-volume.ts",

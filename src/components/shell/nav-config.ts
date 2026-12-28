@@ -17,6 +17,7 @@ import {
   LineChart,
   ListChecks,
   Megaphone,
+  PackageCheck,
   ShieldCheck,
   ShoppingCart,
   Sparkles,
@@ -65,6 +66,12 @@ export const PRIMARY_NAV: NavItem[] = [
     href: "/customers",
     icon: Users,
     permission: PERMISSIONS.CUSTOMERS_VIEW,
+  },
+  {
+    label: "Clinic supply",
+    href: "/clinic",
+    icon: PackageCheck,
+    permission: PERMISSIONS.CLINIC_ACCESS,
   },
   {
     label: "Products & Catalog",
@@ -209,7 +216,7 @@ export type NavGroup = { label: string; items: NavItem[] };
 
 const GROUP_HREFS: ReadonlyArray<readonly [label: string, hrefs: readonly string[]]> = [
   ["Overview", ["/dashboard", "/operations"]],
-  ["Commerce", ["/orders", "/customers", "/products", "/products/studio", "/suppliers"]],
+  ["Commerce", ["/orders", "/customers", "/clinic", "/products", "/products/studio", "/suppliers"]],
   [
     "Pricing",
     [
