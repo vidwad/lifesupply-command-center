@@ -29,7 +29,8 @@
  *      the switches and the update's status again, so the kill switch and a
  *      cancellation stop a batch that is already running.
  *
- * There is no scheduler, no background function and no AI in this file. The
+ * There is no scheduler and no AI in this file, and no timer: a background
+ * run (run.ts) calls these same two functions and supplies its own pacing. The
  * local catalogue is not edited here: the product sync reads the new price
  * from the store like any other change.
  *
@@ -74,6 +75,7 @@ import {
   UNKNOWN_OUTCOME_REASONS,
   type LiveListing,
 } from "./rules";
+import { ACTIVE_RUN_STATUSES, runIsLive } from "./run-state";
 import { flagsBlockingSupplierPriceSend, rollbackEligibleWhere } from "./send-read";
 
 const num = (value: unknown): number | null => {
@@ -90,7 +92,46 @@ export type BatchArgs = {
   actorUserId: string;
   actorPermissions: readonly string[];
   batchSize: number;
+  /**
+   * Awaited before each line is read from the store. A background run passes
+   * a wait here so that it stays inside the store's request limits; a batch
+   * pressed by hand passes nothing.
+   */
+  pause?: () => Promise<void>;
+  /**
+   * The background run this batch belongs to, if any. While a run is going
+   * for an update, only that run's batches may work on it: a batch pressed
+   * by hand from a page left open is refused.
+   */
+  runId?: string;
+  /**
+   * When given, a line or row that is being tried again (the store rejected
+   * it, or could not be read for it) is taken only if its last try was
+   * before this moment. A run passes the time it began, so it tries each
+   * such line once and then ends, instead of sending the same refused price
+   * over and over.
+   */
+  retryBefore?: Date;
 };
+
+/**
+ * Why a batch ended before its lines ran out, for a caller that has to
+ * decide what to do next. Null when it simply finished.
+ *   time_limit: the batch's own time budget; nothing is wrong.
+ *   rate_limited: the store asked us to slow down (429).
+ *   lockout: a switch went off, the update was cancelled, or another batch
+ *     took it over.
+ *   rejections: the store rejected several prices in a row.
+ *   unclear: a write's outcome is not known.
+ *   store: the store could not be read or would not take a price.
+ */
+export type BatchStopKind =
+  | "time_limit"
+  | "rate_limited"
+  | "lockout"
+  | "rejections"
+  | "unclear"
+  | "store";
 
 export type BatchResult = {
   attempted: number;
@@ -103,6 +144,7 @@ export type BatchResult = {
   failed: number;
   /** Why the batch ended before its size, when it did. */
   stopped: string | null;
+  stopKind: BatchStopKind | null;
 };
 
 const emptyResult = (): BatchResult => ({
@@ -113,6 +155,7 @@ const emptyResult = (): BatchResult => ({
   refused: 0,
   failed: 0,
   stopped: null,
+  stopKind: null,
 });
 
 /** The time this batch holds its update until; only the holder may release it. */
@@ -181,6 +224,18 @@ async function openBatch(args: BatchArgs, kind: BatchKind): Promise<Opened> {
       kind === "send"
         ? `This price update is ${update.status}. Only an approved update can be sent to a store.`
         : `This price update is ${update.status}. Prices can be put back only for an update that was approved.`,
+    );
+  }
+  // While a background run is going for this update, the update is that
+  // run's: a batch that is not one of its own is refused.
+  const runs = await prisma.supplierPriceSendRun.findMany({
+    where: { supplierPriceUpdateId: update.id, status: { in: [...ACTIVE_RUN_STATUSES] } },
+    select: { id: true, status: true, startedAt: true, heartbeatAt: true },
+  });
+  if (runs.some((run) => run.id !== args.runId && runIsLive(run))) {
+    return refuse(
+      "run_going",
+      "A background run is working on this update. Stop it, or wait for it to finish, before sending or putting back by hand.",
     );
   }
   // A send needs its own Approval row, approved: approving the update
@@ -306,17 +361,27 @@ function failureReason(
   return "write_failed";
 }
 
+/** The kind of stop a write that was not confirmed, and was not a plain rejection, amounts to. */
+function writeStopKind(
+  outcome: { ok: true } | { ok: false; status: number | "network" | "shape" },
+  reason: string,
+): BatchStopKind {
+  if (!outcome.ok && outcome.status === 429) return "rate_limited";
+  return (UNKNOWN_OUTCOME_REASONS as readonly string[]).includes(reason) ? "unclear" : "store";
+}
+
 const unknownOutcome = (reason: string): boolean =>
   (UNKNOWN_OUTCOME_REASONS as readonly string[]).includes(reason);
 
 type LiveRead =
   | { ok: true; target: RegularPriceTarget; live: LiveListing }
-  | { ok: false; gone: boolean; unplaced: boolean; message: string };
+  | { ok: false; gone: boolean; unplaced: boolean; rateLimited: boolean; message: string };
 
 const readFailure = (failure: ListingReadFailure): LiveRead => ({
   ok: false,
   gone: failure.status === 404,
   unplaced: false,
+  rateLimited: failure.status === 429,
   message: failure.message,
 });
 
@@ -334,7 +399,13 @@ async function readLine(args: {
 }): Promise<LiveRead> {
   const productId = args.productSourceId?.trim();
   if (!productId || !/^\d+$/.test(productId)) {
-    return { ok: false, gone: false, unplaced: true, message: "No store id on record." };
+    return {
+      ok: false,
+      gone: false,
+      unplaced: true,
+      rateLimited: false,
+      message: "No store id on record.",
+    };
   }
   const product = await readLiveProduct({ credentials: args.credentials, productId });
   if (!product.ok) return readFailure(product);
@@ -347,6 +418,7 @@ async function readLine(args: {
       ok: false,
       gone: false,
       unplaced: false,
+      rateLimited: false,
       message: "BigCommerce did not say whether the product has a base variant.",
     };
   }
@@ -368,6 +440,7 @@ async function readLine(args: {
       ok: false,
       gone: false,
       unplaced: true,
+      rateLimited: false,
       message: "The ids on record do not say which listing holds this price.",
     };
   }
@@ -489,6 +562,9 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
               ...ready,
               sendStatus: "failed",
               sendNote: { in: [REJECTED_NOTE, READ_FAILED_NOTE] },
+              ...(args.retryBefore
+                ? { OR: [{ sendTriedAt: null }, { sendTriedAt: { lt: args.retryBefore } }] }
+                : {}),
             },
             // Least recently tried first, so each has its turn in rotation:
             // the same few can never lead every press.
@@ -510,8 +586,10 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
     for (const line of lines) {
       if (Date.now() - started > BATCH_TIME_BUDGET_MS) {
         result.stopped = "The batch reached its time limit. Start another to continue.";
+        result.stopKind = "time_limit";
         break;
       }
+      await args.pause?.();
       result.attempted += 1;
       const mark = (
         sendStatus: "sent" | "skipped" | "refused" | "failed" | "queued",
@@ -577,9 +655,12 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         const unsettledLine =
           line.sendStatus === "queued" ||
           (line.sendStatus === "failed" && unknownOutcome(line.sendNote ?? ""));
-        if (!unsettledLine) await mark("failed", READ_FAILED_NOTE);
+        // A store asking for fewer requests has said nothing about this
+        // listing: the line is left as it was, not marked as tried.
+        if (!unsettledLine && !read.rateLimited) await mark("failed", READ_FAILED_NOTE);
         result.failed += 1;
         result.stopped = `The store did not answer as expected (${read.message}). Nothing further was sent.`;
+        result.stopKind = read.rateLimited ? "rate_limited" : "store";
         break;
       }
 
@@ -666,6 +747,7 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
       if (stop) {
         result.attempted -= 1;
         result.stopped = stop;
+        result.stopKind = "lockout";
         break;
       }
 
@@ -729,12 +811,14 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
           retryRejections += 1;
           if (retryRejections < MAX_CONSECUTIVE_RETRY_REJECTIONS) continue;
           result.stopped = `The store rejected ${retryRejections} prices in a row that it had rejected before. Nothing further was sent; those lines will be tried again.`;
+          result.stopKind = "rejections";
           break;
         }
         rejections += 1;
         if (rejections < MAX_CONSECUTIVE_REJECTIONS) continue;
         // Several running is more likely the request than the listings.
         result.stopped = `The store rejected ${rejections} prices in a row (${wrote.ok ? "" : wrote.message}). That is more likely the request than the listings, so nothing further was sent. Those lines will be tried again.`;
+        result.stopKind = "rejections";
         break;
       }
       await mark("failed", reason);
@@ -743,6 +827,7 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         reason && unknownOutcome(reason)
           ? `The store did not answer clearly (${wrote.ok ? "it did not confirm the price" : wrote.message}), so it is not known whether that price was taken. Nothing further was sent; the next batch reads that listing before anything new.`
           : `The store would not take a price (${wrote.ok ? "" : wrote.message}). Nothing further was sent.`;
+      result.stopKind = writeStopKind(wrote, reason ?? "");
       break;
     }
   } finally {
@@ -782,7 +867,15 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
     const again =
       untried.length < take
         ? await prisma.supplierPriceSendLog.findMany({
-            where: { ...eligible, rollbackNote: ROLLBACK_RETRY_NOTE },
+            where: {
+              ...eligible,
+              rollbackNote: ROLLBACK_RETRY_NOTE,
+              ...(args.retryBefore
+                ? {
+                    OR: [{ rollbackTriedAt: null }, { rollbackTriedAt: { lt: args.retryBefore } }],
+                  }
+                : {}),
+            },
             // Least recently tried first: rotation, as in sending.
             orderBy: [
               { rollbackTriedAt: { sort: "asc" as const, nulls: "first" as const } },
@@ -798,8 +891,10 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
     for (const log of logs) {
       if (Date.now() - started > BATCH_TIME_BUDGET_MS) {
         result.stopped = "The batch reached its time limit. Start another to continue.";
+        result.stopKind = "time_limit";
         break;
       }
+      await args.pause?.();
       result.attempted += 1;
       const restored = async () => {
         const at = new Date();
@@ -857,10 +952,13 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         }
         // The batch stops, since the store may be in trouble altogether; but
         // the row goes behind the others, so that if it is this listing
-        // alone, the next press starts with the rows it was holding up.
-        await setAside(ROLLBACK_RETRY_NOTE);
+        // alone, the next press starts with the rows it was holding up. A
+        // store asking for fewer requests has said nothing about this
+        // listing, so then the row stays where it is.
+        if (!read.rateLimited) await setAside(ROLLBACK_RETRY_NOTE);
         result.failed += 1;
         result.stopped = `The store did not answer as expected (${read.message}). Nothing further was put back; that line will be tried again after the others.`;
+        result.stopKind = read.rateLimited ? "rate_limited" : "store";
         break;
       }
 
@@ -886,6 +984,7 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
       if (stop) {
         result.attempted -= 1;
         result.stopped = stop;
+        result.stopKind = "lockout";
         break;
       }
       if (log.status !== "sent") {
@@ -935,11 +1034,13 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
           retryRejections += 1;
           if (retryRejections < MAX_CONSECUTIVE_RETRY_REJECTIONS) continue;
           result.stopped = `The store rejected ${retryRejections} prices in a row that it had rejected before. Nothing further was put back; those lines will be tried again.`;
+          result.stopKind = "rejections";
           break;
         }
         rejections += 1;
         if (rejections < MAX_CONSECUTIVE_REJECTIONS) continue;
         result.stopped = `The store rejected ${rejections} prices in a row (${wrote.ok ? "" : wrote.message}). Nothing further was put back; those lines will be tried again after the others.`;
+        result.stopKind = "rejections";
         break;
       }
       // The batch stops; the row goes behind the others. The next batch
@@ -949,6 +1050,7 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
       result.stopped = unknownOutcome(why)
         ? `The store did not answer clearly (${wrote.ok ? "it did not confirm the price" : wrote.message}), so it is not known whether that price was put back. Nothing further was put back; the next batch reads that listing again.`
         : `The store would not take a price (${wrote.ok ? "" : wrote.message}). Nothing further was put back.`;
+      result.stopKind = writeStopKind(wrote, why);
       break;
     }
   } finally {

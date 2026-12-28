@@ -90,6 +90,8 @@ model User {
   supplierPriceUpdateDecisions SupplierPriceUpdateItem[] @relation("SupplierPriceUpdateItemDecider")
   supplierPriceSends           SupplierPriceSendLog[]    @relation("SupplierPriceSendActor")
   supplierPriceSendRollbacks   SupplierPriceSendLog[]    @relation("SupplierPriceSendRollbackActor")
+  supplierPriceSendRunsStarted SupplierPriceSendRun[]    @relation("SupplierPriceSendRunStarter")
+  supplierPriceSendRunsStopped SupplierPriceSendRun[]    @relation("SupplierPriceSendRunStopper")
   priceRecommendationsApproved PriceRecommendation[] @relation("PriceRecommendationApprover")
   priceRecommendationsRejected PriceRecommendation[] @relation("PriceRecommendationRejecter")
   priceWritebacksWritten      PriceWritebackLog[]    @relation("PriceWritebackWriter")
@@ -2988,6 +2990,7 @@ model SupplierPriceUpdate {
   approvedBy User?                     @relation("SupplierPriceUpdateApprover", fields: [approvedById], references: [id], onDelete: SetNull)
   items      SupplierPriceUpdateItem[]
   sendLogs   SupplierPriceSendLog[]
+  sendRuns   SupplierPriceSendRun[]
 
   @@index([storeId])
   @@index([status])
@@ -3131,6 +3134,49 @@ model SupplierPriceSendLog {
   @@index([supplierPriceUpdateId, status, createdAt])
   @@index([supplierPriceUpdateItemId])
   @@map("supplier_price_send_logs")
+}
+
+/// One background run that works through an approved supplier price update
+/// a batch at a time, sending its prices or putting them back. A person
+/// starts it and can stop it; it is never scheduled. The row is what the page
+/// shows: how far it has got, why it stopped, and when it was last alive.
+model SupplierPriceSendRun {
+  id                    String                     @id @default(cuid())
+  supplierPriceUpdateId String
+  /// "send" or "rollback".
+  kind                  String
+  status                SupplierPriceSendRunStatus @default(queued)
+  startedById           String?
+  startedAt             DateTime                   @default(now())
+  /// Set after every batch. A run marked running whose heartbeat is old has
+  /// died with its worker and can be started again.
+  heartbeatAt           DateTime?
+  finishedAt            DateTime?
+  stopRequestedAt       DateTime?
+  stopRequestedById     String?
+  batches               Int                        @default(0)
+  attempted             Int                        @default(0)
+  written               Int                        @default(0)
+  alreadyThere          Int                        @default(0)
+  skipped               Int                        @default(0)
+  refused               Int                        @default(0)
+  failed                Int                        @default(0)
+  /// Why the run ended, in the batch's own words, or what it is waiting on.
+  message               String?
+
+  update          SupplierPriceUpdate @relation(fields: [supplierPriceUpdateId], references: [id], onDelete: Restrict)
+  startedBy       User?               @relation("SupplierPriceSendRunStarter", fields: [startedById], references: [id], onDelete: SetNull)
+  stopRequestedBy User?               @relation("SupplierPriceSendRunStopper", fields: [stopRequestedById], references: [id], onDelete: SetNull)
+
+  @@index([supplierPriceUpdateId, status])
+  @@map("supplier_price_send_runs")
+}
+
+enum SupplierPriceSendRunStatus {
+  queued
+  running
+  completed
+  stopped
 }
 
 enum SupplierPriceSendStatus {

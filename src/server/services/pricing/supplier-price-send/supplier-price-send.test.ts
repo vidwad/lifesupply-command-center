@@ -14,6 +14,7 @@ import {
   writeBigCommerceRegularPrice,
 } from "@/server/integrations/bigcommerce/regular-price-write";
 
+import type * as RunState from "./run-state";
 import {
   BATCH_SIZES,
   decideRollback,
@@ -402,6 +403,10 @@ const db = vi.hoisted(() => ({
   events: [] as string[],
   audits: [] as Row[],
   approvals: [] as Row[],
+  runs: [] as Row[],
+  sentEvents: [] as Row[],
+  permissions: [] as string[],
+  nightly: false,
 }));
 
 vi.mock("@/server/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -409,6 +414,21 @@ vi.mock("@/server/audit", () => ({
   writeAudit: vi.fn(async (input: Row) => {
     db.audits.push(input);
   }),
+}));
+vi.mock("./run-state", async (original) => ({
+  ...(await original<typeof RunState>()),
+  // Otherwise these tests would fail for three hours of every day.
+  inNightlySyncWindow: () => db.nightly,
+}));
+vi.mock("@/server/inngest/client", () => ({
+  inngest: {
+    send: vi.fn(async (event: Row) => {
+      db.sentEvents.push(event);
+    }),
+  },
+}));
+vi.mock("@/server/services/product-studio/autopilot-publish", () => ({
+  loadCurrentPermissions: vi.fn(async () => [...db.permissions]),
 }));
 vi.mock("@/server/services/feature-flags", () => ({
   isFeatureOn: vi.fn(async (flag: string) => !db.flagsOff.includes(flag)),
@@ -506,6 +526,15 @@ vi.mock("@/server/db/client", () => {
     count: vi.fn(
       async (args: { where?: Row }) => rows().filter((row) => matches(row, args.where)).length,
     ),
+    findUnique: vi.fn(
+      async (args: { where: { id: string } }) =>
+        rows().find((row) => row.id === args.where.id) ?? null,
+    ),
+    findUniqueOrThrow: vi.fn(async (args: { where: { id: string } }) => {
+      const found = rows().find((row) => row.id === args.where.id);
+      if (!found) throw new Error(`mock database: no ${label} ${args.where.id}`);
+      return found;
+    }),
   });
   return {
     prisma: {
@@ -520,6 +549,22 @@ vi.mock("@/server/db/client", () => {
         }),
       },
       supplierPriceUpdateItem: table(() => db.lines, "item"),
+      supplierPriceSendRun: {
+        ...table(() => db.runs, "run"),
+        create: vi.fn(async (args: { data: Row }) => {
+          const row: Row = {
+            id: `run${db.runs.length + 1}`,
+            startedAt: new Date(),
+            heartbeatAt: null,
+            finishedAt: null,
+            stopRequestedAt: null,
+            batches: 0,
+            ...args.data,
+          };
+          db.runs.push(row);
+          return row;
+        }),
+      },
       approval: {
         ...table(() => db.approvals, "approval"),
         create: vi.fn(async (args: { data: Row }) => {
@@ -672,6 +717,10 @@ describe("sending a batch", () => {
     db.events = [];
     db.audits = [];
     db.approvals = [sendApproval()];
+    db.runs = [];
+    db.sentEvents = [];
+    db.permissions = ["pricing.writeback_bigcommerce"];
+    db.nightly = false;
     nextRow = 2;
   });
 
@@ -2124,6 +2173,12 @@ describe("sending a batch", () => {
       sendApproval({ id: "late", status: "rejected", requestedAt: new Date(2026, 0, 3) }),
     ];
     expect((await getSendApproval("u1"))?.id).toBe("ok");
+    // Another update's approval is never shown for this one.
+    db.approvals.push(
+      sendApproval({ id: "theirs", relatedEntityId: "u2", decidedAt: new Date(2027, 0, 1) }),
+    );
+    expect((await getSendApproval("u1"))?.id).toBe("ok");
+    expect(await getSendApproval("u3")).toBeNull();
     db.approvals = db.approvals.filter((row) => row.id !== "ok");
     expect((await getSendApproval("u1"))?.id).toBe("late");
 
@@ -2233,6 +2288,738 @@ describe("sending a batch", () => {
     expect(db.logs[0]!.rollbackTriedAt).toBeInstanceOf(Date);
     liveStore(more);
     expect((await rollbackSupplierPriceBatch(batch)).written).toBe(2);
+  });
+
+  it("takes retries least recently tried first, whatever their place on the sheet or in time", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    // Sending: tried at 3, 1, 2 o'clock, in sheet order A, B, C; a fourth never timed.
+    const at = (hour: number) => new Date(2026, 0, 1, hour);
+    db.lines = [
+      item("A", "1", {
+        sendStatus: "failed",
+        sendNote: "store_rejected_price",
+        sendTriedAt: at(3),
+      }),
+      item("B", "2", {
+        sendStatus: "failed",
+        sendNote: "store_rejected_price",
+        sendTriedAt: at(1),
+      }),
+      item("C", "3", { sendStatus: "failed", sendNote: "read_failed", sendTriedAt: at(2) }),
+      item("D", "4", { sendStatus: "failed", sendNote: "store_rejected_price", sendTriedAt: null }),
+    ];
+    let calls = liveStore(
+      Object.fromEntries(db.lines.map((l, i) => [String(i + 1), { sku: l.id, price: 20 } as Row])),
+    );
+    await sendSupplierPriceBatch(batch);
+    expect(reads(calls).map((call) => call.url.split("/").pop())).toEqual(["4", "2", "3", "1"]);
+
+    // Putting back: the same, by when each was last tried and failed.
+    db.logs = [
+      sentLog("a", "11", { rollbackNote: ROLLBACK_RETRY_NOTE, rollbackTriedAt: at(3) }),
+      sentLog("b", "12", { rollbackNote: ROLLBACK_RETRY_NOTE, rollbackTriedAt: at(1) }),
+      sentLog("c", "13", { rollbackNote: ROLLBACK_RETRY_NOTE, rollbackTriedAt: at(2) }),
+      sentLog("d", "14", { rollbackNote: ROLLBACK_RETRY_NOTE, rollbackTriedAt: null }),
+    ];
+    calls = liveStore(
+      Object.fromEntries(
+        db.logs.map((log) => [
+          log.bigcommerceProductId as string,
+          { sku: log.id, price: 32 } as Row,
+        ]),
+      ),
+    );
+    await rollbackSupplierPriceBatch(batch);
+    expect(reads(calls).map((call) => call.url.split("/").pop())).toEqual(["14", "12", "13", "11"]);
+  });
+
+  it("starts a background run only through the same gates as a batch, and only one at a time", async () => {
+    const { startSupplierPriceRun, SUPPLIER_PRICE_RUN_EVENT } = await import("./run");
+    const start = (overrides: Row = {}) =>
+      startSupplierPriceRun({
+        updateId: "u1",
+        kind: "send",
+        actorUserId: "user1",
+        actorPermissions: ["pricing.writeback_bigcommerce"],
+        ...overrides,
+      } as Parameters<typeof startSupplierPriceRun>[0]);
+
+    await expect(start({ actorPermissions: [] })).rejects.toThrow(/permission/);
+    db.flagsOff = ["pricing.supplier_price_writes"];
+    await expect(start()).rejects.toThrow(/switched off/);
+    db.flagsOff = [];
+    db.update = { ...approved(), status: "draft" };
+    await expect(start()).rejects.toThrow(/approved/);
+    db.update = { ...approved(), status: "cancelled" };
+    await expect(start()).rejects.toThrow(/approved/);
+    // Marked approved but with no record of when: not an approved update.
+    db.update = { ...approved(), approvedAt: null };
+    await expect(start()).rejects.toThrow(/approved/);
+    await expect(start({ kind: "rollback" })).rejects.toThrow(/approved/);
+    db.update = approved();
+    db.approvals = [];
+    await expect(start()).rejects.toThrow(/has not been approved/);
+    expect(db.runs).toHaveLength(0);
+    expect(db.sentEvents).toHaveLength(0);
+    expect(db.audits.map((audit) => (audit.afterData as Row).reason)).toEqual([
+      "missing_permission",
+      "flags_off",
+      "not_approved",
+      "not_approved",
+      "not_approved",
+      "not_approved",
+      "no_send_approval",
+    ]);
+
+    // A rollback run needs no approval, and runs for a cancelled update too.
+    db.update = { ...approved(), status: "cancelled" };
+    const back = await start({ kind: "rollback" });
+    expect(db.runs[0]).toMatchObject({
+      id: back.runId,
+      kind: "rollback",
+      status: "queued",
+      startedById: "user1",
+    });
+    // One event, naming the run and nothing else.
+    expect(db.sentEvents).toEqual([
+      {
+        id: `supplier-price-run-${back.runId}`,
+        name: SUPPLIER_PRICE_RUN_EVENT,
+        data: { runId: back.runId },
+      },
+    ]);
+
+    // Not a second while one is going.
+    await expect(start({ kind: "rollback" })).rejects.toThrow(/already going/);
+    // One that died with its worker is closed, and another may start.
+    db.runs[0]!.status = "running";
+    db.runs[0]!.heartbeatAt = new Date(Date.now() - 10 * 60 * 1000);
+    const next = await start({ kind: "rollback" });
+    expect(db.runs[0]).toMatchObject({ status: "stopped" });
+    expect(String(db.runs[0]!.message)).toMatch(/not heard from again/);
+    expect(db.runs[1]).toMatchObject({ id: next.runId, status: "queued" });
+  });
+
+  const queuedRun = (overrides: Row = {}): Row => ({
+    id: "r1",
+    supplierPriceUpdateId: "u1",
+    kind: "send",
+    status: "queued",
+    startedById: "user1",
+    startedAt: new Date(),
+    heartbeatAt: null,
+    finishedAt: null,
+    stopRequestedAt: null,
+    ...overrides,
+  });
+  const noWait = () => {
+    const waits: number[] = [];
+    return { waits, sleep: async (ms: number) => void waits.push(ms) };
+  };
+
+  it("works a whole update through in the background, paced, and says when it is done", async () => {
+    const { executeSupplierPriceRun, RUN_BATCH_SIZE, RUN_PAUSE_MS } = await import("./run");
+    const many = numbered(60);
+    db.lines = many.lines;
+    db.runs = [queuedRun()];
+    const calls = liveStore(many.listings);
+    const timer = noWait();
+    const result = await executeSupplierPriceRun("r1", timer);
+    expect(result).toEqual({ status: "completed", message: null });
+    expect(puts(calls)).toHaveLength(60);
+    expect(Object.values(many.listings).every((found) => found.price === 32)).toBe(true);
+    expect(db.runs[0]).toMatchObject({
+      status: "completed",
+      attempted: 60,
+      written: 60,
+      failed: 0,
+      // Three batches of lines and one that found nothing left.
+      batches: Math.ceil(60 / RUN_BATCH_SIZE) + 1,
+    });
+    expect(db.runs[0]!.finishedAt).toBeInstanceOf(Date);
+    expect(db.runs[0]!.heartbeatAt).toBeInstanceOf(Date);
+    // A wait before every line, and no other.
+    expect(timer.waits).toEqual(Array.from({ length: 60 }, () => RUN_PAUSE_MS));
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "pricing.supplier_price_run_finished",
+      actorUserId: "user1",
+      afterData: { runId: "r1", status: "completed", written: 60 },
+    });
+    // Every write has its row, as from a pressed batch.
+    expect(db.logs.filter((log) => log.status === "sent")).toHaveLength(60);
+    expect(db.update!.sendLeaseUntil).toBeNull();
+
+    // The same event delivered again does nothing.
+    calls.length = 0;
+    expect((await executeSupplierPriceRun("r1", timer)).status).toBe("stopped");
+    expect(calls).toHaveLength(0);
+  });
+
+  it("stops a background run at the first thing that needs a person, and leaves the rest untouched", async () => {
+    const { executeSupplierPriceRun } = await import("./run");
+    const many = numbered(60);
+    db.lines = many.lines;
+    db.runs = [queuedRun()];
+    const calls = liveStore(many.listings, (_id, _price, call) =>
+      call === 30 ? "lost-answer" : "ok",
+    );
+    const result = await executeSupplierPriceRun("r1", noWait());
+    expect(result.status).toBe("stopped");
+    expect(result.message).toMatch(/not known whether that price was taken/);
+    expect(puts(calls)).toHaveLength(30);
+    expect(db.runs[0]).toMatchObject({ status: "stopped", written: 29, failed: 1 });
+    expect(db.lines.filter((line) => line.sendStatus == null)).toHaveLength(30);
+  });
+
+  it("stops a background run when a person asks, a switch goes off, the update is cancelled or the permission is taken away", async () => {
+    const { executeSupplierPriceRun, requestStopSupplierPriceRun } = await import("./run");
+    for (const how of ["asked", "switch", "cancelled", "permission"] as const) {
+      db.flagsOff = [];
+      db.update = approved();
+      db.permissions = ["pricing.writeback_bigcommerce"];
+      db.logs = [];
+      const many = numbered(60);
+      db.lines = many.lines;
+      db.runs = [queuedRun()];
+      const calls = liveStore(many.listings, (_id, _price, call) => {
+        if (call === 5 && how === "switch") db.flagsOff = ["external.writebacks"];
+        if (call === 5 && how === "cancelled") db.update!.status = "cancelled";
+        if (call === 5 && how === "permission") db.permissions = [];
+        if (call === 5 && how === "asked") db.runs[0]!.stopRequestedAt = new Date();
+        return "ok";
+      });
+      const result = await executeSupplierPriceRun("r1", noWait());
+      expect(result.status, how).toBe("stopped");
+      // A switch or a cancellation stops it before the very next write; a stop asked
+      // for, or a permission taken away, before the next batch.
+      const written = puts(calls).length;
+      expect(written, how).toBe(how === "switch" || how === "cancelled" ? 5 : 25);
+      expect(Object.values(many.listings).filter((found) => found.price === 32)).toHaveLength(
+        written,
+      );
+      expect(String(result.message), how).toMatch(
+        how === "asked"
+          ? /Stopped by a person/
+          : how === "switch"
+            ? /switched off/
+            : how === "cancelled"
+              ? /cancelled/
+              : /permission/,
+      );
+      expect(db.update!.sendLeaseUntil).toBeNull();
+    }
+    // Asking a run to stop needs the write permission, and a run that is going.
+    db.runs = [queuedRun({ status: "running" })];
+    await expect(
+      requestStopSupplierPriceRun({ runId: "r1", actorUserId: "user2", actorPermissions: [] }),
+    ).rejects.toThrow(/permission/);
+    await requestStopSupplierPriceRun({
+      runId: "r1",
+      actorUserId: "user2",
+      actorPermissions: ["pricing.writeback_bigcommerce"],
+    });
+    expect(db.runs[0]).toMatchObject({ stopRequestedById: "user2" });
+    await expect(
+      requestStopSupplierPriceRun({
+        runId: "r1",
+        actorUserId: "user2",
+        actorPermissions: ["pricing.writeback_bigcommerce"],
+      }),
+    ).rejects.toThrow(/already been asked/);
+  });
+
+  it("waits when the store asks for fewer requests, and gives up after a few waits", async () => {
+    const { executeSupplierPriceRun, RUN_RATE_LIMIT_WAIT_MS, RUN_MAX_RATE_LIMIT_WAITS } =
+      await import("./run");
+    const many = numbered(10);
+    db.lines = many.lines;
+    db.runs = [queuedRun()];
+    // The store answers 429 to the first two reads, then recovers.
+    let limited = 2;
+    const calls = installFetch((url, init) => {
+      const productId = /products\/(\d+)/.exec(url)?.[1] ?? "";
+      if (init?.method === "PUT") {
+        const price = (JSON.parse(String(init.body)) as { price: number }).price;
+        many.listings[productId]!.price = price;
+        return jsonResponse({ data: { price } });
+      }
+      if (limited > 0) {
+        limited -= 1;
+        return jsonResponse({}, 429);
+      }
+      return jsonResponse({
+        data: { id: Number(productId), base_variant_id: 77, ...many.listings[productId] },
+      });
+    });
+    const timer = noWait();
+    const result = await executeSupplierPriceRun("r1", timer);
+    expect(result.status).toBe("completed");
+    expect(timer.waits.filter((ms) => ms === RUN_RATE_LIMIT_WAIT_MS)).toHaveLength(2);
+    expect(puts(calls)).toHaveLength(10);
+
+    // A store that never stops asking: the run gives up, and nothing was written.
+    db.lines = numbered(10).lines;
+    db.logs = [];
+    db.runs = [queuedRun()];
+    const refused = installFetch(() => jsonResponse({}, 429));
+    const again = noWait();
+    const stopped = await executeSupplierPriceRun("r1", again);
+    expect(stopped.status).toBe("stopped");
+    expect(stopped.message).toMatch(/kept asking for fewer requests/);
+    expect(again.waits.filter((ms) => ms === RUN_RATE_LIMIT_WAIT_MS)).toHaveLength(
+      RUN_MAX_RATE_LIMIT_WAITS,
+    );
+    expect(puts(refused)).toHaveLength(0);
+  });
+
+  it("tells a store asking for fewer requests apart from one that will not take a price, on a write too", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    const { executeSupplierPriceRun, RUN_RATE_LIMIT_WAIT_MS } = await import("./run");
+    db.lines = [item("A", "1"), item("B", "2")];
+    const listings: Record<string, Row> = {
+      1: { sku: "A", price: 20 },
+      2: { sku: "B", price: 20 },
+    };
+    liveStore(listings, () => jsonResponse({}, 429));
+    expect(await sendSupplierPriceBatch(batch)).toMatchObject({
+      stopKind: "rate_limited",
+      failed: 1,
+    });
+    liveStore(listings, () => jsonResponse({}, 403));
+    expect(await sendSupplierPriceBatch(batch)).toMatchObject({ stopKind: "store" });
+    liveStore(listings, () => "lost-answer");
+    expect(await sendSupplierPriceBatch(batch)).toMatchObject({ stopKind: "unclear" });
+    db.logs = [sentLog("L1", "11")];
+    liveStore({ 11: { sku: "L1", price: 32 } }, () => jsonResponse({}, 429));
+    expect(await rollbackSupplierPriceBatch(batch)).toMatchObject({ stopKind: "rate_limited" });
+
+    // A run waits on a 429 answered to a write, and then gets through.
+    db.lines = [item("C", "3"), item("D", "4")];
+    db.logs = [];
+    db.runs = [queuedRun()];
+    const more: Record<string, Row> = { 3: { sku: "C", price: 20 }, 4: { sku: "D", price: 20 } };
+    liveStore(more, (_id, _price, call) => (call === 1 ? jsonResponse({}, 429) : "ok"));
+    const timer = noWait();
+    const result = await executeSupplierPriceRun("r1", timer);
+    expect(result.status).toBe("completed");
+    expect(timer.waits.filter((ms) => ms === RUN_RATE_LIMIT_WAIT_MS)).toHaveLength(1);
+    expect(Object.values(more).every((found) => found.price === 32)).toBe(true);
+  });
+
+  it("carries on after a batch runs out of time, and stops at its own limits", async () => {
+    const { executeSupplierPriceRun, RUN_MAX_MS } = await import("./run");
+    const many = numbered(8);
+    db.lines = many.lines;
+    db.runs = [queuedRun()];
+    // Each write takes the clock past the batch's time budget.
+    const real = Date.now;
+    let skew = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + skew);
+    try {
+      const calls = liveStore(many.listings, () => {
+        skew += 61_000;
+        return "ok";
+      });
+      const result = await executeSupplierPriceRun("r1", noWait());
+      expect(result.status).toBe("completed");
+      expect(puts(calls)).toHaveLength(8);
+      // One line a batch, since each batch ran out of time after its first write.
+      expect(Number(db.runs[0]!.batches)).toBeGreaterThanOrEqual(8);
+    } finally {
+      clock.mockRestore();
+    }
+
+    // A run stops at its own time limit, with lines still waiting.
+    db.lines = numbered(60).lines;
+    db.logs = [];
+    db.runs = [queuedRun()];
+    liveStore(numbered(60).listings);
+    let tick = 0;
+    const limited = await executeSupplierPriceRun("r1", {
+      sleep: async () => undefined,
+      now: () => (tick += RUN_MAX_MS / 2 + 1),
+    });
+    expect(limited).toMatchObject({ status: "stopped" });
+    expect(limited.message).toMatch(/reached its limit/);
+  });
+
+  it("puts every sent price back in a background run, with no approval needed", async () => {
+    const { executeSupplierPriceRun } = await import("./run");
+    const ids = Array.from({ length: 40 }, (_, i) => String(i + 1));
+    db.logs = ids.map((id) => sentLog(`L${id}`, id));
+    const listings = Object.fromEntries(ids.map((id) => [id, { sku: `L${id}`, price: 32 } as Row]));
+    db.runs = [queuedRun({ kind: "rollback" })];
+    db.approvals = [];
+    db.update!.status = "cancelled";
+    liveStore(listings);
+    const result = await executeSupplierPriceRun("r1", noWait());
+    expect(result.status).toBe("completed");
+    expect(Object.values(listings).every((found) => found.price === 20)).toBe(true);
+    expect(db.runs[0]).toMatchObject({ status: "completed", written: 40 });
+  });
+
+  it("knows a run that has gone quiet from one that is going", async () => {
+    const { runIsLive, RUN_STALE_MS } = await import("./run-state");
+    const now = new Date();
+    const ago = (ms: number) => new Date(now.getTime() - ms);
+    expect(runIsLive({ status: "queued", startedAt: now, heartbeatAt: null }, now)).toBe(true);
+    expect(
+      runIsLive(
+        { status: "running", startedAt: ago(RUN_STALE_MS * 3), heartbeatAt: ago(1000) },
+        now,
+      ),
+    ).toBe(true);
+    expect(
+      runIsLive(
+        { status: "running", startedAt: ago(RUN_STALE_MS * 3), heartbeatAt: ago(RUN_STALE_MS + 1) },
+        now,
+      ),
+    ).toBe(false);
+    expect(
+      runIsLive({ status: "queued", startedAt: ago(RUN_STALE_MS + 1), heartbeatAt: null }, now),
+    ).toBe(false);
+    for (const status of ["completed", "stopped"]) {
+      expect(runIsLive({ status, startedAt: now, heartbeatAt: now }, now)).toBe(false);
+    }
+  });
+
+  it("ends a run when only lines the store keeps rejecting are left, trying each once", async () => {
+    const { executeSupplierPriceRun } = await import("./run");
+    // Sending: one line always rejected, one fine.
+    db.lines = [item("BAD", "1"), item("GOOD", "2")];
+    db.runs = [queuedRun()];
+    const listings: Record<string, Row> = {
+      1: { sku: "BAD", price: 20 },
+      2: { sku: "GOOD", price: 20 },
+    };
+    let calls = liveStore(listings, (productId) =>
+      productId === "1" ? jsonResponse({ title: "no" }, 422) : "ok",
+    );
+    const sent = await executeSupplierPriceRun("r1", noWait());
+    expect(sent.status).toBe("completed");
+    // One try of the rejected price in the whole run, not one a batch.
+    expect(puts(calls)).toHaveLength(2);
+    expect(Number(db.runs[0]!.batches)).toBeLessThanOrEqual(3);
+    expect(db.runs[0]).toMatchObject({ written: 1, refused: 1 });
+    expect(db.lines[0]).toMatchObject({ sendStatus: "failed", sendNote: "store_rejected_price" });
+
+    // A later run tries it once more, and no more than once.
+    db.runs = [queuedRun({ id: "r2" })];
+    calls = liveStore(listings, (productId) =>
+      productId === "1" ? jsonResponse({ title: "no" }, 422) : "ok",
+    );
+    // A moment later, so the line's last try is before this run began.
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect((await executeSupplierPriceRun("r2", noWait())).status).toBe("completed");
+    expect(puts(calls)).toHaveLength(1);
+
+    // Putting back: the same.
+    db.logs = [sentLog("STUCK", "11"), sentLog("FINE", "12")];
+    db.runs = [queuedRun({ id: "r3", kind: "rollback" })];
+    const back: Record<string, Row> = {
+      11: { sku: "STUCK", price: 32 },
+      12: { sku: "FINE", price: 32 },
+    };
+    calls = liveStore(back, (productId) =>
+      productId === "11" ? jsonResponse({ title: "no" }, 422) : "ok",
+    );
+    const rolled = await executeSupplierPriceRun("r3", noWait());
+    expect(rolled.status).toBe("completed");
+    expect(puts(calls)).toHaveLength(2);
+    expect(back[12]!.price).toBe(20);
+    // The stuck row is still to be put back; the run did not pretend otherwise.
+    expect(db.logs[0]).toMatchObject({ status: "sent", rollbackNote: ROLLBACK_RETRY_NOTE });
+  });
+
+  it("does not count a listing as tried when the store only asked for fewer requests", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A", "1")];
+    installFetch(() => jsonResponse({}, 429));
+    const result = await sendSupplierPriceBatch(batch);
+    expect(result).toMatchObject({ stopKind: "rate_limited", failed: 1 });
+    expect(db.lines[0]).toMatchObject({ sendStatus: null, sendNote: null });
+    db.logs = [sentLog("L", "11")];
+    installFetch(() => jsonResponse({}, 429));
+    expect(await rollbackSupplierPriceBatch(batch)).toMatchObject({ stopKind: "rate_limited" });
+    expect(db.logs[0]).toMatchObject({ rollbackNote: null });
+    // Any other failed read does count, and is told apart.
+    installFetch(() => jsonResponse({}, 500));
+    expect(await sendSupplierPriceBatch(batch)).toMatchObject({ stopKind: "store" });
+    expect(db.lines[0]).toMatchObject({ sendStatus: "failed", sendNote: "read_failed" });
+    expect(await rollbackSupplierPriceBatch(batch)).toMatchObject({ stopKind: "store" });
+    expect(db.logs[0]).toMatchObject({ rollbackNote: ROLLBACK_RETRY_NOTE });
+  });
+
+  it("says why a batch stopped, each kind by its name", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    // Three rejections in a row: send.
+    const many = numbered(5);
+    db.lines = many.lines;
+    liveStore(many.listings, () => jsonResponse({ title: "no" }, 422));
+    expect(await sendSupplierPriceBatch(batch)).toMatchObject({ stopKind: "rejections" });
+    // Ten in a row among retries: send.
+    const retry = numbered(12);
+    db.lines = retry.lines.map((line) => ({
+      ...line,
+      sendStatus: "failed",
+      sendNote: "store_rejected_price",
+    }));
+    liveStore(retry.listings, () => jsonResponse({ title: "no" }, 422));
+    expect(await sendSupplierPriceBatch({ ...batch, batchSize: 50 })).toMatchObject({
+      stopKind: "rejections",
+    });
+    // The same two for putting back.
+    db.logs = ["1", "2", "3", "4"].map((id) => sentLog(`L${id}`, id));
+    liveStore(
+      Object.fromEntries(
+        ["1", "2", "3", "4"].map((id) => [id, { sku: `L${id}`, price: 32 } as Row]),
+      ),
+      () => jsonResponse({ title: "no" }, 422),
+    );
+    expect(await rollbackSupplierPriceBatch(batch)).toMatchObject({ stopKind: "rejections" });
+    const ids = Array.from({ length: 12 }, (_, i) => String(i + 1));
+    db.logs = ids.map((id) => sentLog(`L${id}`, id, { rollbackNote: ROLLBACK_RETRY_NOTE }));
+    liveStore(Object.fromEntries(ids.map((id) => [id, { sku: `L${id}`, price: 32 } as Row])), () =>
+      jsonResponse({ title: "no" }, 422),
+    );
+    expect(await rollbackSupplierPriceBatch({ ...batch, batchSize: 50 })).toMatchObject({
+      stopKind: "rejections",
+    });
+    // A rollback write the store errors on is unclear, not a request to slow down.
+    db.logs = [sentLog("L1", "1")];
+    liveStore({ 1: { sku: "L1", price: 32 } }, () => jsonResponse({}, 500));
+    expect(await rollbackSupplierPriceBatch(batch)).toMatchObject({ stopKind: "unclear" });
+    // A batch that simply finished has no kind.
+    db.logs = [sentLog("L2", "2")];
+    liveStore({ 2: { sku: "L2", price: 32 } });
+    expect(await rollbackSupplierPriceBatch(batch)).toMatchObject({ stopKind: null, written: 1 });
+  });
+
+  it("does not begin a run that waited too long, and lets only one run go at a time anywhere", async () => {
+    const { executeSupplierPriceRun, startSupplierPriceRun } = await import("./run");
+    const { RUN_STALE_MS } = await import("./run-state");
+    // A run queued long ago (behind another, or through a worker outage) is not begun.
+    const many = numbered(5);
+    db.lines = many.lines;
+    db.runs = [queuedRun({ startedAt: new Date(Date.now() - RUN_STALE_MS - 1000) })];
+    const calls = liveStore(many.listings);
+    const result = await executeSupplierPriceRun("r1", noWait());
+    expect(result.status).toBe("stopped");
+    expect(calls).toHaveLength(0);
+    expect(db.runs[0]).toMatchObject({ status: "stopped" });
+    expect(String(db.runs[0]!.message)).toMatch(/waited too long/);
+
+    // A run going for another update keeps this one from starting.
+    db.runs = [
+      queuedRun({
+        id: "other",
+        supplierPriceUpdateId: "u2",
+        status: "running",
+        heartbeatAt: new Date(),
+      }),
+    ];
+    await expect(
+      startSupplierPriceRun({
+        updateId: "u1",
+        kind: "send",
+        actorUserId: "user1",
+        actorPermissions: ["pricing.writeback_bigcommerce"],
+      }),
+    ).rejects.toThrow(/already going/);
+    expect(db.sentEvents).toHaveLength(0);
+
+    // Two presses at the same moment leave one run and one event.
+    db.runs = [];
+    const press = () =>
+      startSupplierPriceRun({
+        updateId: "u1",
+        kind: "send",
+        actorUserId: "user1",
+        actorPermissions: ["pricing.writeback_bigcommerce"],
+      });
+    const both = await Promise.allSettled([press(), press()]);
+    expect(both.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+    expect(db.runs.filter((run) => run.status === "queued")).toHaveLength(1);
+    expect(db.sentEvents).toHaveLength(1);
+  });
+
+  it("writes nothing more once its run has been closed from outside, and leaves the row as it found it", async () => {
+    const { executeSupplierPriceRun } = await import("./run");
+    const many = numbered(60);
+    db.lines = many.lines;
+    db.runs = [queuedRun()];
+    const calls = liveStore(many.listings, (_id, _price, call) => {
+      // Closed as dead while its first batch is under way.
+      if (call === 3) Object.assign(db.runs[0]!, { status: "stopped", message: "closed as dead" });
+      return "ok";
+    });
+    const result = await executeSupplierPriceRun("r1", noWait());
+    expect(result.status).toBe("stopped");
+    // It finished the batch it was in and began no other.
+    expect(puts(calls)).toHaveLength(25);
+    expect(db.runs[0]).toMatchObject({ status: "stopped", message: "closed as dead" });
+    expect(db.runs[0]!.finishedAt).toBeNull();
+    // No audit entry claims it finished.
+    expect(db.audits.some((audit) => audit.action === "pricing.supplier_price_run_finished")).toBe(
+      false,
+    );
+  });
+
+  it("does not write over a run's record that was closed from outside, even when it ends on an error", async () => {
+    const { executeSupplierPriceRun } = await import("./run");
+    const many = numbered(10);
+    db.lines = many.lines;
+    db.runs = [queuedRun()];
+    liveStore(many.listings, (_id, _price, call) => {
+      if (call === 2) Object.assign(db.runs[0]!, { status: "stopped", message: "closed as dead" });
+      return "ok";
+    });
+    let waits = 0;
+    await expect(
+      executeSupplierPriceRun("r1", {
+        sleep: async () => {
+          waits += 1;
+          if (waits === 5) throw new Error("the timer broke");
+        },
+      }),
+    ).rejects.toThrow(/timer broke/);
+    // The row says what whoever closed it wrote, not what the dying run would have.
+    expect(db.runs[0]).toMatchObject({ status: "stopped", message: "closed as dead" });
+    expect(db.runs[0]!.finishedAt).toBeNull();
+    expect(db.audits.some((audit) => audit.action === "pricing.supplier_price_run_finished")).toBe(
+      false,
+    );
+  });
+
+  it("keeps a pressed batch off an update a run is working on, and lets the run's own batches through", async () => {
+    const { sendSupplierPriceBatch, rollbackSupplierPriceBatch } = await import("./send");
+    db.lines = [item("A")];
+    db.logs = [sentLog("L", "11")];
+    db.runs = [queuedRun({ status: "running", heartbeatAt: new Date() })];
+    const calls = liveStore({ 10: { sku: "A", price: 20 }, 11: { sku: "L", price: 32 } });
+    await expect(sendSupplierPriceBatch(batch)).rejects.toThrow(/background run is working/);
+    await expect(rollbackSupplierPriceBatch(batch)).rejects.toThrow(/background run is working/);
+    expect(calls).toHaveLength(0);
+    expect(db.audits.map((audit) => (audit.afterData as Row).reason)).toEqual([
+      "run_going",
+      "run_going",
+    ]);
+    // The run's own batch goes; so does a pressed one once the run is over or has gone quiet.
+    expect((await sendSupplierPriceBatch({ ...batch, runId: "r1" })).written).toBe(1);
+    db.runs[0]!.heartbeatAt = new Date(Date.now() - 10 * 60 * 1000);
+    expect((await rollbackSupplierPriceBatch(batch)).attempted).toBe(2);
+    // A run on another update is no obstacle.
+    db.runs = [
+      queuedRun({ supplierPriceUpdateId: "u2", status: "running", heartbeatAt: new Date() }),
+    ];
+    db.lines = [item("B", "12")];
+    liveStore({ 12: { sku: "B", price: 20 } });
+    expect((await sendSupplierPriceBatch(batch)).written).toBe(1);
+  });
+
+  it("starts no run in the nightly sync window, and stops one that is going when it begins", async () => {
+    const { startSupplierPriceRun, executeSupplierPriceRun } = await import("./run");
+    const actual = await vi.importActual<typeof RunState>("./run-state");
+    const at = (hour: number, minute: number) => new Date(Date.UTC(2026, 11, 28, hour, minute));
+    expect(
+      [at(6, 29), at(6, 30), at(8, 0), at(9, 29), at(9, 30), at(23, 0)].map((when) =>
+        actual.inNightlySyncWindow(when),
+      ),
+    ).toEqual([false, true, true, true, false, false]);
+
+    db.nightly = true;
+    await expect(
+      startSupplierPriceRun({
+        updateId: "u1",
+        kind: "send",
+        actorUserId: "user1",
+        actorPermissions: ["pricing.writeback_bigcommerce"],
+      }),
+    ).rejects.toThrow(/nightly syncs/);
+    expect(db.runs).toHaveLength(0);
+
+    db.nightly = false;
+    const many = numbered(60);
+    db.lines = many.lines;
+    db.runs = [queuedRun()];
+    const calls = liveStore(many.listings, (_id, _price, call) => {
+      if (call === 10) db.nightly = true;
+      return "ok";
+    });
+    const result = await executeSupplierPriceRun("r1", noWait());
+    expect(result.status).toBe("stopped");
+    expect(result.message).toMatch(/window began/);
+    expect(puts(calls)).toHaveLength(25);
+  });
+
+  it("closes its row on an unexpected error, acts only as its starter, and keeps its limits", async () => {
+    const { executeSupplierPriceRun, RUN_MAX_BATCHES, RUN_MAX_MS, requestStopSupplierPriceRun } =
+      await import("./run");
+    const { prisma } = await import("@/server/db/client");
+    // Inside the job system's two hours for one invocation.
+    expect(RUN_MAX_MS).toBeLessThanOrEqual(100 * 60 * 1000);
+    expect(RUN_MAX_BATCHES).toBeLessThanOrEqual(2_000);
+
+    const many = numbered(30);
+    db.lines = many.lines;
+    db.runs = [queuedRun()];
+    liveStore(many.listings);
+    await expect(
+      executeSupplierPriceRun("r1", {
+        sleep: async () => {
+          throw new Error("the timer broke");
+        },
+      }),
+    ).rejects.toThrow(/timer broke/);
+    expect(db.runs[0]).toMatchObject({ status: "stopped" });
+    expect(String(db.runs[0]!.message)).toMatch(/unexpected error/);
+    expect(db.update!.sendLeaseUntil).toBeNull();
+
+    // Each batch runs as the person who started the run, and is heard from after it.
+    db.lines = numbered(30).lines;
+    db.logs = [];
+    db.runs = [queuedRun({ startedById: "starter7" })];
+    liveStore(numbered(30).listings);
+    const beats: number[] = [];
+    const update = vi.mocked(prisma.supplierPriceSendRun.updateMany);
+    update.mockClear();
+    await executeSupplierPriceRun("r1", noWait());
+    for (const call of update.mock.calls) {
+      const data = (call[0] as { data: Row }).data;
+      if (data.heartbeatAt instanceof Date && typeof data.batches === "number")
+        beats.push(data.batches);
+    }
+    expect(beats.slice(0, 2)).toEqual([1, 2]);
+    expect(db.logs.every((log) => log.actorUserId === "starter7")).toBe(true);
+
+    // A run whose starter is gone stops; so does one at its batch limit.
+    db.lines = numbered(5).lines;
+    db.runs = [queuedRun({ startedById: null })];
+    const gone = liveStore(numbered(5).listings);
+    expect((await executeSupplierPriceRun("r1", noWait())).message).toMatch(/no longer on record/);
+    expect(gone).toHaveLength(0);
+
+    // A run that has ended cannot be asked to stop.
+    db.runs = [queuedRun({ status: "completed" })];
+    await expect(
+      requestStopSupplierPriceRun({
+        runId: "r1",
+        actorUserId: "user1",
+        actorPermissions: ["pricing.writeback_bigcommerce"],
+      }),
+    ).rejects.toThrow(/not going/);
+  });
+
+  it("paces a rollback run as it paces a send", async () => {
+    const { executeSupplierPriceRun, RUN_PAUSE_MS } = await import("./run");
+    db.logs = ["1", "2", "3"].map((id) => sentLog(`L${id}`, id));
+    db.runs = [queuedRun({ kind: "rollback" })];
+    liveStore(
+      Object.fromEntries(["1", "2", "3"].map((id) => [id, { sku: `L${id}`, price: 32 } as Row])),
+    );
+    const timer = noWait();
+    await executeSupplierPriceRun("r1", timer);
+    expect(timer.waits).toEqual([RUN_PAUSE_MS, RUN_PAUSE_MS, RUN_PAUSE_MS]);
   });
 
   it("stops a running batch when the switch goes off or the update is cancelled", async () => {
@@ -2415,6 +3202,9 @@ describe("the write path stays narrow", () => {
   const SERVICE = "src/server/services/pricing/supplier-price-send/send.ts";
   const READ_ONLY = "src/server/services/pricing/supplier-price-send/send-read.ts";
   const APPROVAL = "src/server/services/pricing/supplier-price-send/approval.ts";
+  const RUN = "src/server/services/pricing/supplier-price-send/run.ts";
+  const RUN_STATE = "src/server/services/pricing/supplier-price-send/run-state.ts";
+  const RUN_FUNCTION = "src/server/inngest/functions/pricing/supplier-price-send-run.ts";
   const RULES = "src/server/services/pricing/supplier-price-send/rules.ts";
   const ACTIONS = "src/app/(dashboard)/products/pricing/supplier-sends/actions.ts";
   const PAGE = "src/app/(dashboard)/products/pricing/supplier-sends/[id]/page.tsx";
@@ -2459,7 +3249,7 @@ describe("the write path stays narrow", () => {
     expect(code).not.toMatch(/body:\s*JSON|JSON\.stringify/);
   });
 
-  it("only the send service names the writer, and only the send actions name the service", () => {
+  it("only the send service names the writer; only the actions and the run name the service", () => {
     // By the functions' own names and by any mention of their modules, in
     // any quoting, from application code or a script of any kind. A path
     // can be spelled many ways (an alias, a relative path, a suffix, a
@@ -2470,26 +3260,42 @@ describe("the write path stays narrow", () => {
       [WRITER, SERVICE].sort(),
     );
     expect(naming(/regular-price-write/)).toEqual([SERVICE]);
+    // The batch functions: the service, the actions (and the forms, by the
+    // actions' names), and the background run, which calls them and nothing lower.
     expect(naming(/sendSupplierPriceBatch|rollbackSupplierPriceBatch/)).toEqual(
-      [SERVICE, ACTIONS, FORMS].sort(),
+      [SERVICE, ACTIONS, FORMS, RUN].sort(),
     );
-    // The forms name only the actions, never the service's functions.
     expect(stripComments(read(FORMS))).not.toMatch(
       /\b(sendSupplierPriceBatch|rollbackSupplierPriceBatch)\b(?!Action)/,
     );
     expect(naming(/supplier-price-send\/send(?![-\w])/)).toEqual([ACTIONS]);
-    // A sibling importing "./send" would dodge the path pattern above.
+    // Beside the service, only the run may import "./send".
     const beside = source.filter(
       (file) =>
-        file.startsWith("src/server/services/pricing/supplier-price-send/") && file !== SERVICE,
+        file.startsWith("src/server/services/pricing/supplier-price-send/") &&
+        file !== SERVICE &&
+        file !== RUN,
     );
-    expect(beside.length).toBeGreaterThanOrEqual(2);
+    expect(beside.length).toBeGreaterThanOrEqual(4);
     for (const file of beside) {
       expect(stripComments(read(file)), file).not.toMatch(/["'`]\.\/send(\.[a-z]+)?["'`]/);
     }
+    // The run: started and stopped from the actions, worked through by one
+    // worker function, and named by nothing else.
+    expect(naming(/startSupplierPriceRun|requestStopSupplierPriceRun/)).toEqual(
+      [RUN, ACTIONS, FORMS].sort(),
+    );
+    expect(naming(/executeSupplierPriceRun/)).toEqual([RUN, RUN_FUNCTION].sort());
+    expect(naming(/supplier-price-send\/run(?![-\w])/)).toEqual([ACTIONS, RUN_FUNCTION].sort());
+    expect(naming(/SUPPLIER_PRICE_RUN_EVENT|pricing\/supplier-price-send\.run/)).toEqual(
+      [RUN, RUN_FUNCTION].sort(),
+    );
+    for (const file of beside) {
+      expect(stripComments(read(file)), file).not.toMatch(/["'`]\.\/run(\.[a-z]+)?["'`]/);
+    }
   });
 
-  it("no page, layout, background function or worker can reach the service", () => {
+  it("one background function can reach the send, by the run alone; no page, layout, script or other job can", () => {
     for (const file of source) {
       const name = file.split("/").pop() ?? "";
       const background =
@@ -2504,10 +3310,72 @@ describe("the write path stays narrow", () => {
         expect(code, file).not.toMatch(
           /(send|rollback)SupplierPriceBatch|writeBigCommerceRegularPrice/,
         );
+        expect(code, file).not.toMatch(/startSupplierPriceRun|requestStopSupplierPriceRun/);
+        if (file !== RUN_FUNCTION) {
+          expect(code, file).not.toMatch(
+            /supplier-price-send\/run(?![-\w])|executeSupplierPriceRun/,
+          );
+        }
       }
     }
-    // The page reads through the read-only module.
-    expect(stripComments(read(PAGE))).toContain("supplier-price-send/send-read");
+    // The page reads through the read-only modules.
+    const page = stripComments(read(PAGE));
+    expect(page).toContain("supplier-price-send/send-read");
+    expect(page).toContain("supplier-price-send/run-state");
+    // The one function: one trigger, the event a person's press sends; no
+    // schedule, no retry, and one run at a time.
+    const fn = stripComments(read(RUN_FUNCTION));
+    expect(fn).toContain("triggers: [{ event: SUPPLIER_PRICE_RUN_EVENT }]");
+    expect(fn.match(/triggers:/g)).toHaveLength(1);
+    expect(fn).not.toMatch(/cron|schedule/i);
+    expect(fn).toContain("retries: 0");
+    expect(fn).toMatch(/concurrency: \{ limit: 1, scope: "env"/);
+    expect(fn.match(/createFunction\(/g)).toHaveLength(1);
+    // It is registered with the worker once, and the event is sent from one place.
+    expect(read("src/worker.ts").match(/\bsupplierPriceSendRun\b/g)).toHaveLength(2);
+    const run = stripComments(read(RUN));
+    expect(run.match(/inngest\.send\(/g)).toHaveLength(1);
+  });
+
+  it("the run has no client for the store, no timer of its own, and keeps the gates", () => {
+    const run = stripComments(read(RUN));
+    expect(run).not.toMatch(/integrations\/|fetch\s*\(|setTimeout|setInterval/);
+    for (const required of [
+      "args.actorPermissions.includes(SEND_PERMISSION)",
+      "flagsBlockingSupplierPriceSend()",
+      "approvedSendApprovalId(update.id)",
+      "loadCurrentPermissions(run.startedById)",
+      "pause: () => deps.sleep(RUN_PAUSE_MS)",
+      "batchSize: RUN_BATCH_SIZE",
+      'where: { id: runId, status: "queued" }',
+      'state?.status !== "running"',
+      "state.stopRequestedAt",
+      "runId: run.id",
+      "retryBefore: new Date(began)",
+      "inNightlySyncWindow(",
+    ]) {
+      expect(run, required).toContain(required);
+    }
+    // It writes its own table and nothing of the update's or the catalogue's.
+    const writes =
+      run.match(/prisma\.\w+\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\(/g) ??
+      [];
+    expect(new Set(writes.map((write) => write.split(".")[1]))).toEqual(
+      new Set(["supplierPriceSendRun"]),
+    );
+    // Run rows are created by the run's own start and by nothing else, so no
+    // other code can queue one for the worker.
+    const creators = source.filter((file) =>
+      /supplierPriceSendRun\s*\.\s*(create|createMany|upsert)\b/.test(stripComments(read(file))),
+    );
+    expect(creators).toEqual([RUN]);
+    // The worker's function really waits, and holds one run at a time by a fixed key.
+    const fn = stripComments(read(RUN_FUNCTION));
+    expect(fn).toContain("setTimeout(resolve, ms)");
+    expect(fn).toContain("key: '\"supplier-price-send-run\"'");
+    expect(fn).toContain("executeSupplierPriceRun(runId, { sleep })");
+    // The run-state helper is pure.
+    expect(stripComments(read(RUN_STATE))).not.toMatch(/import |prisma|fetch/);
   });
 
   it("the read-only module and the rules cannot reach a store", () => {
@@ -2597,9 +3465,10 @@ describe("the write path stays narrow", () => {
     const code = stripComments(read(ACTIONS));
     expect(
       code.match(/requirePermission\(PERMISSIONS\.PRICING_WRITEBACK_BIGCOMMERCE\)/g),
-    ).toHaveLength(3);
-    // The two actions that change prices need the ticked confirmation; asking for approval changes none.
-    expect(code.match(/formData\.get\("confirm"\) !== "on"/g)).toHaveLength(2);
+    ).toHaveLength(5);
+    // The three actions that change prices, or start a run that does, need the ticked
+    // confirmation; asking for approval and stopping a run change none.
+    expect(code.match(/formData\.get\("confirm"\) !== "on"/g)).toHaveLength(3);
     // The size always goes through the list of offered sizes, never raw from the form.
     expect(code.match(/batchSize: parseBatchSize\(formData\.get\("batchSize"\)\)/g)).toHaveLength(
       2,
@@ -2616,18 +3485,17 @@ describe("the write path stays narrow", () => {
     );
   });
 
-  it("the actions export three actions and a type, and nothing that could loop them", () => {
+  it("the actions export five actions and a type, and nothing that could loop them", () => {
     const code = stripComments(read(ACTIONS));
     expect(code.match(/export (async function|function|const|let|type) \w+/g)).toEqual([
       "export type SupplierSendActionState",
       "export async function sendSupplierPriceBatchAction",
       "export async function rollbackSupplierPriceBatchAction",
       "export async function requestSupplierPriceSendApprovalAction",
+      "export async function startSupplierPriceRunAction",
+      "export async function stopSupplierPriceRunAction",
     ]);
-    // Asking for approval needs the write permission too, and decides nothing itself.
-    expect(
-      code.match(/requirePermission\(PERMISSIONS\.PRICING_WRITEBACK_BIGCOMMERCE\)/g),
-    ).toHaveLength(3);
+    // Asking for approval decides nothing itself.
     expect(code).not.toMatch(/approve\(|decide\(|status:\s*"approved"/);
     expect(code).not.toMatch(/\b(for|while)\s*\(|setInterval|setTimeout/);
     // Each action calls the service once.
