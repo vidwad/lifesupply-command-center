@@ -29,6 +29,8 @@ export const FEATURE_FLAGS = {
   PRICING_WRITEBACKS: "pricing.writebacks",
   /** Allow sending approved supplier price updates (regular prices) to BigCommerce. Default OFF; kill switch. */
   PRICING_SUPPLIER_PRICE_WRITES: "pricing.supplier_price_writes",
+  /** Allow hiding listings a supplier no longer lists, from an approved supplier price update. Default OFF; kill switch. */
+  PRICING_SUPPLIER_LISTING_ARCHIVE: "pricing.supplier_listing_archive",
   /** Enable the review-only product research and creative workspace. */
   PRODUCT_STUDIO: "product_studio.enabled",
   /** Allow Product Studio to spend image-generation credits. */
@@ -71,6 +73,8 @@ export const FEATURE_FLAG_DESCRIPTIONS: Record<FeatureFlagKey, string> = {
     "Allow approval-gated BigCommerce sale-price writebacks (also requires external.writebacks).",
   [FEATURE_FLAGS.PRICING_SUPPLIER_PRICE_WRITES]:
     "Send approved supplier price updates to BigCommerce as regular prices, in batches a person starts (also requires external.writebacks).",
+  [FEATURE_FLAGS.PRICING_SUPPLIER_LISTING_ARCHIVE]:
+    "Hide listings a supplier no longer lists and stop them being bought, in batches a person starts; nothing is deleted (also requires external.writebacks).",
   [FEATURE_FLAGS.PRODUCT_STUDIO]:
     "Enable Product Studio intake, retailer research, price observations, and draft review.",
   [FEATURE_FLAGS.PRODUCT_STUDIO_IMAGE_GENERATION]:

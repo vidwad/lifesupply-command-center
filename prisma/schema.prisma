@@ -91,6 +91,8 @@ model User {
   supplierPriceSends           SupplierPriceSendLog[]    @relation("SupplierPriceSendActor")
   supplierPriceSendRollbacks   SupplierPriceSendLog[]    @relation("SupplierPriceSendRollbackActor")
   supplierPriceSendRunsStarted SupplierPriceSendRun[]    @relation("SupplierPriceSendRunStarter")
+  supplierListingArchives      SupplierListingArchiveLog[] @relation("SupplierListingArchiveActor")
+  supplierListingRestores      SupplierListingArchiveLog[] @relation("SupplierListingArchiveRestorer")
   supplierPriceSendRunsStopped SupplierPriceSendRun[]    @relation("SupplierPriceSendRunStopper")
   priceRecommendationsApproved PriceRecommendation[] @relation("PriceRecommendationApprover")
   priceRecommendationsRejected PriceRecommendation[] @relation("PriceRecommendationRejecter")
@@ -2991,6 +2993,7 @@ model SupplierPriceUpdate {
   items      SupplierPriceUpdateItem[]
   sendLogs   SupplierPriceSendLog[]
   sendRuns   SupplierPriceSendRun[]
+  archiveLogs SupplierListingArchiveLog[]
 
   @@index([storeId])
   @@index([status])
@@ -3068,6 +3071,7 @@ model SupplierPriceUpdateItem {
   productVariant ProductVariant?     @relation(fields: [productVariantId], references: [id], onDelete: SetNull)
   decidedBy      User?               @relation("SupplierPriceUpdateItemDecider", fields: [decidedById], references: [id], onDelete: SetNull)
   sendLogs       SupplierPriceSendLog[]
+  archiveLogs    SupplierListingArchiveLog[]
 
   @@index([supplierPriceUpdateId, status, uploadRow])
   @@index([supplierPriceUpdateId, uploadRow])
@@ -3134,6 +3138,47 @@ model SupplierPriceSendLog {
   @@index([supplierPriceUpdateId, status, createdAt])
   @@index([supplierPriceUpdateItemId])
   @@map("supplier_price_send_logs")
+}
+
+/// One attempt to hide a listing the supplier no longer lists, and stop it
+/// being bought, from an approved supplier price update; or to put it back as
+/// it was. The row is written before the request goes out and holds how the
+/// store showed the listing just before, so every hidden listing can be
+/// restored. Nothing is deleted in the store. Rows are never deleted.
+model SupplierListingArchiveLog {
+  id                        String                  @id @default(cuid())
+  supplierPriceUpdateId     String
+  supplierPriceUpdateItemId String?
+  storeId                   String
+  bigcommerceProductId      String
+  sku                       String
+  /// How the store showed the listing when it was read, just before the write.
+  oldIsVisible              Boolean
+  oldAvailability           String
+  status                    SupplierPriceSendStatus
+  reason                    String?
+  requestPayload            Json?
+  responseStatus            String?
+  responseBody              Json?
+  actorUserId               String?
+  createdAt                 DateTime                @default(now())
+  completedAt               DateTime?
+  restoredAt                DateTime?
+  restoredById              String?
+  /// Why putting this listing back was refused, so it is not tried again unasked.
+  restoreNote               String?
+  /// When a restore last tried this row and could not put it back. Rows being
+  /// tried again are taken least recently tried first.
+  restoreTriedAt            DateTime?
+
+  update     SupplierPriceUpdate      @relation(fields: [supplierPriceUpdateId], references: [id], onDelete: Restrict)
+  item       SupplierPriceUpdateItem? @relation(fields: [supplierPriceUpdateItemId], references: [id], onDelete: SetNull)
+  actor      User?                    @relation("SupplierListingArchiveActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+  restoredBy User?                    @relation("SupplierListingArchiveRestorer", fields: [restoredById], references: [id], onDelete: SetNull)
+
+  @@index([supplierPriceUpdateId, status, createdAt])
+  @@index([supplierPriceUpdateItemId])
+  @@map("supplier_listing_archive_logs")
 }
 
 /// One background run that works through an approved supplier price update

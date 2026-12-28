@@ -345,6 +345,8 @@ describe("reading a listing", () => {
         salePrice: 0,
         baseVariantId: "77",
         baseVariantStated: true,
+        isVisible: null,
+        availability: null,
       },
     });
     expect(await readLiveVariant({ credentials, productId: "10", variantId: "78" })).toEqual({

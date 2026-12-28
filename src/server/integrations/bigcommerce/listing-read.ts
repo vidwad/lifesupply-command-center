@@ -34,6 +34,10 @@ export type LiveProduct = {
    * product has no base variant".
    */
   baseVariantStated: boolean;
+  /** Whether the store shows the listing to shoppers; null when not stated. */
+  isVisible: boolean | null;
+  /** "available", "disabled" or "preorder"; null when not stated. */
+  availability: string | null;
 };
 
 export type LiveVariant = {
@@ -131,6 +135,8 @@ export async function readLiveProduct(args: {
       salePrice: numberOrNull(read.record.sale_price),
       baseVariantId: idOrNull(read.record.base_variant_id),
       baseVariantStated: "base_variant_id" in read.record,
+      isVisible: typeof read.record.is_visible === "boolean" ? read.record.is_visible : null,
+      availability: stringOrNull(read.record.availability),
     },
   };
 }

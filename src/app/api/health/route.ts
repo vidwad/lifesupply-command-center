@@ -86,6 +86,8 @@ async function checkFeatureFlags(): Promise<Check> {
     FEATURE_FLAGS.PRICING_WRITEBACKS,
     // Regular prices from approved supplier price updates (docs/46 §5).
     FEATURE_FLAGS.PRICING_SUPPLIER_PRICE_WRITES,
+    // Hiding listings a supplier no longer lists (docs/46 §5.4).
+    FEATURE_FLAGS.PRICING_SUPPLIER_LISTING_ARCHIVE,
   ]) {
     if (flags[key]) risky.push(key);
   }

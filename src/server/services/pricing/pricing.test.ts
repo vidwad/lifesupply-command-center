@@ -259,6 +259,12 @@ describe("DP-1 execution-path canaries", () => {
     // approved supplier price update. Its own guards are in
     // supplier-price-send/supplier-price-send.test.ts.
     join("services", "pricing", "supplier-price-send", "send.ts"),
+    // WIDENED for the supplier listing archive (docs/46 §5.4, owner decision
+    // 2026-12-17 and 2026-12-18): the one module that hides a listing the
+    // supplier no longer lists, or puts it back. It sets visibility and
+    // purchasability and no price. Its own guards are in
+    // supplier-listing-archive/supplier-listing-archive.test.ts.
+    join("services", "pricing", "supplier-listing-archive", "archive.ts"),
   ];
 
   it("reaches the BigCommerce integration from the write and rollback services only", () => {
