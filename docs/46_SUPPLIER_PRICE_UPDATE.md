@@ -273,6 +273,74 @@ Operator rules for a first trial, once the owner has turned the switch on (not r
 
 Review. The independent review of this part (PR #365) cleared its merge with the switch off and refused the switch on three points it reproduced: a line that had lost its variant row could hide a product with options; an unsettled attempt whose line was then refused left the listing hidden with no row to put it back; and a listing a person hid by hand could be claimed, at any later time, by an old attempt judged lost. Controls 6 and 9 as now written answer them, each with a test that fails without the fix. It also found the approval labelled and linked as a price approval on the Approvals page, which is corrected. The fixes were not themselves reviewed.
 
+### 5.5 Stage 2, third part: creating the supplier's new products as hidden drafts (built, switched off)
+
+Owner decisions, December 17, 2026: a product on the supplier's sheet that the store does not have, once a person has marked it "to add" and the update is approved, is added as a hidden draft; and for a SKU being added, all the information the supplier gives is kept.
+
+What is sent, checked against BigCommerce's own reference for creating a product (December 28, 2026). The reference names four required fields: `name`, `type`, `weight` and `price`. It says a name and a SKU must each be unique, and that a duplicate is answered with a conflict. Its field list also marks `categories` as required on creation, which its own summary does not; that disagreement is not settled here, and no category is sent.
+
+| Sent | From |
+|---|---|
+| `name`, `sku` | The sheet line, trimmed. A name over the store's 250 characters is refused, not shortened. |
+| `price` | The regular price the reviewed update proposed. |
+| `cost_price` | The supplier's cost with the heavy-item fee added, the cost the multiplier was applied to. Left out when the sheet gave none. |
+| `upc` | The sheet's barcode, when it fits the store's 32 characters. Otherwise left out. |
+| `bin_picking_number` | The supplier's marker (§7.2), written the way the store's own listings most often write it without a note (`BBM01`, not `BBM01-No Image`); when the store has none, the update's first marker in capitals. |
+| `is_visible: false`, `availability: "disabled"` | Always. Hidden, and not purchasable. |
+| `type: "physical"`, `weight: 0` | Always. |
+
+Not sent: a description, images, a category, a brand, a weight, stock, a sale price, an address. The sheet's manufacturer, category and the rest of its line (§7.6.1) stay on the reviewed update, shown under the line; none has a field in the store that would hold it faithfully without writing shopper-facing content or creating a brand. A person, or Product Studio, adds content before a product is shown. **The weight is 0 until someone sets it: a product shown with no weight is shipped as weighing nothing.**
+
+| Piece | Where |
+|---|---|
+| The store writer: one POST to the product collection, fixed fields | `src/server/integrations/bigcommerce/product-create-write.ts` |
+| The store reader: what the store holds under a SKU (reads only) | `src/server/integrations/bigcommerce/new-listing-read.ts` |
+| The draft, its limits and its validity (pure) | `src/lib/new-product-draft.ts` |
+| The rules (pure) | `src/server/services/pricing/supplier-product-create/rules.ts` |
+| Creating a batch | `.../supplier-product-create/create.ts` |
+| Counts, lists and the marker for the page (reads only) | `.../supplier-product-create/create-read.ts` |
+| The approval | `.../supplier-product-create/approval.ts` |
+| The page | Products, Pricing, Supplier price updates, the reviewed update, "Create new products" |
+| The record of every attempt | `supplier_product_create_logs` |
+
+The controls:
+
+1. **Its own switch.** `pricing.supplier_product_create`, off by default, in the kill-switch set and reported by the health check. It is the owner's. The switches for sending prices and for hiding listings are different ones: neither creates anything, and this one sends no price to a listing the store has and hides nothing. `pricing.intelligence` and `external.writebacks` must also be on.
+2. **The permission to write to the store** (`pricing.writeback_bigcommerce`), checked by the action and again by the service.
+3. **Its own Approval row**, type `supplier_product_create`, asked for on the page while the switch is on and decided on the Approvals page by a person who may approve pricing. The approvals to send prices and to hide listings do not cover it. As for those, the update's approver may give it.
+4. **Only lines a person marked.** A batch takes the update's new-product lines that are ready, which is to say marked "to add" before the update was approved.
+5. **The store is asked first.** Before anything is created the store itself is asked what it holds under the SKU, as a product or as one option of one. The Command Center's copy of the catalogue can be hours behind and is not relied on. If the store has the SKU, nothing is created and that listing is not written to. An answer that is not a clean list, or that fills a page, is no answer, and nothing is created.
+6. **It can only create, and only hidden.** The writer makes one kind of request, a POST to the product collection, with the fields above. It names no existing product, so it cannot change one; it has no way to be asked for a visible or purchasable product, and no field can be passed through it. Tests fail if any of that changes.
+7. **Nothing is created unmarked.** An update with no supplier marker is refused whole: a product without the marker would not be recognised as this supplier's by the next sheet.
+8. **The record before the request.** A row holding what is asked for is written before the request goes out; the store's id for the product is added when the store answers.
+9. **Read again before every write**: the three flags, the update's status and the lease. The kill switch or a cancellation stops a batch before its next product.
+10. **An unclear answer is settled by asking the store.** The row stays open, the batch stops, and the next press asks the store about that SKU before anything else. A product there is taken for this feature's only when it is what the line's own latest attempt asked for: the same SKU, name and marker, hidden and not purchasable. Then the attempt is marked as having landed, with the store's id. Any other listing under the SKU is someone else's: the line is refused and the listing left alone. No SKU there means the attempt did not land, and the line is tried afresh. The store rejects a second product under one SKU, which is what keeps a late first attempt from becoming two products; that conflict is recognised the same way.
+11. **A product the store says it created, without confirming it is hidden**, is recorded as created with its id and stops the batch at once with the SKU to look at.
+12. **A rejection is left for a person**, with what the store said shown on the page, and is not tried again: the same request would be refused again. Three rejections running stop the batch.
+13. **A person presses each batch**, of ten or fifty. There is no background run for this and no schedule; a test fails if a worker function or a script names the service. A batch shares the update's lease with the price send and the archive, and is refused while a background price run is going.
+
+Not done, and to be weighed before the switch is turned on:
+
+- **No request from this code has reached a real store.** Whether BigCommerce accepts a product with no category, and repeats `is_visible` and `availability` in its answer, is unproven. So is whether the store's search of every listing by SKU returns a product that has no options. All three fail closed: a rejection creates nothing and shows what the store said, an answer that does not confirm stops the batch, and a SKU the search missed is refused by the store itself as a duplicate.
+- **There is no undo.** This code deletes nothing, so a draft created by mistake is removed by a person in BigCommerce. Each stays hidden and not purchasable until a person changes that.
+- **The local copy is not written.** A created product appears on the Products page when the next product sync reads the store. Until then the reviewed line shows "created" with the store's id, and a new sheet loaded before that sync would raise the same SKU as new again; the store would be asked, and would refuse it (control 5).
+- **Whether a hidden product can be bought by a direct request to the store** is not relied on: `availability: "disabled"` is set as well. Showing a product later therefore takes two changes, visible and purchasable.
+- **Product Studio is not wired.** Starting image and content work for the new products costs money and waits for the owner's word (§7.6).
+- **Category, brand and weight** are a person's to set. The sheet's own category names are the supplier's, not the store's.
+- **One sheet line is one simple product.** A product the supplier sells in sizes is created as separate products, one per SKU, as the sheet has them.
+- **Turning the switch off stops creating and nothing else**: there is nothing to put back.
+- **One person can ask, approve and press**, as for prices; the owner has not been asked it for creating.
+
+Operator rules for a first trial, once the owner has turned the switch on (not reviewed as rules):
+
+1. One store. An update with a handful of lines marked to add, each looked at by hand that day: the name, the price and the cost.
+2. A batch of ten. After it, look at each product in BigCommerce: hidden, not purchasable, the name, SKU, price, cost, barcode and Bin Picking Number as expected, and not reachable from the storefront.
+3. If the store rejects the first products, stop and read what it said on the page. If it asks for a category, this part needs a change before it can be used; that is the first thing the trial settles.
+4. After any message that the store "did not answer clearly", wait a few minutes and press again so the page asks the store; do not cancel the update first.
+5. No price batch, archive batch or background price run on the same update during the trial, and no merge to `main`.
+6. Run a product sync afterwards and confirm the new products appear on the Products page with the supplier's marker.
+7. Record the result as trial evidence only. It accepts no gate.
+
 ### 5.2 Operator rules for the first trial
 
 Most of these come from the fifth review; rules 3 and 4 were corrected after the sixth, which read them against what the page actually shows, and rules 1, 3 and 4 again after the seventh. The corrections after the seventh were not themselves reviewed. They are conditions on which the reviews judged the code fit for the trial. They apply once the owner has turned the switch on. The update must also have its approval to send (control 3) before the first batch.
@@ -399,7 +467,7 @@ Nothing here reaches a store or the product tables: the details sit on the draft
 
 ### 7.7 What this stage does not do
 
-- It does not create a product, hide a listing or change a price in a store. "To add" and "To archive" are recorded decisions.
+- It does not create a product, hide a listing or change a price in a store. "To add" and "To archive" are recorded decisions; stage 2 (§5.1, §5.4, §5.5) acts on them, each part behind its own switch.
 - It does not check whether another supplier could provide a listing that is off this supplier's list. The marker says whose a listing is; the catalogue holds one marker per listing.
 - It does not tell a listing marked for two suppliers from one marked for this supplier with a note: `BBM,MCK` counts as this supplier's.
 - It does not read a marker set on a variant. The marker is the product's, and every variant of a product carries it.
@@ -413,7 +481,7 @@ Stage 2 (§5) now has three parts, each a store write that does not exist today 
 
 1. **Prices:** set the regular price on approved price lines, and nothing else on the listing: not its name, description, category, barcode, images, stock or sale price (§7.6.1).
 2. **Archive:** hide approved off-list listings and stop them being bought. Never delete; keep the address. Built, switched off (§5.4).
-3. **New products:** create approved new products as hidden drafts through Product Studio, from the whole sheet line kept on the draft (§7.6.1), with content and images, published only on approval.
+3. **New products:** create approved new products as hidden drafts that cannot be bought, from the sheet line kept on the draft (§7.6.1). Built, switched off (§5.5). Content and images through Product Studio, and showing a product, are not part of it.
 
 ### 7.9 Verification record for this stage
 

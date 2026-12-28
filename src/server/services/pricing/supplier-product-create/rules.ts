@@ -1,0 +1,237 @@
+/**
+ * The rules for creating, in a store, a product the supplier's sheet has and
+ * the store does not. Pure: no database, no request. The create service
+ * reads the store, hands what it found to these functions, and does what
+ * they say.
+ *
+ * The owner's decisions these encode (December 17, 2026): a new product is
+ * added as a hidden draft, and everything the supplier gives for it is kept.
+ * What the store's own fields can hold faithfully is sent (docs/46 §5.5);
+ * the rest of the sheet line stays on the reviewed update.
+ */
+import { FEATURE_FLAGS } from "@/lib/feature-flags";
+import {
+  isSendableDraft,
+  MAX_NEW_PRODUCT_PRICE,
+  MAX_PRODUCT_NAME,
+  MAX_PRODUCT_SKU,
+  MAX_PRODUCT_UPC,
+  type NewProductDraft,
+} from "@/lib/new-product-draft";
+
+import { landedCost, tagMatchesMarkers } from "../supplier-price-update/cost-plus";
+
+/**
+ * Every flag that must be on to create a product. The feature's own flag is
+ * new and off by default; the other two are the module's and the platform's
+ * gate for any store write. The feature's flag and the platform's are in the
+ * kill-switch set. It is a different switch from the ones for sending prices
+ * and for hiding listings: turning either of those on creates nothing.
+ */
+export const REQUIRED_CREATE_FLAGS = [
+  FEATURE_FLAGS.PRICING_INTELLIGENCE,
+  FEATURE_FLAGS.PRICING_SUPPLIER_PRODUCT_CREATE,
+  FEATURE_FLAGS.EXTERNAL_WRITEBACKS,
+] as const;
+
+export const CREATE_PERMISSION = "pricing.writeback_bigcommerce";
+
+/** Products one press may attempt, and the choices offered. */
+export const CREATE_BATCH_SIZES = [10, 50] as const;
+export const MAX_CREATE_BATCH = 50;
+/** A batch stops taking new lines after this long, whatever its size. */
+export const CREATE_TIME_BUDGET_MS = 60_000;
+
+/** Answers that mean the store refused this product and created nothing. */
+export const CREATE_REJECTION_STATUSES: readonly number[] = [400, 409, 422];
+/** Rejections, or failed reads, in a row after which a batch stops. */
+export const MAX_CONSECUTIVE_CREATE_FAILURES = 3;
+
+/** On an attempt: the request went out and it is not known whether it landed. */
+export const CREATE_UNKNOWN_REASON = "outcome_not_known";
+/** On an attempt read again and found not to have landed. */
+export const CREATE_NOT_LANDED_REASON = "did_not_land";
+/** On an attempt found, by reading the store, to have created its product. */
+export const CREATE_LANDED_REASON = "found_to_have_landed";
+/** The store said it created the product and did not confirm it is hidden. */
+export const CREATE_NOT_CONFIRMED_HIDDEN = "created_not_confirmed_hidden";
+
+export type CreateLine = {
+  sku: string;
+  productName: string | null;
+  proposedPrice: number | null;
+  costPrice: number | null;
+  heavyFee: number | null;
+  upc: string | null;
+};
+
+export type DraftRefusal =
+  | "no_sku"
+  | "sku_too_long"
+  | "no_name"
+  | "name_too_long"
+  | "no_price"
+  | "price_out_of_range"
+  | "no_marker"
+  | "not_sendable";
+
+/**
+ * What would be created for one line of the sheet. A line is refused, never
+ * trimmed to fit: a name cut at the store's limit is a different name, and a
+ * product without a price or a marker is not one to create unattended.
+ *
+ * The cost sent is the supplier's unit cost with the heavy-item fee added,
+ * the same cost the multiplier was applied to. A barcode that does not fit
+ * the store's field is left out; it stays on the reviewed line.
+ */
+export function buildDraft(
+  line: CreateLine,
+  marker: string | null,
+): { ok: true; draft: NewProductDraft } | { ok: false; reason: DraftRefusal } {
+  const sku = line.sku.trim();
+  if (!sku) return { ok: false, reason: "no_sku" };
+  if (sku.length > MAX_PRODUCT_SKU) return { ok: false, reason: "sku_too_long" };
+  const name = (line.productName ?? "").trim();
+  if (!name) return { ok: false, reason: "no_name" };
+  if (name.length > MAX_PRODUCT_NAME) return { ok: false, reason: "name_too_long" };
+  const price = line.proposedPrice;
+  if (price == null || !Number.isFinite(price) || price <= 0) {
+    return { ok: false, reason: "no_price" };
+  }
+  if (price > MAX_NEW_PRODUCT_PRICE) return { ok: false, reason: "price_out_of_range" };
+  const binPickingNumber = (marker ?? "").trim();
+  if (!binPickingNumber) return { ok: false, reason: "no_marker" };
+
+  const cost = line.costPrice;
+  const costPrice =
+    cost != null && Number.isFinite(cost) && cost >= 0 ? landedCost(cost, line.heavyFee) : null;
+  const upc = (line.upc ?? "").trim();
+  const draft: NewProductDraft = {
+    name,
+    sku,
+    price: Math.round(price * 100) / 100,
+    binPickingNumber,
+    costPrice: costPrice != null && costPrice <= MAX_NEW_PRODUCT_PRICE ? costPrice : null,
+    upc: upc && upc.length <= MAX_PRODUCT_UPC ? upc : null,
+  };
+  return isSendableDraft(draft) ? { ok: true, draft } : { ok: false, reason: "not_sendable" };
+}
+
+const same = (a: string | null | undefined, b: string | null | undefined): boolean =>
+  !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/**
+ * Whether a product the store holds under a SKU is the one an attempt of
+ * ours asked for: the same SKU, name and supplier marker, hidden and not
+ * purchasable. Anything else under the SKU is someone else's listing, and
+ * is never taken for ours or written to.
+ */
+export function isOurDraft(
+  listing: {
+    sku: string | null;
+    name: string | null;
+    isVisible: boolean | null;
+    availability: string | null;
+    binPickingNumber: string | null;
+  },
+  asked: { sku: string; name: string; binPickingNumber: string },
+): boolean {
+  return (
+    same(listing.sku, asked.sku) &&
+    same(listing.name, asked.name) &&
+    same(listing.binPickingNumber, asked.binPickingNumber) &&
+    listing.isVisible === false &&
+    listing.availability === "disabled"
+  );
+}
+
+/** A created product is one the store says is hidden and cannot be bought. */
+export const confirmedHidden = (created: {
+  isVisible: boolean | null;
+  availability: string | null;
+}): boolean => created.isVisible === false && created.availability === "disabled";
+
+/** The update's markers as stored: "bbm, bb" gives ["bbm", "bb"]. */
+export function storedMarkers(raw: string | null | undefined): string[] {
+  return (raw ?? "")
+    .split(",")
+    .map((part) => part.trim().toLowerCase())
+    .filter(Boolean);
+}
+
+/**
+ * The supplier marker a new product is given, so the next full-catalogue
+ * sheet recognises it as this supplier's.
+ *
+ * The store's own most used way of writing the marker is preferred: among
+ * the store's listings whose marker is this supplier's and carries no note
+ * ("BBM01", not "BBM01-No Image"), the commonest. When the store has none,
+ * the first marker of the update, in capitals. Null when the update has no
+ * marker at all: nothing is created unmarked.
+ */
+export function chooseMarker(
+  markers: readonly string[],
+  tags: readonly { tag: string | null; count: number }[],
+): string | null {
+  if (markers.length === 0) return null;
+  let best: { tag: string; count: number } | null = null;
+  for (const row of tags) {
+    const tag = (row.tag ?? "").trim();
+    if (!tag || !tagMatchesMarkers(tag, markers)) continue;
+    const lower = tag.toLowerCase();
+    // The marker and, at most, digits: a tag with a note says something
+    // about one listing, and is not a way of writing the supplier.
+    const plain = markers.some(
+      (marker) => lower.startsWith(marker) && /^\d*$/.test(lower.slice(marker.length)),
+    );
+    if (!plain) continue;
+    if (
+      best == null ||
+      row.count > best.count ||
+      (row.count === best.count && tag.localeCompare(best.tag) < 0)
+    ) {
+      best = { tag, count: row.count };
+    }
+  }
+  return best?.tag ?? markers[0]!.toUpperCase();
+}
+
+/** A short, plain account of what the store said, for the page. */
+export function storeMessage(body: unknown): string {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return "";
+  const record = body as Record<string, unknown>;
+  const parts: string[] = [];
+  if (typeof record.title === "string") parts.push(record.title);
+  if (record.errors && typeof record.errors === "object" && !Array.isArray(record.errors)) {
+    for (const [key, value] of Object.entries(record.errors as Record<string, unknown>)) {
+      if (typeof value === "string") parts.push(`${key}: ${value}`);
+    }
+  }
+  return parts
+    .join(" ")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+}
+
+export const CREATE_NOTE_LABELS: Record<string, string> = {
+  no_sku: "The line has no SKU",
+  sku_too_long: "The SKU is longer than the store allows",
+  no_name: "The sheet gave no name for this product",
+  name_too_long: "The name is longer than the store allows (250 characters); not shortened",
+  no_price: "The line has no price to create it with",
+  price_out_of_range: "The price is beyond what is created from a sheet",
+  no_marker: "The update has no supplier marker to give the product",
+  not_sendable: "The line does not fit the store's limits",
+  sku_already_in_store: "The store already has a listing under this SKU; nothing was created",
+  read_failed: "The store could not be read for this SKU",
+  store_rejected: "The store rejected the product; see what it said below",
+  store_busy: "The store asked for fewer requests",
+  [CREATE_UNKNOWN_REASON]:
+    "The store did not answer clearly; the SKU is looked for again next time",
+  [CREATE_NOT_LANDED_REASON]: "An earlier attempt was read again and had created nothing",
+  [CREATE_LANDED_REASON]: "An earlier attempt was read again and had created the product",
+  [CREATE_NOT_CONFIRMED_HIDDEN]:
+    "Created, but the store did not confirm it is hidden and not purchasable: look at it in BigCommerce",
+};

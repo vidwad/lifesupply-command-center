@@ -93,6 +93,7 @@ model User {
   supplierPriceSendRunsStarted SupplierPriceSendRun[]    @relation("SupplierPriceSendRunStarter")
   supplierListingArchives      SupplierListingArchiveLog[] @relation("SupplierListingArchiveActor")
   supplierListingRestores      SupplierListingArchiveLog[] @relation("SupplierListingArchiveRestorer")
+  supplierProductCreates       SupplierProductCreateLog[]  @relation("SupplierProductCreateActor")
   supplierPriceSendRunsStopped SupplierPriceSendRun[]    @relation("SupplierPriceSendRunStopper")
   priceRecommendationsApproved PriceRecommendation[] @relation("PriceRecommendationApprover")
   priceRecommendationsRejected PriceRecommendation[] @relation("PriceRecommendationRejecter")
@@ -2994,6 +2995,7 @@ model SupplierPriceUpdate {
   sendLogs   SupplierPriceSendLog[]
   sendRuns   SupplierPriceSendRun[]
   archiveLogs SupplierListingArchiveLog[]
+  createLogs  SupplierProductCreateLog[]
 
   @@index([storeId])
   @@index([status])
@@ -3072,6 +3074,7 @@ model SupplierPriceUpdateItem {
   decidedBy      User?               @relation("SupplierPriceUpdateItemDecider", fields: [decidedById], references: [id], onDelete: SetNull)
   sendLogs       SupplierPriceSendLog[]
   archiveLogs    SupplierListingArchiveLog[]
+  createLogs     SupplierProductCreateLog[]
 
   @@index([supplierPriceUpdateId, status, uploadRow])
   @@index([supplierPriceUpdateId, uploadRow])
@@ -3179,6 +3182,42 @@ model SupplierListingArchiveLog {
   @@index([supplierPriceUpdateId, status, createdAt])
   @@index([supplierPriceUpdateItemId])
   @@map("supplier_listing_archive_logs")
+}
+
+/// One attempt to create, in a store, a product the supplier's sheet has and
+/// the store does not, from an approved supplier price update. The listing is
+/// created hidden and not purchasable. The row is written before the request
+/// goes out and holds what was asked for; the store's id for the new product
+/// is added when the store answers. Nothing is deleted. Rows are never deleted.
+model SupplierProductCreateLog {
+  id                        String                  @id @default(cuid())
+  supplierPriceUpdateId     String
+  supplierPriceUpdateItemId String?
+  storeId                   String
+  sku                       String
+  /// The name and supplier marker the request carried: what a product found
+  /// later under this SKU is compared with before it is taken for this one.
+  name                      String
+  binPickingNumber          String
+  price                     Decimal                 @db.Decimal(12, 2)
+  /// The store's id for the product, once the store has said it exists.
+  bigcommerceProductId      String?
+  status                    SupplierPriceSendStatus
+  reason                    String?
+  requestPayload            Json?
+  responseStatus            String?
+  responseBody              Json?
+  actorUserId               String?
+  createdAt                 DateTime                @default(now())
+  completedAt               DateTime?
+
+  update SupplierPriceUpdate      @relation(fields: [supplierPriceUpdateId], references: [id], onDelete: Restrict)
+  item   SupplierPriceUpdateItem? @relation(fields: [supplierPriceUpdateItemId], references: [id], onDelete: SetNull)
+  actor  User?                    @relation("SupplierProductCreateActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([supplierPriceUpdateId, status, createdAt])
+  @@index([supplierPriceUpdateItemId])
+  @@map("supplier_product_create_logs")
 }
 
 /// One background run that works through an approved supplier price update

@@ -265,6 +265,12 @@ describe("DP-1 execution-path canaries", () => {
     // purchasability and no price. Its own guards are in
     // supplier-listing-archive/supplier-listing-archive.test.ts.
     join("services", "pricing", "supplier-listing-archive", "archive.ts"),
+    // WIDENED for the supplier product create (docs/46 §5.5, owner decision
+    // 2026-12-17): the one module that creates a supplier's new product in a
+    // store, hidden and not purchasable. It changes no listing the store
+    // has. Its own guards are in
+    // supplier-product-create/supplier-product-create.test.ts.
+    join("services", "pricing", "supplier-product-create", "create.ts"),
   ];
 
   it("reaches the BigCommerce integration from the write and rollback services only", () => {

@@ -242,6 +242,15 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                 </Link>
               </Button>
             ) : null}
+            {byKind.new_product.ready > 0 &&
+            (update.status === "approved" ||
+              (update.status === "cancelled" && update.approvedAt != null)) ? (
+              <Button asChild variant="outline">
+                <Link href={`/products/pricing/supplier-new-products/${update.id}`}>
+                  {update.status === "approved" ? "Create new products" : "Products created"}
+                </Link>
+              </Button>
+            ) : null}
             {canExport ? (
               <Button asChild variant="outline">
                 <a href={`/api/exports/pricing/supplier-updates/${update.id}`}>

@@ -1,0 +1,333 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { ArrowLeft } from "lucide-react";
+
+import { PageHeader } from "@/components/shell/PageHeader";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PERMISSIONS } from "@/lib/permissions";
+import { requirePermission, userHasPermission } from "@/server/permissions";
+import { getCreateApproval } from "@/server/services/pricing/supplier-product-create/approval";
+import {
+  flagsBlockingSupplierProductCreate,
+  getSupplierProductCreateSummary,
+  listSupplierProductCreateLogs,
+  listSupplierProductCreateProblems,
+  supplierMarkerToWrite,
+} from "@/server/services/pricing/supplier-product-create/create-read";
+import {
+  CREATE_BATCH_SIZES,
+  CREATE_NOTE_LABELS,
+  storeMessage,
+} from "@/server/services/pricing/supplier-product-create/rules";
+import { getSupplierPriceUpdate } from "@/server/services/pricing/supplier-price-update/service";
+
+import { CreateBatchForm, RequestCreateApprovalForm } from "../forms";
+
+export const metadata = { title: "Create new products" };
+export const dynamic = "force-dynamic";
+
+type Props = { params: Promise<{ id: string }> };
+
+const REVIEW_BASE = "/products/pricing/supplier-updates";
+
+const note = (value: string | null): string => (value ? (CREATE_NOTE_LABELS[value] ?? value) : "");
+
+const STATUS_LABELS: Record<string, string> = {
+  queued: "Not settled",
+  sent: "Created",
+  skipped: "Skipped",
+  refused: "Refused",
+  failed: "Failed",
+  rolled_back: "Put back",
+};
+
+export default async function SupplierProductCreatePage({
+  params,
+}: Props): Promise<React.JSX.Element> {
+  const user = await requirePermission(PERMISSIONS.PRICING_VIEW);
+  const { id } = await params;
+  const detail = await getSupplierPriceUpdate(id);
+  if (!detail) notFound();
+  const update = detail.update;
+  const summary = await getSupplierProductCreateSummary(id);
+  const flagsOff = await flagsBlockingSupplierProductCreate();
+  const approval = await getCreateApproval(id);
+  const createApproved = approval?.status === "approved";
+  const problems = await listSupplierProductCreateProblems(id);
+  const logs = await listSupplierProductCreateLogs(id);
+
+  const canWrite = userHasPermission(user, PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
+  const approved = update.status === "approved";
+  // The marker is one read of the store's catalogue: only when it can matter.
+  const marker = approved && summary.total > 0 ? await supplierMarkerToWrite(update) : null;
+  const unavailable = flagsOff.length > 0 || !canWrite;
+  const createBlocked =
+    !approved || unavailable || !createApproved || summary.waiting === 0 || marker == null;
+
+  const tiles: { label: string; value: number }[] = [
+    { label: "Marked to add", value: summary.total },
+    { label: "Waiting", value: summary.waiting },
+    { label: "Created", value: summary.counts.sent },
+    { label: "Refused", value: summary.counts.refused },
+    { label: "Failed", value: summary.counts.failed },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title={`Create new products on ${update.store.name}`}
+        description="This page creates the supplier's new products in the store as hidden drafts, a batch at a time. A draft cannot be seen or bought by shoppers. It has no description, image, category or weight yet: those are added before a person shows it."
+        breadcrumb={
+          <Link
+            href={`${REVIEW_BASE}/${id}`}
+            className="inline-flex items-center gap-1 hover:underline"
+          >
+            <ArrowLeft className="h-3 w-3" /> Back to the reviewed update
+          </Link>
+        }
+        actions={<Badge variant={approved ? "success" : "outline"}>{update.status}</Badge>}
+      />
+
+      {!approved ? (
+        <Card>
+          <CardContent className="pt-6 text-sm">
+            This update is {update.status}. Products can be created only for an approved update.
+          </CardContent>
+        </Card>
+      ) : null}
+      {flagsOff.length > 0 ? (
+        <Card>
+          <CardContent className="space-y-1 pt-6 text-sm">
+            <p className="font-medium">Creating products in a store is switched off.</p>
+            <p className="text-muted-foreground">
+              Off: {flagsOff.join(", ")}. These switches are the owner&apos;s, under Admin, Feature
+              Flags. Nothing on this page can create a product while any of them is off. The
+              switches for sending prices and for hiding listings are different ones and create
+              nothing.
+            </p>
+          </CardContent>
+        </Card>
+      ) : null}
+      {!canWrite ? (
+        <Card>
+          <CardContent className="pt-6 text-sm">
+            You can see this page, but creating products needs the permission to write to
+            BigCommerce. Approving an update does not grant it.
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {approved ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Approval to create</CardTitle>
+            <CardDescription>
+              Approving the update recorded a review of its lines. Creating products needs an
+              approval of its own, decided on the Approvals page; the approvals to send prices and
+              to hide listings do not cover it. It can be asked for only while creating is switched
+              on.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3 text-sm">
+            {approval == null || approval.status === "withdrawn" ? (
+              <p>Approval to create this update&apos;s new products has not been asked for.</p>
+            ) : approval.status === "pending" ? (
+              <p>
+                Asked for by{" "}
+                {approval.requestedBy?.name ?? approval.requestedBy?.email ?? "someone"} and waiting
+                for a decision.{" "}
+                <Link href={`/approvals/${approval.id}`} className="underline">
+                  Open the approval
+                </Link>
+                .
+              </p>
+            ) : approval.status === "approved" ? (
+              <p>
+                Approved by {approval.approver?.name ?? approval.approver?.email ?? "someone"}
+                {approval.decidedAt
+                  ? ` on ${approval.decidedAt.toISOString().slice(0, 10)}`
+                  : ""}.{" "}
+                <Link href={`/approvals/${approval.id}`} className="underline">
+                  Open the approval
+                </Link>
+                .
+              </p>
+            ) : (
+              <p>
+                The last request was {approval.status}
+                {approval.decisionNotes ? `: ${approval.decisionNotes}` : ""}. Approval can be asked
+                for again.
+              </p>
+            )}
+            {approval == null ||
+            approval.status === "rejected" ||
+            approval.status === "withdrawn" ? (
+              <RequestCreateApprovalForm
+                updateId={id}
+                disabled={!canWrite || flagsOff.length > 0 || summary.total === 0}
+              />
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+        {tiles.map((tile) => (
+          <div key={tile.label} className="rounded-lg border bg-card p-3">
+            <div className="text-xs text-muted-foreground">{tile.label}</div>
+            <div className="text-xl font-semibold tabular-nums">
+              {tile.value.toLocaleString("en-CA")}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>What each product is created with</CardTitle>
+            <CardDescription>
+              The same for every line. Everything else on the supplier&apos;s line stays on the
+              reviewed update, under the line.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+              <dt className="text-muted-foreground">Name and SKU</dt>
+              <dd>As on the supplier&apos;s sheet. A name over 250 characters is refused.</dd>
+              <dt className="text-muted-foreground">Regular price</dt>
+              <dd>The price the reviewed update proposed.</dd>
+              <dt className="text-muted-foreground">Cost</dt>
+              <dd>The supplier&apos;s cost with the heavy-item fee added, where given.</dd>
+              <dt className="text-muted-foreground">Barcode</dt>
+              <dd>The sheet&apos;s, where it fits the store&apos;s field.</dd>
+              <dt className="text-muted-foreground">Supplier marker</dt>
+              <dd>
+                {marker ? (
+                  <span className="font-mono text-xs">{marker}</span>
+                ) : approved && summary.total > 0 ? (
+                  "None on this update: nothing can be created."
+                ) : (
+                  "Shown once the update is approved."
+                )}
+              </dd>
+              <dt className="text-muted-foreground">Shown to shoppers</dt>
+              <dd>No. Hidden, and not purchasable.</dd>
+              <dt className="text-muted-foreground">Left empty</dt>
+              <dd>
+                Description, images, category, brand and weight (set to 0). Set the weight before a
+                product is shown, or shipping by weight will be wrong for it.
+              </dd>
+            </dl>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader>
+            <CardTitle>Create a batch</CardTitle>
+            <CardDescription>
+              For each line the store is asked first whether it already has the SKU. If it does,
+              nothing is created and that listing is left exactly as it is. A product the store
+              rejects is left for a person, with what the store said.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <CreateBatchForm
+              updateId={id}
+              sizes={CREATE_BATCH_SIZES}
+              storeName={update.store.name}
+              disabled={createBlocked}
+            />
+          </CardContent>
+        </Card>
+      </div>
+
+      {problems.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Lines left for a person</CardTitle>
+            <CardDescription>The first fifty, by SKU.</CardDescription>
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs text-muted-foreground">
+                <tr>
+                  <th className="py-1 pr-4">SKU</th>
+                  <th className="py-1 pr-4">Product</th>
+                  <th className="py-1 pr-4">State</th>
+                  <th className="py-1">Why</th>
+                </tr>
+              </thead>
+              <tbody>
+                {problems.map((line) => (
+                  <tr key={line.id} className="border-t">
+                    <td className="py-1 pr-4 font-mono text-xs">{line.sku}</td>
+                    <td className="py-1 pr-4">{line.productName ?? "—"}</td>
+                    <td className="py-1 pr-4">
+                      {STATUS_LABELS[line.sendStatus ?? ""] ?? line.sendStatus}
+                    </td>
+                    <td className="py-1">{note(line.sendNote)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Latest attempts</CardTitle>
+          <CardDescription>
+            The last twenty-five, newest first, with the store&apos;s id for each product created
+            and what the store said when it refused one.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="overflow-x-auto">
+          {logs.length === 0 ? (
+            <p className="text-sm text-muted-foreground">Nothing has been tried yet.</p>
+          ) : (
+            <table className="w-full text-sm">
+              <thead className="text-left text-xs text-muted-foreground">
+                <tr>
+                  <th className="py-1 pr-4">When</th>
+                  <th className="py-1 pr-4">SKU</th>
+                  <th className="py-1 pr-4">Product</th>
+                  <th className="py-1 pr-4">Result</th>
+                  <th className="py-1 pr-4">Store id</th>
+                  <th className="py-1">Note</th>
+                </tr>
+              </thead>
+              <tbody>
+                {logs.map((log) => {
+                  const said = log.status === "failed" ? storeMessage(log.responseBody) : "";
+                  return (
+                    <tr key={log.id} className="border-t align-top">
+                      <td className="whitespace-nowrap py-1 pr-4 text-xs">
+                        {log.createdAt.toISOString().slice(0, 16).replace("T", " ")}
+                      </td>
+                      <td className="py-1 pr-4 font-mono text-xs">{log.sku}</td>
+                      <td className="py-1 pr-4">{log.name}</td>
+                      <td className="py-1 pr-4">{STATUS_LABELS[log.status] ?? log.status}</td>
+                      <td className="py-1 pr-4 font-mono text-xs">
+                        {log.bigcommerceProductId ?? "—"}
+                      </td>
+                      <td className="py-1">
+                        {note(log.reason)}
+                        {said ? (
+                          <span className="block text-xs text-muted-foreground">
+                            The store said: {said}
+                          </span>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
