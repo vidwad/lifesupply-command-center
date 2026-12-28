@@ -105,8 +105,14 @@ describe("the sidebar groups every destination and the header names the open one
     expect(lit("/products/pricing/supplier-updates/x")).toEqual([
       "/products/pricing/supplier-updates",
     ]);
+    // An update's own screens live beside its address and belong to it.
+    for (const screen of ["progress", "sends", "archives", "new-products"]) {
+      expect(lit(`/products/pricing/supplier-${screen}/x`)).toEqual([
+        "/products/pricing/supplier-updates",
+      ]);
+    }
     // No item of its own: the nearest one above.
-    expect(lit("/products/pricing/supplier-progress/x")).toEqual(["/products/pricing"]);
+    expect(lit("/products/pricing/rules")).toEqual(["/products/pricing"]);
     expect(lit("/automation/product-studio/new")).toEqual(["/automation/product-studio"]);
     expect(lit("/products")).toEqual(["/products"]);
     expect(lit("/products/abc123")).toEqual(["/products"]);
@@ -119,6 +125,13 @@ describe("the sidebar groups every destination and the header names the open one
     // The sidebar uses this rule and not the prefix match on its own.
     const sidebar = read("AppSidebar.tsx");
     expect(sidebar).toContain("active={item.href === activeHref}");
+    // Among the items the reader can see, not all of them.
+    expect(sidebar).toContain("groups.flatMap((group) => group.items)");
+    // A chosen item is lit before the address changes, and only until it does.
+    expect(sidebar).toContain("chosen && chosen.from === pathname");
+    expect(sidebar).toContain("if (seenPathname !== pathname) {");
+    expect(sidebar).toContain("setChosen(null);");
+    expect(sidebar).toContain("onChoose={() => setChosen({ href: item.href, from: pathname })}");
     expect(sidebar).not.toContain("isNavItemActive");
   });
 
