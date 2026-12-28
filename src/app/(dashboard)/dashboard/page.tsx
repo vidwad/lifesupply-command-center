@@ -225,12 +225,14 @@ export default async function DashboardPage() {
               and scrolls inside, so a long briefing no longer stretches the
               row (owner request, 2026-12-28). The floor keeps it readable
               when both neighbours are short. Stacked on a phone it is shown
-              in full: the page scrolls. */}
-          <div className="lg:relative lg:min-h-[24rem]">
+              in full: the page scrolls. With no briefing there is nothing
+              long to hold back, and the empty card is left to size itself:
+              pinned, its notice spilled past the card at narrow widths. */}
+          <div className={data.aiBriefing ? "lg:relative lg:min-h-[24rem]" : undefined}>
             <AiBriefingPanel
               briefing={data.aiBriefing}
               canRegenerate={canRegenerateBriefing}
-              className="lg:absolute lg:inset-0 lg:h-auto"
+              className={data.aiBriefing ? "lg:absolute lg:inset-0 lg:h-auto" : undefined}
             />
           </div>
           <ExceptionList exceptions={data.exceptions} />

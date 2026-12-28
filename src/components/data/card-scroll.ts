@@ -19,3 +19,10 @@ export const CARD_SCROLL_CAP = "lg:max-h-[32rem]";
  * `min-h-0` lets it shrink below its content so the overflow can scroll.
  */
 export const CARD_SCROLL_BODY = "min-h-0 lg:overflow-y-auto lg:[scrollbar-width:thin]";
+
+/**
+ * On the same body, with an `aria-label`: a named region the keyboard can
+ * focus, so rows cut off by the cap can be scrolled to without a mouse (the
+ * lists hold no links to tab to).
+ */
+export const CARD_SCROLL_REGION = { role: "region", tabIndex: 0 } as const;

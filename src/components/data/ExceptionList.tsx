@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { CARD_SCROLL_BODY, CARD_SCROLL_CAP } from "./card-scroll";
+import { CARD_SCROLL_BODY, CARD_SCROLL_CAP, CARD_SCROLL_REGION } from "./card-scroll";
 
 type Exception = {
   id: string;
@@ -29,7 +29,11 @@ export function ExceptionList({ exceptions }: Props) {
           <AlertTriangle className="h-4 w-4 text-warning" /> Supplier & order exceptions
         </CardTitle>
       </CardHeader>
-      <CardContent className={cn("flex-1 pt-0", CARD_SCROLL_BODY)}>
+      <CardContent
+        className={cn("flex-1 pt-0", CARD_SCROLL_BODY)}
+        {...CARD_SCROLL_REGION}
+        aria-label="Supplier and order exceptions"
+      >
         {exceptions.length === 0 ? (
           <EmptyState
             icon={AlertTriangle}

@@ -6,7 +6,7 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { CARD_SCROLL_BODY, CARD_SCROLL_CAP } from "./card-scroll";
+import { CARD_SCROLL_BODY, CARD_SCROLL_CAP, CARD_SCROLL_REGION } from "./card-scroll";
 
 type Campaign = {
   id: string;
@@ -30,7 +30,11 @@ export function CampaignSummary({ campaigns }: Props) {
           Most recent sent campaigns and metrics
         </CardDescription>
       </CardHeader>
-      <CardContent className={cn("flex-1 pt-0", CARD_SCROLL_BODY)}>
+      <CardContent
+        className={cn("flex-1 pt-0", CARD_SCROLL_BODY)}
+        {...CARD_SCROLL_REGION}
+        aria-label="Recent campaigns"
+      >
         {campaigns.length === 0 ? (
           <EmptyState
             icon={Megaphone}

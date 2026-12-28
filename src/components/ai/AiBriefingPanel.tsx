@@ -76,7 +76,7 @@ export function AiBriefingPanel({ briefing, canRegenerate = false, className }: 
           tabIndex={0}
           data-testid="ai-briefing-text"
         >
-          <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-foreground">
+          <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed text-foreground">
             {briefing.output}
           </pre>
         </div>

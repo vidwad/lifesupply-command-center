@@ -44,6 +44,9 @@ database held 2.5 GB. Measured on production before and after, each query alone:
 | `/dashboard` on the server (`?_rsc`) | 4,505 ms | 409 ms |
 | All six warm-ups at process start | not measured that day | 11 s in all, the sales figures 2.6 s of it |
 
+`/products` was not opened after the change, so its 14.3 s load has no second figure here. The
+orders scan's second figure is not a fully warm one: it still read 3,661 pages from disk.
+
 The figures in §2 and in the record below were taken on the old plan and are kept as measured. The
 rules in §4 stay: the data (2.5 GB) is still larger than memory, so a first read after a restart
 still comes from disk, and `/operations` still runs nine order counts a visit and shares none of

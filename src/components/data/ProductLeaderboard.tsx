@@ -5,7 +5,7 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-import { CARD_SCROLL_BODY, CARD_SCROLL_CAP } from "./card-scroll";
+import { CARD_SCROLL_BODY, CARD_SCROLL_CAP, CARD_SCROLL_REGION } from "./card-scroll";
 
 type ProductRow =
   | { id: string; name: string; sku: string | null; revenue: number; quantity: number }
@@ -35,7 +35,11 @@ export function ProductLeaderboard({
         </CardTitle>
         {description && <CardDescription className="text-xs">{description}</CardDescription>}
       </CardHeader>
-      <CardContent className={cn("flex-1 pt-0", CARD_SCROLL_BODY)}>
+      <CardContent
+        className={cn("flex-1 pt-0", CARD_SCROLL_BODY)}
+        {...CARD_SCROLL_REGION}
+        aria-label={title}
+      >
         {products.length === 0 ? (
           <EmptyState
             icon={Icon}
