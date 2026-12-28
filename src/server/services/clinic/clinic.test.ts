@@ -28,7 +28,16 @@ vi.mock("@/server/audit", () => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
-import { approvalVisibleTo, approve, canUserApprove, reject, withdraw } from "../approvals";
+import {
+  approvalVisibleTo,
+  approvalsVisibleWhere,
+  approve,
+  canUserApprove,
+  getApprovalCounts,
+  listApprovals,
+  reject,
+  withdraw,
+} from "../approvals";
 import {
   accountScope,
   buildClinicActor,
@@ -52,6 +61,7 @@ import {
   ClinicValidationError,
   MAX_QUANTITY,
   NOTES_EXCLUSION_LABEL,
+  TYPED_TEXT_EXCLUSION_LABEL,
   cleanName,
   cleanNotes,
   draftTotal,
@@ -647,25 +657,140 @@ describe("reorder drafts", () => {
     const listId = await listWithLines(world);
     const { id } = await createDraftFromList(world.actors.buyerA, { listId, kind: "order" });
     const line = world.db.rows("reorderDraftLine")[0]!;
-    // The draft is read as open, then submitted before the write lands.
-    const original = state.db.prisma.reorderDraftLine as {
+    const before = line.requestedQty;
+    // The draft is read as open, then submitted before the write begins.
+    const drafts = state.db.prisma.reorderDraft as {
+      findUnique: (args: unknown) => Promise<unknown>;
+    };
+    const findUnique = drafts.findUnique;
+    drafts.findUnique = async (args: unknown) => {
+      const found = await findUnique(args);
+      world.db.rows("reorderDraft")[0]!.status = "submitted";
+      return found;
+    };
+    const lineId = line.id as string;
+    await expect(
+      updateDraftLine(world.actors.buyerA, { lineId, requestedQty: "9", cabinetCount: "" }),
+    ).rejects.toThrow("submitted while you were changing it");
+    world.db.rows("reorderDraft")[0]!.status = "draft";
+    await expect(removeDraftLine(world.actors.buyerA, { lineId })).rejects.toThrow(
+      "submitted while you were changing it",
+    );
+    world.db.rows("reorderDraft")[0]!.status = "draft";
+    await expect(setDraftNotes(world.actors.buyerA, { draftId: id, notes: "x" })).rejects.toThrow(
+      "submitted while you were changing it",
+    );
+    world.db.rows("reorderDraft")[0]!.status = "draft";
+    await expect(cancelDraft(world.actors.buyerA, { draftId: id })).rejects.toThrow(
+      "changed while you were looking at it",
+    );
+    drafts.findUnique = findUnique;
+    expect(line.requestedQty).toBe(before);
+    expect(world.db.rows("reorderDraftLine")).toHaveLength(2);
+    expect(world.db.rows("reorderDraft")[0]!.notes ?? null).toBeNull();
+  });
+
+  it("summarises the lines as they are once the draft is claimed, not as first read", async () => {
+    const listId = await listWithLines(world);
+    const { id } = await createDraftFromList(world.actors.buyerA, { listId, kind: "order" });
+    // A line change lands after the submitter's page was read but before the claim.
+    const drafts = state.db.prisma.reorderDraft as {
       updateMany: (args: unknown) => Promise<{ count: number }>;
     };
-    const updateMany = original.updateMany;
-    original.updateMany = async (args: unknown) => {
-      world.db.rows("reorderDraft")[0]!.status = "submitted";
+    const updateMany = drafts.updateMany;
+    let once = true;
+    drafts.updateMany = async (args: unknown) => {
+      if (once) {
+        once = false;
+        world.db.rows("reorderDraftLine").find((l) => l.sku === "GLV-100")!.requestedQty = 40;
+      }
       return updateMany(args);
     };
-    await expect(
-      updateDraftLine(world.actors.buyerA, {
-        lineId: line.id as string,
-        requestedQty: "9",
-        cabinetCount: "",
-      }),
-    ).rejects.toThrow("submitted while you were changing it");
-    expect(line.requestedQty).not.toBe(9);
-    original.updateMany = updateMany;
-    expect(id).toBeTruthy();
+    await submitDraft(world.actors.adminA, { draftId: id });
+    drafts.updateMany = updateMany;
+    expect(world.db.rows("approval")[0]!.requestSummary).toContain("2 lines, 45 units");
+    const audit = state.audits.at(-1) as { afterData: { units: number; total: number } };
+    expect(audit.afterData.units).toBe(45);
+    expect(audit.afterData.total).toBe(521.25);
+  });
+
+  it("undoes the claim when a line stops the submission", async () => {
+    const listId = await listWithLines(world);
+    const { id } = await createDraftFromList(world.actors.buyerA, { listId, kind: "order" });
+    for (const line of world.db.rows("reorderDraftLine")) {
+      await removeDraftLine(world.actors.buyerA, { lineId: line.id as string });
+    }
+    await expect(submitDraft(world.actors.adminA, { draftId: id })).rejects.toThrow(
+      "This draft has no lines.",
+    );
+    expect(world.db.rows("reorderDraft")[0]!.status).toBe("draft");
+    expect(world.db.rows("reorderDraft")[0]!.submittedById ?? null).toBeNull();
+    expect(world.db.rows("approval")).toHaveLength(0);
+  });
+
+  it("will not submit for a suspended account or an inactive site", async () => {
+    const listId = await listWithLines(world);
+    const { id } = await createDraftFromList(world.actors.buyerA, { listId, kind: "order" });
+    world.a.account.status = "suspended";
+    await expect(submitDraft(world.actors.adminA, { draftId: id })).rejects.toThrow(
+      "account is not active",
+    );
+    world.a.account.status = "active";
+    world.a.main.active = false;
+    await expect(submitDraft(world.actors.adminA, { draftId: id })).rejects.toThrow(
+      "site is not active",
+    );
+    expect(world.db.rows("approval")).toHaveLength(0);
+  });
+
+  it("keeps staff who can only look, and a buyer of another site, from changing a draft", async () => {
+    const listId = await listWithLines(world);
+    const { id } = await createDraftFromList(world.actors.buyerA, { listId, kind: "order" });
+    const lineId = world.db.rows("reorderDraftLine")[0]!.id as string;
+    const listLineId = world.db.rows("supplyListLine")[0]!.id as string;
+    for (const actor of [world.actors.viewer, world.actors.reviewer]) {
+      await expect(
+        updateDraftLine(actor, { lineId, requestedQty: "9", cabinetCount: "" }),
+      ).rejects.toThrow(ClinicAccessError);
+      await expect(removeDraftLine(actor, { lineId })).rejects.toThrow(ClinicAccessError);
+      await expect(setDraftNotes(actor, { draftId: id, notes: "x" })).rejects.toThrow(
+        ClinicAccessError,
+      );
+      await expect(cancelDraft(actor, { draftId: id })).rejects.toThrow(ClinicAccessError);
+      await expect(createDraftFromList(actor, { listId, kind: "order" })).rejects.toThrow(
+        ClinicAccessError,
+      );
+      await expect(
+        updateSupplyListLine(actor, { lineId: listLineId, defaultQty: "9" }),
+      ).rejects.toThrow(ClinicAccessError);
+      await expect(removeSupplyListLine(actor, { lineId: listLineId })).rejects.toThrow(
+        ClinicAccessError,
+      );
+    }
+    expect(world.db.rows("reorderDraft")[0]!.status).toBe("draft");
+    expect(world.db.rows("supplyListLine")).toHaveLength(2);
+  });
+
+  it("shows a buyer only the drafts and lists of their own sites", async () => {
+    const { actors, a } = world;
+    const second = await createSupplyList(actors.adminA, {
+      accountId: a.account.id,
+      siteId: a.second.id,
+      name: "Second site list",
+    });
+    await addSupplyListLine(actors.adminA, {
+      listId: second.id,
+      variantId: world.tape.variant.id,
+      defaultQty: "1",
+    });
+    await createDraftFromList(actors.adminA, { listId: second.id, kind: "order" });
+    const mine = await listWithLines(world);
+    await createDraftFromList(actors.buyerA, { listId: mine, kind: "order" });
+    const buyerView = await getClinicAccount(actors.buyerA, a.account.id);
+    expect(buyerView.drafts.map((d) => d.siteName)).toEqual(["Alpha Clinic main"]);
+    expect(buyerView.supplyLists.map((l) => l.siteName)).toEqual(["Alpha Clinic main"]);
+    const adminView = await getClinicAccount(actors.adminA, a.account.id);
+    expect(adminView.drafts).toHaveLength(2);
   });
 
   it("keeps what the notes say out of the audit log", async () => {
@@ -788,6 +913,115 @@ describe("staff review", () => {
     expect(world.db.rows("approval")[0]!.status).toBe("pending");
   });
 
+  it("needs sight of clinic accounts as well as the approve permission", async () => {
+    const { approvalId } = await submittedDraft(world);
+    const approveOnly = {
+      id: world.users.reviewer.id,
+      permissions: [PERMISSIONS.CLINIC_APPROVE_DRAFTS],
+    };
+    await expect(approve({ approvalId, decisionNotes: "", actor: approveOnly })).rejects.toThrow(
+      "needs access to clinic accounts",
+    );
+    expect(
+      buildClinicActor({ id: "u", permissions: [DOOR, PERMISSIONS.CLINIC_APPROVE_DRAFTS] }, [])
+        .canApprove,
+    ).toBe(false);
+    expect(world.db.rows("approval")[0]!.status).toBe("pending");
+  });
+
+  it("settles the approval and the draft together or not at all", async () => {
+    const { approvalId } = await submittedDraft(world);
+    // The approval is pending when read, and withdrawn before the decision is written.
+    const approvals = state.db.prisma.approval as {
+      findUnique: (args: unknown) => Promise<unknown>;
+    };
+    const findUnique = approvals.findUnique;
+    approvals.findUnique = async (args: unknown) => {
+      const found = await findUnique(args);
+      world.db.rows("approval")[0]!.status = "withdrawn";
+      world.db.rows("reorderDraft")[0]!.status = "draft";
+      approvals.findUnique = findUnique;
+      return found;
+    };
+    await expect(approve({ approvalId, decisionNotes: "", actor: reviewer() })).rejects.toThrow(
+      "no longer waiting for this review",
+    );
+    expect(world.db.rows("approval")[0]!.status).toBe("withdrawn");
+    expect(world.db.rows("reorderDraft")[0]!.status).toBe("draft");
+  });
+
+  it("puts the approval back if the draft cannot be moved", async () => {
+    const { approvalId } = await submittedDraft(world);
+    const drafts = state.db.prisma.reorderDraft as {
+      updateMany: (args: unknown) => Promise<{ count: number }>;
+    };
+    const updateMany = drafts.updateMany;
+    drafts.updateMany = async () => ({ count: 0 });
+    await expect(approve({ approvalId, decisionNotes: "", actor: reviewer() })).rejects.toThrow(
+      "no longer waiting for this review",
+    );
+    await expect(withdraw({ approvalId, actorUserId: world.users.adminA.id })).rejects.toThrow(
+      "no longer waiting for this review",
+    );
+    drafts.updateMany = updateMany;
+    expect(world.db.rows("approval")[0]!.status).toBe("pending");
+    expect(world.db.rows("reorderDraft")[0]!.status).toBe("submitted");
+  });
+
+  it("moves only the draft the approval was opened for", async () => {
+    const first = await submittedDraft(world);
+    await withdraw({ approvalId: first.approvalId, actorUserId: world.users.adminA.id });
+    const again = await submitDraft(world.actors.adminA, { draftId: first.draftId });
+    // The old approval row is put back to pending by hand: it must still move nothing.
+    world.db.rows("approval").find((a) => a.id === first.approvalId)!.status = "pending";
+    await expect(
+      approve({ approvalId: first.approvalId, decisionNotes: "", actor: reviewer() }),
+    ).rejects.toThrow("no longer waiting for this review");
+    expect(world.db.rows("reorderDraft")[0]!.status).toBe("submitted");
+    expect(world.db.rows("reorderDraft")[0]!.approvalId).toBe(again.approvalId);
+  });
+
+  it("keeps the reviewer's words out of the audit log", async () => {
+    const { approvalId } = await submittedDraft(world);
+    await reject({ approvalId, decisionNotes: "Gauze quantity looks high", actor: reviewer() });
+    const entry = state.audits.find(
+      (e) => (e as { action: string }).action === "approval.rejected",
+    ) as { afterData: Record<string, unknown> };
+    expect(entry.afterData).toEqual({
+      status: "rejected",
+      approvalType: CLINIC_APPROVAL_TYPE,
+      decisionNoteChars: 25,
+    });
+    expect(JSON.stringify(state.audits)).not.toContain("Gauze quantity looks high");
+    // A list's name is typed text too.
+    expect(JSON.stringify(state.audits)).not.toContain("Monthly consumables");
+  });
+
+  it("lists and counts a clinic draft's approval only for those who may see it", async () => {
+    await submittedDraft(world);
+    world.db.add("approval", {
+      approvalType: "report",
+      status: "pending",
+      requestedById: null,
+      requestedAt: new Date(),
+    });
+    // The database stamps the request time; the stand-in does not.
+    for (const row of world.db.rows("approval")) row.requestedAt ??= new Date();
+    const seen = async (id: string | undefined, permissions: string[] | undefined) =>
+      (await listApprovals({ view: "pending", currentUserId: id, viewerPermissions: permissions }))
+        .map((row) => row.approvalType)
+        .sort();
+    expect(await seen(world.users.reviewer.id, REVIEWER)).toEqual([CLINIC_APPROVAL_TYPE, "report"]);
+    expect(await seen(world.users.adminA.id, [DOOR])).toEqual([CLINIC_APPROVAL_TYPE, "report"]);
+    expect(await seen(world.users.adminB.id, [DOOR])).toEqual(["report"]);
+    expect(await seen(world.users.buyerA.id, [DOOR])).toEqual(["report"]);
+    // With no viewer named, every clinic draft is left out.
+    expect(await seen(undefined, undefined)).toEqual(["report"]);
+    expect((await getApprovalCounts(world.users.adminB.id, [DOOR])).pending).toBe(1);
+    expect((await getApprovalCounts(world.users.reviewer.id, REVIEWER)).pending).toBe(2);
+    expect(approvalsVisibleWhere("u", STAFF)).toEqual({});
+  });
+
   it("shows who may review and who may take back", async () => {
     const { draftId } = await submittedDraft(world);
     const as = (actor: ClinicActor) => getReorderDraft(actor, draftId);
@@ -899,6 +1133,59 @@ describe("source guards (WP-06, WP-08)", () => {
     expect(text).not.toMatch(/sale-rule|priceWritebackLog|\$executeRaw|\$queryRaw/);
   });
 
+  it("imports only what it is allowed to: a new import must be added here on purpose", () => {
+    const allowed = [
+      /^@\/server\/audit$/,
+      /^@\/server\/db\/client$/,
+      /^@\/server\/permissions$/,
+      /^@\/server\/services\/approvals$/,
+      /^@\/server\/services\/clinic\/[\w-]+$/,
+      /^@\/lib\/(permissions|format)$/,
+      /^@\/components\/(ui|shell)\/[\w-]+$/,
+      /^@prisma\/client$/,
+      /^(react|next\/link|next\/navigation|next\/cache|lucide-react)$/,
+      /^\.{1,2}\/[\w./-]+$/,
+    ];
+    for (const file of MODULE_FILES) {
+      const imports = [...read(file).matchAll(/from "([^"]+)"/g)].map((match) => match[1]!);
+      for (const name of imports) {
+        expect(
+          allowed.some((pattern) => pattern.test(name)),
+          `${file} imports ${name}`,
+        ).toBe(true);
+      }
+      expect(read(file), file).not.toMatch(/\bimport\(|\brequire\(/);
+    }
+    // The services reach the approvals table directly and never import the
+    // approvals service, which imports one of them.
+    for (const file of filesUnder(SERVICE_DIR).filter((f) => !isTestFile(f))) {
+      expect(read(file), file).not.toContain("services/approvals");
+    }
+  });
+
+  it("the approvals pages and the assistant apply the visibility rule", () => {
+    const detail = read(join(SRC, "app/(dashboard)/approvals/[id]/page.tsx"));
+    expect(detail).toContain("if (!approvalVisibleTo(user, approval)) notFound();");
+    expect(detail).toContain('approvalVisibleTo({ id: "", permissions: [] }, approval)');
+    const list = read(join(SRC, "app/(dashboard)/approvals/page.tsx"));
+    expect(list).toContain("viewerPermissions: user.permissions");
+    expect(list).toContain("getApprovalCounts(user.id, user.permissions)");
+    const tools = read(join(SRC, "server/services/ai/assistant/tools.ts"));
+    expect(tools).toContain("...approvalsVisibleWhere(ctx.userId, ctx.permissions)");
+    expect(tools.match(/prisma\.approval\./g)).toHaveLength(1);
+  });
+
+  it("a decision from the draft page is bound to the submission the page showed", () => {
+    const actions = read(join(PAGE_DIR, "actions.ts"));
+    expect(actions).toContain('if (text(formData, "approvalId") !== approvalId) {');
+    const forms = read(join(PAGE_DIR, "forms.tsx"));
+    expect(
+      forms.match(/<input type="hidden" name="approvalId" value=\{approvalId\} \/>/g),
+    ).toHaveLength(2);
+    // Only refusals written for the person deciding reach the browser.
+    expect(actions).not.toMatch(/error instanceof Error \? error\.message/);
+  });
+
   it("writes catalogue tables nowhere: products and variants are read only", () => {
     for (const file of MODULE_FILES) {
       expect(read(file)).not.toMatch(
@@ -912,7 +1199,11 @@ describe("source guards (WP-06, WP-08)", () => {
       /\b(patients?|diagnos\w*|prescri\w*|clinical|treatments?|appointments?|procedures?|medications?|symptoms?|conditions?|health record\w*)\b/i;
     for (const file of MODULE_FILES) {
       // The one sentence that tells people what not to type is the exception.
-      const text = read(file).split(NOTES_EXCLUSION_LABEL).join("");
+      const text = read(file)
+        .split(NOTES_EXCLUSION_LABEL)
+        .join("")
+        .split(TYPED_TEXT_EXCLUSION_LABEL)
+        .join("");
       expect(text, file).not.toMatch(words);
     }
     expect(clinicSchema()).not.toMatch(words);
@@ -929,6 +1220,11 @@ describe("source guards (WP-06, WP-08)", () => {
     const lineModel = clinicSchema().match(/model ReorderDraftLine \{[\s\S]*?\n\}/)![0];
     // On the draft: the clinic's notes and the reviewer's return reason. On a line: none typed.
     expect(draftModel.match(/^\s+(notes|returnReason)\s+String\?/gm)).toHaveLength(2);
+    // Every other field a person types words into carries the short label.
+    expect(TYPED_TEXT_EXCLUSION_LABEL).toBe("Do not enter patient information.");
+    expect(read(join(PAGE_DIR, "accounts/[accountId]/page.tsx"))).toContain(
+      "label={TYPED_TEXT_EXCLUSION_LABEL}",
+    );
     expect(lineModel).not.toMatch(/notes|comment|reason|message/i);
     const page = read(join(PAGE_DIR, "drafts/[draftId]/page.tsx"));
     expect(page).toContain("label={NOTES_EXCLUSION_LABEL}");

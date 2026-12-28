@@ -11,7 +11,8 @@ import { redirect } from "next/navigation";
 
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission } from "@/server/permissions";
-import { approve, reject, withdraw } from "@/server/services/approvals";
+import { ApprovalPermissionError, approve, reject, withdraw } from "@/server/services/approvals";
+import { ClinicDraftDecisionError } from "@/server/services/clinic/draft-decision";
 import { loadClinicActor, type ClinicActor } from "@/server/services/clinic/access";
 import {
   cancelDraft,
@@ -217,6 +218,15 @@ export async function decideDraftAction(
     return failure(error);
   }
   if (!approvalId) return { error: "This draft is not waiting for review." };
+  // The page carries the submission it showed. If the draft was taken back
+  // and submitted again since, this is a different submission: the person
+  // must look at it before deciding it.
+  if (text(formData, "approvalId") !== approvalId) {
+    return {
+      error:
+        "This draft was changed and submitted again since you opened it. Reload the page and review it as it is now.",
+    };
+  }
   if (intent === "return" && !notes) {
     return { error: "Say what needs to change so the clinic can correct the draft." };
   }
@@ -226,8 +236,12 @@ export async function decideDraftAction(
     else if (intent === "withdraw") await withdraw({ approvalId, actorUserId: user.id });
     else return { error: "Choose what to do with this draft." };
   } catch (error) {
-    // The approvals service writes its refusals for the person deciding.
-    return { error: error instanceof Error ? error.message : "That could not be recorded." };
+    // Refusals written for the person deciding are shown; anything else is not.
+    if (error instanceof ClinicDraftDecisionError || error instanceof ApprovalPermissionError) {
+      return { error: error.message };
+    }
+    console.error("[clinic] decideDraftAction failed", error);
+    return { error: "That could not be recorded. Reload the page and try again." };
   }
   revalidatePath(`/clinic/drafts/${draftId}`);
   revalidatePath("/clinic");

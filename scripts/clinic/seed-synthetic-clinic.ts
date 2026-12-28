@@ -33,6 +33,7 @@ export const SYNTHETIC_CUSTOMER_ID = "cln-02-demonstration";
 export const DEMO_ROLE = "Clinic Demonstration Member";
 export const DEMO_ADMIN_EMAIL = "clinic.admin@lifesupply.local";
 export const DEMO_BUYER_EMAIL = "clinic.buyer@lifesupply.local";
+const HOSTED_DATABASE = /(^|\.)(render\.com|amazonaws\.com|supabase\.co|neon\.tech)$/i;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
 
 export type Environment = {
@@ -55,6 +56,12 @@ export function refusal(env: Environment): string | null {
     return "DATABASE_URL is missing or cannot be read.";
   }
   if (LOCAL_HOSTS.has(host)) return null;
+  // The production database is a hosted one. A hosted database is never
+  // accepted, whatever is named: a laptop pointed at it has none of the
+  // environment variables above.
+  if (HOSTED_DATABASE.test(host)) {
+    return "The database is a hosted one. Synthetic clinic records are written only to a local database or a staging host you run yourself.";
+  }
   if (env.allowedHost && env.allowedHost === host) return null;
   return `The database host is not local. To use a staging database, set CLINIC_SYNTHETIC_DB_HOST to its exact host name.`;
 }
@@ -96,6 +103,16 @@ async function ensurePermissions(): Promise<void> {
 }
 
 async function ensureUser(email: string, name: string, passwordHash: string): Promise<string> {
+  // Never take over an account that is not a demonstration user already.
+  const existing = await prisma.user.findUnique({
+    where: { email },
+    select: { userRoles: { select: { role: { select: { name: true } } } } },
+  });
+  if (existing && !existing.userRoles.some((held) => held.role.name === DEMO_ROLE)) {
+    throw new Error(
+      `A user ${email} already exists and is not a demonstration user. Nothing was changed for it.`,
+    );
+  }
   const user = await prisma.user.upsert({
     where: { email },
     create: { email, name, passwordHash, status: "active", title: "Demonstration user" },

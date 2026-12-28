@@ -6,8 +6,8 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { PERMISSIONS, type PermissionKey } from "@/lib/permissions";
 import {
-  applyClinicDraftOutcome,
   assertMayDecideClinicDraft,
+  settleClinicDraftApproval,
   CLINIC_APPROVAL_ENTITY,
   CLINIC_APPROVAL_TYPE,
 } from "@/server/services/clinic/draft-decision";
@@ -75,6 +75,20 @@ export function approvalVisibleTo(
   return (
     viewer.permissions.includes(PERMISSIONS.CLINIC_VIEW) || approval.requestedById === viewer.id
   );
+}
+
+/**
+ * The same rule as a filter, for every query that lists or counts
+ * approvals. With no viewer named, every clinic draft is left out.
+ */
+export function approvalsVisibleWhere(
+  viewerId: string | undefined,
+  viewerPermissions: string[] | undefined,
+): Prisma.ApprovalWhereInput {
+  if (viewerPermissions?.includes(PERMISSIONS.CLINIC_VIEW)) return {};
+  return {
+    NOT: { approvalType: CLINIC_APPROVAL_TYPE, requestedById: { not: viewerId ?? "" } },
+  };
 }
 
 // -----------------------------------------------------------------------------
@@ -218,13 +232,7 @@ export async function listApprovals(filters: ListApprovalsFilters = {}) {
   if (view === "my_requests") {
     where.requestedById = filters.currentUserId;
   }
-  if (!filters.viewerPermissions?.includes(PERMISSIONS.CLINIC_VIEW)) {
-    where.NOT = {
-      approvalType: CLINIC_APPROVAL_TYPE,
-      // With no viewer named, every clinic draft is left out.
-      requestedById: { not: filters.currentUserId ?? "" },
-    };
-  }
+  Object.assign(where, approvalsVisibleWhere(filters.currentUserId, filters.viewerPermissions));
 
   const records = await prisma.approval.findMany({
     where,
@@ -293,12 +301,14 @@ export type ApprovalDetail = NonNullable<Awaited<ReturnType<typeof getApprovalBy
 // Counts (tab badges)
 // -----------------------------------------------------------------------------
 
-export async function getApprovalCounts(currentUserId: string) {
+export async function getApprovalCounts(currentUserId: string, viewerPermissions?: string[]) {
+  // The badges count what the list would show.
+  const visible = approvalsVisibleWhere(currentUserId, viewerPermissions);
   const [pending, mine, approved, rejected] = await Promise.all([
-    prisma.approval.count({ where: { status: "pending" } }),
+    prisma.approval.count({ where: { status: "pending", ...visible } }),
     prisma.approval.count({ where: { requestedById: currentUserId } }),
-    prisma.approval.count({ where: { status: "approved" } }),
-    prisma.approval.count({ where: { status: "rejected" } }),
+    prisma.approval.count({ where: { status: "approved", ...visible } }),
+    prisma.approval.count({ where: { status: "rejected", ...visible } }),
   ]);
   return { pending, mine, approved, rejected };
 }
@@ -345,6 +355,7 @@ async function decide(args: {
       draftId: before.relatedEntityId,
       requestedById: before.requestedById,
       actorUserId: args.actor.id,
+      actorPermissions: args.actor.permissions,
     });
   }
 
@@ -355,15 +366,32 @@ async function decide(args: {
     throw new Error("A rejection reason is required.");
   }
 
-  const updated = await prisma.approval.update({
-    where: { id: args.approvalId },
-    data: {
-      status: args.decision,
-      decisionNotes: trimmedNotes || null,
-      approverId: args.actor.id,
-      decidedAt: new Date(),
-    },
-  });
+  const isClinicDraft = before.approvalType === CLINIC_APPROVAL_TYPE;
+  // A clinic draft follows its approval, so the two are settled together
+  // or not at all: approved is a reviewed request, rejected goes back to the
+  // clinic with the reason. Neither places an order or reaches a store.
+  if (isClinicDraft) {
+    await settleClinicDraftApproval({
+      approvalId: before.id,
+      draftId: before.relatedEntityId,
+      outcome: args.decision,
+      actorUserId: args.actor.id,
+      notes: trimmedNotes || null,
+    });
+    revalidatePath("/clinic");
+    revalidatePath(`/clinic/drafts/${before.relatedEntityId}`);
+  }
+  const updated = isClinicDraft
+    ? await prisma.approval.findUniqueOrThrow({ where: { id: args.approvalId } })
+    : await prisma.approval.update({
+        where: { id: args.approvalId },
+        data: {
+          status: args.decision,
+          decisionNotes: trimmedNotes || null,
+          approverId: args.actor.id,
+          decidedAt: new Date(),
+        },
+      });
 
   // Side-effects on linked entities: when a financial-summary approval is
   // approved, mark the corresponding FinancialSummary rows as approved too.
@@ -487,21 +515,6 @@ async function decide(args: {
     revalidatePath(`/financials/forecasting/${before.relatedEntityId}`);
   }
 
-  // Side-effect: a clinic draft follows its approval. Approved is a reviewed
-  // request; rejected goes back to the clinic with the reason. Neither
-  // places an order or reaches a store.
-  if (before.approvalType === CLINIC_APPROVAL_TYPE) {
-    await applyClinicDraftOutcome({
-      approvalId: before.id,
-      draftId: before.relatedEntityId,
-      outcome: args.decision,
-      actorUserId: args.actor.id,
-      notes: trimmedNotes || null,
-    });
-    revalidatePath("/clinic");
-    revalidatePath(`/clinic/drafts/${before.relatedEntityId}`);
-  }
-
   await writeAudit({
     actorUserId: args.actor.id,
     action: args.decision === "approved" ? "approval.approved" : "approval.rejected",
@@ -511,7 +524,11 @@ async function decide(args: {
     afterData: {
       status: updated.status,
       approvalType: before.approvalType,
-      decisionNotes: updated.decisionNotes,
+      // What a reviewer typed to a clinic stays on the approval and the
+      // draft; the audit log records only that a reason was given.
+      ...(isClinicDraft
+        ? { decisionNoteChars: updated.decisionNotes?.length ?? 0 }
+        : { decisionNotes: updated.decisionNotes }),
     },
   });
 
@@ -574,23 +591,10 @@ export async function withdraw(args: { approvalId: string; actorUserId: string }
     throw new Error("Only the original requester can withdraw an approval.");
   }
 
-  const updated = await prisma.approval.update({
-    where: { id: args.approvalId },
-    data: { status: "withdrawn", decidedAt: new Date() },
-  });
-
-  await writeAudit({
-    actorUserId: args.actorUserId,
-    action: "approval.withdrawn",
-    entityType: "Approval",
-    entityId: updated.id,
-    beforeData: { status: before.status },
-    afterData: { status: updated.status, approvalType: before.approvalType },
-  });
-
-  // A withdrawn clinic draft is an open draft again.
-  if (before.approvalType === CLINIC_APPROVAL_TYPE) {
-    await applyClinicDraftOutcome({
+  const isClinicDraft = before.approvalType === CLINIC_APPROVAL_TYPE;
+  // A withdrawn clinic draft is an open draft again: both rows or neither.
+  if (isClinicDraft) {
+    await settleClinicDraftApproval({
       approvalId: before.id,
       draftId: before.relatedEntityId,
       outcome: "withdrawn",
@@ -600,6 +604,21 @@ export async function withdraw(args: { approvalId: string; actorUserId: string }
     revalidatePath("/clinic");
     revalidatePath(`/clinic/drafts/${before.relatedEntityId}`);
   }
+  const updated = isClinicDraft
+    ? await prisma.approval.findUniqueOrThrow({ where: { id: args.approvalId } })
+    : await prisma.approval.update({
+        where: { id: args.approvalId },
+        data: { status: "withdrawn", decidedAt: new Date() },
+      });
+
+  await writeAudit({
+    actorUserId: args.actorUserId,
+    action: "approval.withdrawn",
+    entityType: "Approval",
+    entityId: updated.id,
+    beforeData: { status: before.status },
+    afterData: { status: updated.status, approvalType: before.approvalType },
+  });
 
   revalidatePath("/approvals");
   revalidatePath(`/approvals/${updated.id}`);

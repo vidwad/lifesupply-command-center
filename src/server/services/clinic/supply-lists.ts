@@ -236,7 +236,8 @@ export async function createSupplyList(
     afterData: {
       clinicAccountId: input.accountId,
       siteId: site.id,
-      name,
+      // The name is typed text: the log records its length, not its words.
+      nameChars: name.length,
       onBehalf: actsOnBehalf(actor, input.accountId),
     },
   });

@@ -179,6 +179,11 @@ export function createTestDb() {
       const row = table(model).find((r) => matches(model, r, args.where));
       return row ? project(model, row, args.select) : null;
     },
+    findUniqueOrThrow: async (args: Args) => {
+      const row = table(model).find((r) => matches(model, r, args.where));
+      if (!row) throw new Error(`test db: no ${model} found`);
+      return project(model, row, args.select);
+    },
     findFirst: async (args: Args) => {
       const row = sorted(table(model), args.orderBy).find((r) => matches(model, r, args.where));
       return row ? project(model, row, args.select) : null;

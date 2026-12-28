@@ -33,8 +33,11 @@ type Props = { params: Promise<{ id: string }> };
 export async function generateMetadata({ params }: Props) {
   const { id } = await params;
   const approval = await getApprovalById(id);
+  // The title is built before the viewer is known, so an approval that
+  // only some viewers may see is titled as a missing one would be.
+  const open = approval != null && approvalVisibleTo({ id: "", permissions: [] }, approval);
   return {
-    title: approval
+    title: open
       ? `Approval — ${APPROVAL_TYPE_LABEL[approval.approvalType] ?? approval.approvalType}`
       : "Approval",
   };

@@ -13,6 +13,7 @@ import {
   ClinicAccessError,
   DRAFT_KIND_LABELS,
   DRAFT_STATUS_LABELS,
+  TYPED_TEXT_EXCLUSION_LABEL,
   type DraftStatus,
 } from "@/server/services/clinic/rules";
 import { getClinicAccount } from "@/server/services/clinic/supply-lists";
@@ -141,7 +142,11 @@ export default async function ClinicAccountPage({ params }: Props): Promise<Reac
               </ul>
             )}
             {editableSites.length > 0 && account.status === "active" ? (
-              <NewSupplyListForm accountId={account.id} sites={editableSites} />
+              <NewSupplyListForm
+                accountId={account.id}
+                sites={editableSites}
+                label={TYPED_TEXT_EXCLUSION_LABEL}
+              />
             ) : null}
           </CardContent>
         </Card>

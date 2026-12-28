@@ -8,6 +8,8 @@
  * storefront. Nothing here creates an order row, changes a price or reaches
  * a store, and a test fails if that changes.
  */
+import type { Prisma } from "@prisma/client";
+
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 
@@ -52,7 +54,7 @@ const DRAFT_SELECT = {
   decidedAt: true,
   createdAt: true,
   updatedAt: true,
-  site: { select: { name: true } },
+  site: { select: { name: true, active: true } },
   supplyList: { select: { name: true } },
   account: { select: { name: true, status: true, store: { select: { name: true } } } },
   createdBy: { select: { name: true } },
@@ -60,6 +62,21 @@ const DRAFT_SELECT = {
 } as const;
 
 const SUBMITTED_MEANWHILE = "This draft was submitted while you were changing it.";
+
+/**
+ * Takes the draft's own row for the length of a transaction, and only while
+ * the draft is open. A submission claims the same row first, so a line
+ * change and a submission can never interleave: whichever comes second
+ * waits, and a change that waited finds the draft submitted and is refused.
+ * The reviewer is therefore shown exactly the lines that were submitted.
+ */
+async function holdOpenDraft(tx: Prisma.TransactionClient, draftId: string): Promise<void> {
+  const { count } = await tx.reorderDraft.updateMany({
+    where: { id: draftId, status: { in: [...EDITABLE_STATUSES] } },
+    data: { updatedAt: new Date() },
+  });
+  if (count === 0) throw new ClinicValidationError(SUBMITTED_MEANWHILE);
+}
 
 /** The draft with its account, refused unless the actor sees its site. */
 async function loadDraft(actor: ClinicActor, draftId: string) {
@@ -307,13 +324,13 @@ export async function updateDraftLine(
     );
   }
   if (requestedQty !== line.requestedQty || cabinetCountEntered !== line.cabinetCountEntered) {
-    // Conditional on the draft still being open: a change racing a
-    // submission loses, so a reviewer never sees a line move under them.
-    const { count } = await prisma.reorderDraftLine.updateMany({
-      where: { id: line.id, draft: { status: { in: [...EDITABLE_STATUSES] } } },
-      data: { requestedQty, cabinetCountEntered },
+    await prisma.$transaction(async (tx) => {
+      await holdOpenDraft(tx, draft.id);
+      await tx.reorderDraftLine.updateMany({
+        where: { id: line.id, reorderDraftId: draft.id },
+        data: { requestedQty, cabinetCountEntered },
+      });
     });
-    if (count === 0) throw new ClinicValidationError(SUBMITTED_MEANWHILE);
     await writeAudit({
       actorUserId: actor.userId,
       action: "clinic.draft.line_updated",
@@ -340,10 +357,10 @@ export async function removeDraftLine(
   input: { lineId: string },
 ): Promise<{ draftId: string }> {
   const { line, draft } = await loadEditableDraftLine(actor, input.lineId);
-  const { count } = await prisma.reorderDraftLine.deleteMany({
-    where: { id: line.id, draft: { status: { in: [...EDITABLE_STATUSES] } } },
+  await prisma.$transaction(async (tx) => {
+    await holdOpenDraft(tx, draft.id);
+    await tx.reorderDraftLine.deleteMany({ where: { id: line.id, reorderDraftId: draft.id } });
   });
-  if (count === 0) throw new ClinicValidationError(SUBMITTED_MEANWHILE);
   await writeAudit({
     actorUserId: actor.userId,
     action: "clinic.draft.line_removed",
@@ -425,40 +442,13 @@ export async function submitDraft(
   if (draft.account.status !== "active") {
     throw new ClinicValidationError("This clinic account is not active.");
   }
-  const lines = await prisma.reorderDraftLine.findMany({
-    where: { reorderDraftId: draft.id },
-    select: {
-      id: true,
-      sku: true,
-      productName: true,
-      requestedQty: true,
-      unitPriceAtDraft: true,
-      variant: { select: { price: true, product: { select: { deletedAt: true } } } },
-    },
-  });
-  const problems = submitProblems(
-    lines.map((line) => ({
-      sku: line.sku,
-      productName: line.productName,
-      requestedQty: line.requestedQty,
-      available: line.variant != null && line.variant.product.deletedAt == null,
-    })),
-  );
-  if (problems.length > 0) throw new ClinicValidationError(problems.join(" "));
-
-  const priced = lines.map((line) => ({
-    id: line.id,
-    requestedQty: line.requestedQty,
-    // submitProblems has just refused a line without a live variant.
-    unitPrice: Number(line.variant!.price),
-    changed: Number(line.variant!.price) !== Number(line.unitPriceAtDraft),
-  }));
-  const total = draftTotal(priced);
-  const units = priced.reduce((sum, line) => sum + line.requestedQty, 0);
+  if (!draft.site.active) throw new ClinicValidationError("That site is not active.");
   const now = new Date();
 
-  const approvalId = await prisma.$transaction(async (tx) => {
-    // Claim the draft first: of two presses, one finds nothing to claim.
+  const { approvalId, lines, units, total } = await prisma.$transaction(async (tx) => {
+    // Claim the draft first: of two presses, one finds nothing to claim,
+    // and a line change in flight has either landed before this or is
+    // refused after it. Everything below reads the lines as submitted.
     const { count } = await tx.reorderDraft.updateMany({
       where: { id: draft.id, status: draft.status },
       data: { status: "submitted", submittedById: actor.userId, submittedAt: now },
@@ -466,10 +456,40 @@ export async function submitDraft(
     if (count === 0) {
       throw new ClinicValidationError("This draft has already been submitted or changed.");
     }
+    const rows = await tx.reorderDraftLine.findMany({
+      where: { reorderDraftId: draft.id },
+      select: {
+        id: true,
+        sku: true,
+        productName: true,
+        requestedQty: true,
+        unitPriceAtDraft: true,
+        variant: { select: { price: true, product: { select: { deletedAt: true } } } },
+      },
+    });
+    const problems = submitProblems(
+      rows.map((line) => ({
+        sku: line.sku,
+        productName: line.productName,
+        requestedQty: line.requestedQty,
+        available: line.variant != null && line.variant.product.deletedAt == null,
+      })),
+    );
+    // Thrown inside the transaction, so the claim is undone with it.
+    if (problems.length > 0) throw new ClinicValidationError(problems.join(" "));
+
+    const priced = rows.map((line) => ({
+      id: line.id,
+      requestedQty: line.requestedQty,
+      // submitProblems has just refused a line without a live variant.
+      unitPrice: Number(line.variant!.price),
+      changed: Number(line.variant!.price) !== Number(line.unitPriceAtDraft),
+    }));
+    const unitCount = priced.reduce((sum, line) => sum + line.requestedQty, 0);
     for (const line of priced) {
       if (!line.changed) continue;
-      await tx.reorderDraftLine.update({
-        where: { id: line.id },
+      await tx.reorderDraftLine.updateMany({
+        where: { id: line.id, reorderDraftId: draft.id },
         data: { unitPriceAtDraft: line.unitPrice, priceSource: "list_unverified" },
       });
     }
@@ -480,7 +500,7 @@ export async function submitDraft(
         relatedEntityId: draft.id,
         requestedById: actor.userId,
         status: "pending",
-        requestSummary: `${DRAFT_KIND_LABELS[draft.kind]} draft from ${draft.account.name}, ${draft.site.name}: ${lines.length} line${lines.length === 1 ? "" : "s"}, ${units} unit${units === 1 ? "" : "s"}, at list prices that are not verified account prices. Approving records that the draft has been reviewed. It places no order and changes nothing in a store.`,
+        requestSummary: `${DRAFT_KIND_LABELS[draft.kind]} draft from ${draft.account.name}, ${draft.site.name}: ${rows.length} line${rows.length === 1 ? "" : "s"}, ${unitCount} unit${unitCount === 1 ? "" : "s"}, at list prices that are not verified account prices. Approving records that the draft has been reviewed. It places no order and changes nothing in a store.`,
       },
       select: { id: true },
     });
@@ -488,7 +508,12 @@ export async function submitDraft(
       where: { id: draft.id },
       data: { approvalId: approval.id, returnReason: null, decidedById: null, decidedAt: null },
     });
-    return approval.id;
+    return {
+      approvalId: approval.id,
+      lines: rows.length,
+      units: unitCount,
+      total: draftTotal(priced),
+    };
   });
 
   await writeAudit({
@@ -500,7 +525,7 @@ export async function submitDraft(
     afterData: {
       status: "submitted",
       approvalId,
-      lines: lines.length,
+      lines,
       units,
       total,
       onBehalf: actsOnBehalf(actor, draft.clinicAccountId),

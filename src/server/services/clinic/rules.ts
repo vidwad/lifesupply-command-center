@@ -21,6 +21,9 @@ export const SEARCH_RESULTS = 12;
 export const NOTES_EXCLUSION_LABEL =
   "Delivery and ordering notes only. Do not enter patient information.";
 
+/** Shown beside every other field a person types words into. */
+export const TYPED_TEXT_EXCLUSION_LABEL = "Do not enter patient information.";
+
 export type PriceSource = "list_unverified" | "term";
 
 export const PRICE_SOURCE_LABELS: Record<PriceSource, string> = {

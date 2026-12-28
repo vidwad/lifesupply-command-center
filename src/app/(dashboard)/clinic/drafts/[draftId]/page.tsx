@@ -16,6 +16,7 @@ import {
   DRAFT_STATUS_LABELS,
   MAX_NOTES_CHARS,
   NOTES_EXCLUSION_LABEL,
+  TYPED_TEXT_EXCLUSION_LABEL,
   priceSourceLabel,
   type DraftStatus,
 } from "@/server/services/clinic/rules";
@@ -242,8 +243,16 @@ export default async function ClinicDraftPage({ params }: Props): Promise<React.
                   />
                 </>
               ) : null}
-              {draft.canReview ? <ReviewDraftForm draftId={draft.id} /> : null}
-              {draft.canWithdraw ? <WithdrawDraftForm draftId={draft.id} /> : null}
+              {draft.canReview && draft.approvalId ? (
+                <ReviewDraftForm
+                  draftId={draft.id}
+                  approvalId={draft.approvalId}
+                  label={TYPED_TEXT_EXCLUSION_LABEL}
+                />
+              ) : null}
+              {draft.canWithdraw && draft.approvalId ? (
+                <WithdrawDraftForm draftId={draft.id} approvalId={draft.approvalId} />
+              ) : null}
               {draft.status === "submitted" && !draft.canReview && !draft.canWithdraw ? (
                 <p className="text-muted-foreground">
                   Nothing for you to do here until it is reviewed.

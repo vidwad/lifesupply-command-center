@@ -45,6 +45,19 @@ describe("synthetic clinic seed: where it may write", () => {
     expect(refusal(env({ nodeEnv: "production" }))).toContain("production");
   });
 
+  it("refuses a hosted database even when it is named and nothing says production", () => {
+    for (const host of ["dpg-abc-a.oregon-postgres.render.com", "db.xyz.supabase.co"]) {
+      const named = { databaseUrl: `postgresql://u:p@${host}:5432/db`, allowedHost: host };
+      expect(refusal(env(named))).toContain("hosted");
+    }
+  });
+
+  it("never takes over a user who is not a demonstration user", () => {
+    const source = readFileSync(join(__dirname, "seed-synthetic-clinic.ts"), "utf8");
+    expect(source).toContain("held.role.name === DEMO_ROLE");
+    expect(source).toContain("is not a demonstration user");
+  });
+
   it("refuses a missing or unreadable database address", () => {
     expect(refusal(env({ databaseUrl: undefined }))).toContain("DATABASE_URL");
     expect(refusal(env({ databaseUrl: "not a url" }))).toContain("DATABASE_URL");

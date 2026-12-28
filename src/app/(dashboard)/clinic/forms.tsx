@@ -45,9 +45,11 @@ const Spinner = ({ on, children }: { on: boolean; children: React.ReactNode }) =
 export function NewSupplyListForm({
   accountId,
   sites,
+  label,
 }: {
   accountId: string;
   sites: { id: string; name: string }[];
+  label: string;
 }): React.JSX.Element {
   const [state, action, pending] = useActionState(createSupplyListAction, undefined);
   return (
@@ -75,6 +77,7 @@ export function NewSupplyListForm({
           Start a supply list
         </Button>
       </div>
+      <p className="text-xs text-muted-foreground">{label}</p>
       <Feedback state={state} />
     </form>
   );
@@ -325,15 +328,24 @@ export function SubmitDraftForm({
   );
 }
 
-export function ReviewDraftForm({ draftId }: { draftId: string }): React.JSX.Element {
+export function ReviewDraftForm({
+  draftId,
+  approvalId,
+  label,
+}: {
+  draftId: string;
+  approvalId: string;
+  label: string;
+}): React.JSX.Element {
   const [state, action, pending] = useActionState(decideDraftAction, undefined);
   return (
     <form action={action} className="space-y-3">
       <input type="hidden" name="draftId" value={draftId} />
+      <input type="hidden" name="approvalId" value={approvalId} />
       <label className="flex flex-col gap-1 text-sm">
         <span className="font-medium">Review note</span>
         <span className="text-xs text-muted-foreground">
-          Needed when returning the draft: say what should change. The clinic sees it.
+          Needed when returning the draft: say what should change. The clinic sees it. {label}
         </span>
         <textarea
           name="decisionNotes"
@@ -359,11 +371,18 @@ export function ReviewDraftForm({ draftId }: { draftId: string }): React.JSX.Ele
   );
 }
 
-export function WithdrawDraftForm({ draftId }: { draftId: string }): React.JSX.Element {
+export function WithdrawDraftForm({
+  draftId,
+  approvalId,
+}: {
+  draftId: string;
+  approvalId: string;
+}): React.JSX.Element {
   const [state, action, pending] = useActionState(decideDraftAction, undefined);
   return (
     <form action={action} className="space-y-2">
       <input type="hidden" name="draftId" value={draftId} />
+      <input type="hidden" name="approvalId" value={approvalId} />
       <Button type="submit" name="intent" value="withdraw" variant="outline" disabled={pending}>
         <Spinner on={pending}>
           <Undo2 />

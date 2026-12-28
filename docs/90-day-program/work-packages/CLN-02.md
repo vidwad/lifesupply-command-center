@@ -37,15 +37,16 @@ CLN-01 §2 steps 4 to 7. Steps 1 to 3 (approving an account, adding people and s
 
 1. **No route to a store.** No file in the module imports an integration, a model client, a mail service, a background function or a feature flag, and none reads or writes an order, a shipment or a customer row. A test reads every file and fails if that changes. A second test runs the whole journey and lists every table touched.
 2. **Tenancy by rows.** `clinic.access` is the door. Inside, a member sees only their account, and a buyer only their assigned sites; a record of another account answers exactly as one that does not exist (the pages return "not found"). Staff see every account with `clinic.view` and may change one only with `clinic.manage_accounts`; such a change is marked `onBehalf` in the audit log.
-3. **Two people.** The submitter of a draft cannot decide it, whatever permissions they hold. The check is in the approvals service, so it holds on the Approvals page as well as on the draft's page.
+3. **Two people.** The submitter of a draft cannot decide it, whatever permissions they hold. The check is in the approvals service, so it holds on the Approvals page as well as on the draft's page. Deciding needs `clinic.view` as well as `clinic.approve_drafts`. A decision made from the draft's page carries the submission the page showed: if the draft was taken back and submitted again since, the decision is refused and the reviewer is told to reload.
 4. **The catalogue of the account's own store only.** A listing from another store, or a retired one, cannot be added. A draft line whose listing has since left the catalogue stops submission and is named.
 5. **Prices are labelled.** Every line reads "List price, account price not verified" (D-3 default). The total is described as an estimate at list prices, not a quoted or agreed price.
-6. **One free-text field, labelled.** A draft has one notes field, with "Delivery and ordering notes only. Do not enter patient information." beside it. Lines have none; the pack wording is copied. The audit log records that notes changed and their length, not their words. The reviewer's return reason is the only other typed text.
+6. **Typed text is labelled and kept out of the audit log.** A draft has one notes field, with "Delivery and ordering notes only. Do not enter patient information." beside it. Lines have none; the pack wording is copied. The two other places a person types words, a list's name and the reviewer's note, carry "Do not enter patient information." The audit log records the length of each, never the words.
 7. **No field about the people a clinic looks after.** A test reads the module, the clinic models and the migration for a list of such words and fails on any of them, apart from the one sentence above.
-8. **Edits lose to a submission.** Line, note and cancel writes are conditional on the draft still being open, so a change racing a submission is refused and a reviewer never sees a line move.
-9. **Approvals are not a way round the tenancy.** A clinic draft's approval names an account and a site, so the Approvals list and page show it only to staff with `clinic.view` and to the person who asked for it.
-10. **Internal only.** `clinic` is in the list of route families the public website host refuses.
-11. **Every change is audited:** list created, line added, changed, removed; draft created, line changed or removed, notes changed, submitted, cancelled, approved, returned, taken back.
+8. **A submission and a change cannot interleave.** A submission claims the draft's row first and then reads, checks, prices and summarises its lines inside the same transaction; a line change takes the same row before it writes. Whichever comes second waits, and a change that waited is refused. The approval's summary and the audit row therefore describe the lines as submitted. A failed check undoes the claim.
+9. **An approval and its draft are settled together or not at all.** Approving, returning and taking back each write the approval (only while pending) and the draft (only while it waits for that approval) in one transaction. A decision racing a withdrawal leaves one winner and tells the other it was refused.
+10. **Approvals are not a way round the tenancy.** A clinic draft's approval names an account and a site, so the Approvals list, its counts, the approval page and its title, and the assistant's list of pending approvals show it only to staff with `clinic.view` and to the person who asked for it.
+11. **Internal only.** `clinic` is in the list of route families the public website host refuses.
+12. **Every change is audited:** list created, line added, changed, removed; draft created, line changed or removed, notes changed, submitted, cancelled, approved, returned, taken back.
 
 ### Differences from the CLN-01 contract
 
@@ -78,6 +79,30 @@ CLN-01 §2 steps 4 to 7. Steps 1 to 3 (approving an account, adding people and s
 
 - **Checks, December 28, 2026:** `pnpm typecheck`, `lint`, `format:check`, `test`, `build` all pass locally (the test count is on the pull request).
 - **Served-build walk, local database, December 28, 2026:** the synthetic account was seeded (`pnpm clinic:seed-synthetic --apply`), then three people were signed in. Buyer at 390 px: home, account, list and draft at status 200 with no horizontal overflow; the People card and the second site were not shown; a draft was started, a quantity and a shelf count saved, a note saved; no submit button, and the page said the account admin submits. Clinic admin at 1440 px: made a list at the second site, searched the catalogue, submitted the buyer's draft, saw no review form and could take the submission back. The buyer opening the second site's list got 404. Staff: returned the draft with a reason, which the admin saw; after resubmission, approved it; the page then read "Approved" and "a reviewed request, not an order". The buyer saw no clinic draft on the Approvals page.
+
+## Review record
+
+Independent release review of the first commit, December 28, 2026: GO to merge on production-safety grounds (additive migration, existing Approvals behaviour unchanged, no route to a store), with defects in the two-person review to fix before any permission is granted. All were fixed before merge:
+
+| Finding | Fix |
+| --- | --- |
+| The draft page approved whatever was current, not what the reviewer saw | The form carries the approval id it showed; a different current one is refused |
+| Submission summarised lines read before the draft was claimed (witnessed 25 of 25 against Postgres) | Control 8 |
+| Approve and withdraw could both succeed and leave the two rows disagreeing (25 of 25) | Control 9 |
+| Eleven guards whose removal no test noticed, and source guards that were a list of forbidden words | A test per guard; an import allow-list for the module |
+| A list's name and the reviewer's reason reached the audit log, unlabelled | Control 6 |
+| Counts, the page title and the assistant listed other accounts' clinic approvals | Control 10 |
+| `clinic.approve_drafts` alone could decide | Control 3 |
+| The seed accepted any named remote host and could reset an existing user's password | It refuses hosted databases and any existing user who is not a demonstration user |
+| Submitting for an inactive site; raw error text returned to the browser | Refused; only refusals written for the person are shown |
+
+After the fixes, 25 concurrent submit-and-change pairs and 25 concurrent approve-and-withdraw pairs were run against a throwaway Postgres database: no summary disagreed with its lines, no empty draft was submitted, and no pair ended with the approval and the draft disagreeing or with both callers told they had succeeded. The fixes themselves were not re-reviewed.
+
+Recorded, not fixed:
+
+- **A variant the store stops returning is deleted by the product sync**, which detaches list and draft lines for good: they read "No longer in the catalogue" even if the variant returns. A person adds the product again. A match by SKU within the store is a possible later repair.
+- **There is no switch for the module.** It is closed by permissions, and a signed-in person's permissions are refreshed only when their session is (up to 24 hours), so taking a staff grant away is not immediate. Membership rows are read on every request.
+- **A buyer's counts on the first page cover the whole account**, not only their sites. They name no site.
 
 ## What could not be verified
 
