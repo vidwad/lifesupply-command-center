@@ -3151,6 +3151,8 @@ model SupplierPriceSendLog {
 
   @@index([supplierPriceUpdateId, status, createdAt])
   @@index([supplierPriceUpdateItemId])
+  // Serves the progress page's "latest activity" read without a sort.
+  @@index([supplierPriceUpdateId, createdAt])
   @@map("supplier_price_send_logs")
 }
 
@@ -3192,6 +3194,8 @@ model SupplierListingArchiveLog {
 
   @@index([supplierPriceUpdateId, status, createdAt])
   @@index([supplierPriceUpdateItemId])
+  // Serves the progress page's "latest activity" read without a sort.
+  @@index([supplierPriceUpdateId, createdAt])
   @@map("supplier_listing_archive_logs")
 }
 
@@ -3228,6 +3232,8 @@ model SupplierProductCreateLog {
 
   @@index([supplierPriceUpdateId, status, createdAt])
   @@index([supplierPriceUpdateItemId])
+  // Serves the progress page's "latest activity" read without a sort.
+  @@index([supplierPriceUpdateId, createdAt])
   @@map("supplier_product_create_logs")
 }
 

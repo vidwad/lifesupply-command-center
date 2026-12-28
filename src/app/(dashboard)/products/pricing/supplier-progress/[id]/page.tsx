@@ -86,7 +86,8 @@ function PartCard({
 }: {
   title: string;
   doneLabel: string;
-  undoneLabel: string;
+  /** Left out for a part that has no way back. */
+  undoneLabel?: string;
   part: PartCounts;
   active: boolean;
   href: string;
@@ -127,11 +128,11 @@ function PartCard({
         {children}
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
           <Figure label={doneLabel} value={part.done} />
-          <Figure label="Waiting" value={part.waiting} />
+          <Figure label="Not yet tried" value={part.waiting - part.failed} />
           <Figure label="Skipped" value={part.skipped} />
           <Figure label="Refused" value={part.refused} tone="bad" />
-          <Figure label="Failed" value={part.failed} tone="bad" />
-          <Figure label={undoneLabel} value={part.undone} />
+          <Figure label="Failed, to be retried" value={part.failed} tone="bad" />
+          {undoneLabel ? <Figure label={undoneLabel} value={part.undone} /> : null}
         </div>
       </CardContent>
     </Card>
@@ -291,20 +292,23 @@ export default async function SupplierUpdateProgressPage({
           <Figure label="Adjusted upward" value={progress.prices.raised} />
           <Figure label="Adjusted downward" value={progress.prices.lowered} />
           <Figure label="Sent, price the same" value={progress.prices.same} />
-          <Figure label="No change needed" value={progress.prices.noChangeNeeded} />
+          <Figure
+            label="No change needed"
+            value={progress.prices.noChangeNeeded + progress.prices.alreadyAtPrice}
+          />
         </div>
         <p className="text-xs text-muted-foreground">
           Upward and downward compare the price sent with the regular price reviewed. Still waiting:{" "}
           {formatNumber(progress.prices.toRaise)} to go up and{" "}
           {formatNumber(progress.prices.toLower)} to go down. No change needed counts listings
-          already at the right price, which are never sent.
+          already at the right price, at review or when the send read them; no price is written for
+          those.
         </p>
       </PartCard>
 
       <PartCard
         title="New products"
         doneLabel="Added"
-        undoneLabel="Put back"
         part={progress.newProducts}
         active={activity.active.newProducts}
         href={`${BASE}/supplier-new-products/${id}`}
@@ -390,12 +394,22 @@ export default async function SupplierUpdateProgressPage({
         </CardHeader>
         <CardContent className="space-y-4">
           {canVerify ? (
-            <VerifyForm updateId={id} sampleSize={VERIFY_SAMPLE_SIZE} disabled={reached === 0} />
+            <VerifyForm
+              updateId={id}
+              sampleSize={VERIFY_SAMPLE_SIZE}
+              disabled={reached === 0 || activity.run != null || activity.batchHeld}
+            />
           ) : (
             <p className="text-sm text-muted-foreground">
               Running the check needs the permission to run pricing checks.
             </p>
           )}
+          {activity.run != null || activity.batchHeld ? (
+            <p className="text-sm text-muted-foreground">
+              Prices are being sent right now. The check shares the store&apos;s request limit, so
+              it waits until the send has finished or been stopped.
+            </p>
+          ) : null}
           {reached === 0 ? (
             <p className="text-sm text-muted-foreground">
               Nothing from this update has reached the store yet, so there is nothing to check.

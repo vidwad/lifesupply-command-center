@@ -42,6 +42,8 @@ export type SampledLine = {
   sku: string;
   name: string;
   price: PriceLine;
+  /** For a line left alone: true when it needed no change, false when the send skipped it. */
+  neededNoChange: boolean;
   copy: CatalogueCopy | null;
   /** The store's ids the catalogue holds for the listing. */
   productSourceId: string | null;
@@ -194,6 +196,7 @@ export async function verifyLine(
         })
       : checkPriceLeft({
           line: line.price,
+          expectReviewedPrice: line.neededNoChange,
           hasStandingSend: line.sent != null,
           copy: line.copy,
           live,
@@ -203,7 +206,9 @@ export async function verifyLine(
 
 /**
  * The whole sample, a few reads at a time, in the order given. Lines not
- * reached before the deadline are left out, and the caller says so.
+ * reached before the deadline are left out, and the caller says so. The
+ * first time the store asks for fewer requests (429) no further line is
+ * started: a check must not crowd out a price send using the same store.
  */
 export async function verifyLines(args: {
   lines: readonly SampledLine[];
@@ -211,18 +216,31 @@ export async function verifyLines(args: {
   reader: StoreReader;
   deadline: number;
   now?: () => number;
-}): Promise<LineResult[]> {
+}): Promise<{ results: LineResult[]; rateLimited: boolean }> {
   const now = args.now ?? Date.now;
   const results: (LineResult | undefined)[] = new Array(args.lines.length);
   let next = 0;
+  let rateLimited = false;
+  const reader: StoreReader = {
+    product: async (productId) => {
+      const read = await args.reader.product(productId);
+      if (!read.ok && read.status === 429) rateLimited = true;
+      return read;
+    },
+    variant: async (productId, variantId) => {
+      const read = await args.reader.variant(productId, variantId);
+      if (!read.ok && read.status === 429) rateLimited = true;
+      return read;
+    },
+  };
   const worker = async () => {
     for (;;) {
       const index = next;
       next += 1;
-      if (index >= args.lines.length || now() >= args.deadline) return;
+      if (index >= args.lines.length || rateLimited || now() >= args.deadline) return;
       const line = args.lines[index]!;
       try {
-        results[index] = await verifyLine(line, args.settings, args.reader);
+        results[index] = await verifyLine(line, args.settings, reader);
       } catch (error) {
         results[index] = unreadable(
           line,
@@ -232,5 +250,8 @@ export async function verifyLines(args: {
     }
   };
   await Promise.all(Array.from({ length: VERIFY_CONCURRENCY }, worker));
-  return results.filter((result): result is LineResult => result != null);
+  return {
+    results: results.filter((result): result is LineResult => result != null),
+    rateLimited,
+  };
 }

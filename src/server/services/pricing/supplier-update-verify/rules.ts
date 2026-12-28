@@ -227,31 +227,40 @@ export function checkPriceSent(args: {
   return [...checks, ...contentChecks(copy, live)];
 }
 
-/** A line the update left alone: on sale, or already at the right price. */
+/**
+ * A line the update left alone. One already at the right price must still
+ * show the price reviewed. One the send skipped (on sale, or the store's
+ * price had moved since the review) is held only to "no price was sent":
+ * its price in the store is expected to differ from the one reviewed, or to
+ * have a sale that may since have ended, so neither is checked.
+ */
 export function checkPriceLeft(args: {
   line: PriceLine;
+  /** True for a listing that needed no change; false for one the send skipped. */
+  expectReviewedPrice: boolean;
   /** Whether any attempt of this update set a price on it that still stands. */
   hasStandingSend: boolean;
   copy: CatalogueCopy | null;
   live: LiveState;
 }): Check[] {
-  const { line, hasStandingSend, copy, live } = args;
-  return [
+  const { line, expectReviewedPrice, hasStandingSend, copy, live } = args;
+  const checks: Check[] = [
     {
       label: "This update sent no price for it",
       ok: !hasStandingSend,
       expected: "no price sent",
       found: hasStandingSend ? "a price was sent" : "no price sent",
     },
-    {
+  ];
+  if (expectReviewedPrice) {
+    checks.push({
       label: "The store still shows the regular price that was reviewed",
       ok: sameMoney(live.price, line.currentRegularPrice),
       expected: money(line.currentRegularPrice),
       found: money(live.price),
-    },
-    skuCheck(line.matchedSku, live),
-    ...contentChecks(copy, live),
-  ];
+    });
+  }
+  return [...checks, skuCheck(line.matchedSku, live), ...contentChecks(copy, live)];
 }
 
 /** A product the update created, against what the request asked for. */

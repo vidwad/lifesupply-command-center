@@ -12,6 +12,9 @@ import { Prisma } from "@prisma/client";
 
 import { prisma } from "@/server/db/client";
 
+import { runIsLive } from "../supplier-price-send/run-state";
+import { VERIFY_STALE_MS } from "../supplier-update-verify/rules";
+
 /** A log newer than this means a batch is, or has just been, at work. */
 export const RECENT_ACTIVITY_MS = 90_000;
 
@@ -23,6 +26,8 @@ export type GroupedLines = {
   /** Lines whose proposed price is above, or below, the price reviewed. */
   up: number;
   down: number;
+  /** Lines marked sent that the store already showed at the price: never written. */
+  already: number;
 };
 
 export type PartCounts = {
@@ -44,6 +49,8 @@ export type UpdateProgress = {
     raised: number;
     lowered: number;
     same: number;
+    /** Marked sent without a write: the store already showed the price. */
+    alreadyAtPrice: number;
     /** Among the prices still waiting: how many will go up, and down. */
     toRaise: number;
     toLower: number;
@@ -76,6 +83,7 @@ export function buildProgress(rows: readonly GroupedLines[]): UpdateProgress {
       raised: 0,
       lowered: 0,
       same: 0,
+      alreadyAtPrice: 0,
       toRaise: 0,
       toLower: 0,
       noChangeNeeded: 0,
@@ -129,7 +137,8 @@ export function buildProgress(rows: readonly GroupedLines[]): UpdateProgress {
       if (row.sendStatus === "sent") {
         progress.prices.raised += row.up;
         progress.prices.lowered += row.down;
-        progress.prices.same += row.n - row.up - row.down;
+        progress.prices.alreadyAtPrice += row.already;
+        progress.prices.same += row.n - row.up - row.down - row.already;
       } else if (
         row.sendStatus == null ||
         row.sendStatus === "queued" ||
@@ -216,12 +225,16 @@ export async function getSupplierUpdateProgress(
       n: bigint;
       up: bigint;
       down: bigint;
+      already: bigint;
     }[]
   >(Prisma.sql`
     SELECT "kind"::text AS kind, "status"::text AS status, "sendStatus"::text AS "sendStatus",
            count(*) AS n,
-           count(*) FILTER (WHERE "proposedPrice" > "currentRegularPrice") AS up,
-           count(*) FILTER (WHERE "proposedPrice" < "currentRegularPrice") AS down
+           count(*) FILTER (WHERE "sendNote" IS DISTINCT FROM 'already_at_price'
+                              AND "proposedPrice" > "currentRegularPrice") AS up,
+           count(*) FILTER (WHERE "sendNote" IS DISTINCT FROM 'already_at_price'
+                              AND "proposedPrice" < "currentRegularPrice") AS down,
+           count(*) FILTER (WHERE "sendNote" = 'already_at_price') AS already
     FROM "supplier_price_update_items"
     WHERE "supplierPriceUpdateId" = ${updateId}
     GROUP BY 1, 2, 3`);
@@ -233,10 +246,12 @@ export async function getSupplierUpdateProgress(
       n: Number(row.n),
       up: Number(row.up),
       down: Number(row.down),
+      already: Number(row.already),
     })),
   );
 
-  const run = await prisma.supplierPriceSendRun.findFirst({
+  // A run that died with its worker is not running, whatever its row says.
+  const latestRun = await prisma.supplierPriceSendRun.findFirst({
     where: { supplierPriceUpdateId: updateId, status: { in: ["queued", "running"] } },
     orderBy: { startedAt: "desc" },
     select: {
@@ -251,6 +266,7 @@ export async function getSupplierUpdateProgress(
       message: true,
     },
   });
+  const run = latestRun && runIsLive(latestRun, now) ? latestRun : null;
 
   const latestOf = { orderBy: { createdAt: "desc" as const }, take: 6 };
   const priceLogs = await prisma.supplierPriceSendLog.findMany({
@@ -353,25 +369,45 @@ export async function listRecentApprovedUpdates(
   }));
 }
 
-/** The checks run on an update, newest first; the newest carries its lines. */
-export async function listSupplierUpdateVerifications(updateId: string) {
-  return prisma.supplierUpdateVerification.findMany({
+const VERIFICATION_SUMMARY = {
+  id: true,
+  status: true,
+  sampleSize: true,
+  checked: true,
+  passed: true,
+  failed: true,
+  unreadable: true,
+  message: true,
+  startedAt: true,
+  finishedAt: true,
+  startedBy: { select: { name: true, email: true } },
+} as const;
+
+/**
+ * The checks run on an update, newest first. Only the newest is read with
+ * its lines. A check marked running for longer than a request can last
+ * died with its request, and is reported as not finished.
+ */
+export async function listSupplierUpdateVerifications(updateId: string, now: Date = new Date()) {
+  const summaries = await prisma.supplierUpdateVerification.findMany({
     where: { supplierPriceUpdateId: updateId },
     orderBy: { startedAt: "desc" },
     take: 5,
-    select: {
-      id: true,
-      status: true,
-      sampleSize: true,
-      checked: true,
-      passed: true,
-      failed: true,
-      unreadable: true,
-      message: true,
-      startedAt: true,
-      finishedAt: true,
-      results: true,
-      startedBy: { select: { name: true, email: true } },
-    },
+    select: VERIFICATION_SUMMARY,
   });
+  const newest = summaries[0];
+  const lines = newest
+    ? await prisma.supplierUpdateVerification.findUnique({
+        where: { id: newest.id },
+        select: { results: true },
+      })
+    : null;
+  return summaries.map((check, index) => ({
+    ...check,
+    status:
+      check.status === "running" && now.getTime() - check.startedAt.getTime() > VERIFY_STALE_MS
+        ? "did not finish"
+        : check.status,
+    results: index === 0 ? (lines?.results ?? null) : null,
+  }));
 }

@@ -5,6 +5,11 @@
 -- "supplier_update_verifications" holds one row per check: how many sampled
 -- lines passed, failed or could not be read, and each line's checks. A new,
 -- empty table: nothing existing is rewritten.
+--
+-- Three indexes on the logs of prices sent, listings hidden and products
+-- created, on (update, time), serve the progress page's "latest activity"
+-- read without sorting an update's whole log. The price log is small and the
+-- other two are empty where this runs: no store write switch has been on.
 
 -- CreateTable
 CREATE TABLE "supplier_update_verifications" (
@@ -35,3 +40,12 @@ ALTER TABLE "supplier_update_verifications" ADD CONSTRAINT "supplier_update_veri
 -- AddForeignKey
 ALTER TABLE "supplier_update_verifications" ADD CONSTRAINT "supplier_update_verifications_startedById_fkey" FOREIGN KEY ("startedById") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
+
+-- CreateIndex
+CREATE INDEX "supplier_price_send_logs_supplierPriceUpdateId_createdAt_idx" ON "supplier_price_send_logs"("supplierPriceUpdateId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "supplier_listing_archive_logs_supplierPriceUpdateId_created_idx" ON "supplier_listing_archive_logs"("supplierPriceUpdateId", "createdAt");
+
+-- CreateIndex
+CREATE INDEX "supplier_product_create_logs_supplierPriceUpdateId_createdA_idx" ON "supplier_product_create_logs"("supplierPriceUpdateId", "createdAt");

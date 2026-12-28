@@ -231,6 +231,7 @@ describe("a price that was left alone", () => {
   it("passes when no price was sent and the store shows the price reviewed", () => {
     const checks = checkPriceLeft({
       line: priceLine,
+      expectReviewedPrice: true,
       hasStandingSend: false,
       copy,
       live: live({ price: 150, salePrice: 120 }),
@@ -243,6 +244,7 @@ describe("a price that was left alone", () => {
       failed(
         checkPriceLeft({
           line: priceLine,
+          expectReviewedPrice: true,
           hasStandingSend: true,
           copy,
           live: live({ price: 150 }),
@@ -253,12 +255,53 @@ describe("a price that was left alone", () => {
       failed(
         checkPriceLeft({
           line: priceLine,
+          expectReviewedPrice: true,
           hasStandingSend: false,
           copy,
           live: live({ price: 160 }),
         }),
       ),
     ).toEqual(["The store still shows the regular price that was reviewed"]);
+  });
+});
+
+describe("a price the send skipped", () => {
+  it("is not held to the price reviewed: the store's price had moved, or a sale may have ended", () => {
+    // Skipped because the store's price changed since the review.
+    const moved = checkPriceLeft({
+      line: priceLine,
+      expectReviewedPrice: false,
+      hasStandingSend: false,
+      copy,
+      live: live({ price: 172.5 }),
+    });
+    expect(outcomeOf(moved)).toBe("passed");
+    expect(moved.map((check) => check.label)).not.toContain(
+      "The store still shows the regular price that was reviewed",
+    );
+    // Skipped on sale, and the sale has ended since.
+    const saleOver = checkPriceLeft({
+      line: priceLine,
+      expectReviewedPrice: false,
+      hasStandingSend: false,
+      copy,
+      live: live({ price: 150, salePrice: null }),
+    });
+    expect(outcomeOf(saleOver)).toBe("passed");
+  });
+
+  it("still fails when a price of this update stands on it", () => {
+    expect(
+      failed(
+        checkPriceLeft({
+          line: priceLine,
+          expectReviewedPrice: false,
+          hasStandingSend: true,
+          copy,
+          live: live({ price: 160 }),
+        }),
+      ),
+    ).toEqual(["This update sent no price for it"]);
   });
 });
 
@@ -378,6 +421,7 @@ const sampled = (overrides: Partial<SampledLine> = {}): SampledLine => ({
   sku: "ABC-1",
   name: "Folding Walker",
   price: priceLine,
+  neededNoChange: true,
   copy,
   productSourceId: "501",
   variantSourceId: "9001",
@@ -525,7 +569,7 @@ describe("checking a line against the store", () => {
   it("works a whole sample, stops at the deadline, and survives a reader that throws", async () => {
     const store = fakeStore({ "501": storeProduct() });
     const lines = Array.from({ length: 30 }, (_, i) => sampled({ itemId: `i${i}` }));
-    const all = await verifyLines({
+    const { results: all } = await verifyLines({
       lines,
       settings,
       reader: store,
@@ -535,7 +579,7 @@ describe("checking a line against the store", () => {
     expect(all.map((r) => r.itemId)).toEqual(lines.map((l) => l.itemId));
 
     let ticks = 0;
-    const some = await verifyLines({
+    const { results: some } = await verifyLines({
       lines,
       settings,
       reader: store,
@@ -553,7 +597,7 @@ describe("checking a line against the store", () => {
         throw new Error("boom");
       },
     };
-    const thrown = await verifyLines({
+    const { results: thrown } = await verifyLines({
       lines: lines.slice(0, 2),
       settings,
       reader: broken,
@@ -563,6 +607,54 @@ describe("checking a line against the store", () => {
       expect.objectContaining({ outcome: "unreadable", note: "boom" }),
       expect.objectContaining({ outcome: "unreadable", note: "boom" }),
     ]);
+  });
+});
+
+describe("when the store asks for fewer requests", () => {
+  it("starts no further line, and says so", async () => {
+    let reads = 0;
+    const busy: StoreReader = {
+      product: async () => {
+        reads += 1;
+        return reads <= 2
+          ? { ok: true, product: storeProduct() }
+          : {
+              ok: false,
+              status: 429,
+              message: "BigCommerce returned HTTP 429 reading the listing.",
+            };
+      },
+      variant: async () => ({ ok: false, status: 429, message: "x" }),
+    };
+    const lines = Array.from({ length: 40 }, (_, i) => sampled({ itemId: `i${i}` }));
+    const { results, rateLimited } = await verifyLines({
+      lines,
+      settings,
+      reader: busy,
+      deadline: Date.now() + 60_000,
+    });
+    expect(rateLimited).toBe(true);
+    // The lines in flight when it was said finish; none after them starts.
+    expect(reads).toBeLessThanOrEqual(8);
+    expect(results.length).toBeLessThan(10);
+    expect(results.filter((r) => r.outcome === "passed")).toHaveLength(2);
+    expect(results.every((r) => r.outcome !== "failed")).toBe(true);
+  });
+
+  it("a skipped line among the sample is checked without the reviewed price", async () => {
+    const store = fakeStore({ "501": storeProduct({ price: 172.5 }) });
+    const skipped = await verifyLine(
+      sampled({ kind: "price_left", sent: null, neededNoChange: false }),
+      settings,
+      store,
+    );
+    expect(skipped.outcome).toBe("passed");
+    const unchanged = await verifyLine(
+      sampled({ kind: "price_left", sent: null, neededNoChange: true }),
+      settings,
+      store,
+    );
+    expect(unchanged.outcome).toBe("failed");
   });
 });
 
@@ -576,7 +668,8 @@ describe("the progress page's counts", () => {
     n: number,
     up = 0,
     down = 0,
-  ): GroupedLines => ({ kind, status, sendStatus, n, up, down });
+    already = 0,
+  ): GroupedLines => ({ kind, status, sendStatus, n, up, down, already });
 
   it("splits prices sent into upward, downward and the same, and counts what is left", () => {
     const progress = buildProgress([
@@ -602,11 +695,32 @@ describe("the progress page's counts", () => {
       raised: 70,
       lowered: 20,
       same: 10,
+      alreadyAtPrice: 0,
       toRaise: 35,
       toLower: 10,
       noChangeNeeded: 60,
     });
     expect(progress).toMatchObject({ needsDecision: 4, blocked: 6, excluded: 1 });
+  });
+
+  it("does not count a price the store already showed as adjusted by this update", () => {
+    const progress = buildProgress([row("price_update", "ready", "sent", 20, 9, 4, 5)]);
+    expect(progress.prices).toMatchObject({
+      done: 20,
+      raised: 9,
+      lowered: 4,
+      alreadyAtPrice: 5,
+      same: 2,
+    });
+  });
+
+  it("a failed line waits to be retried: it is in waiting, and counted once in approved", () => {
+    const progress = buildProgress([
+      row("price_update", "ready", "failed", 5),
+      row("price_update", "ready", null, 3),
+      row("price_update", "ready", "sent", 2),
+    ]);
+    expect(progress.prices).toMatchObject({ approved: 10, waiting: 8, failed: 5, done: 2 });
   });
 
   it("counts new products added and listings archived on their own", () => {
@@ -674,9 +788,36 @@ describe("the check and the page can only read a store", () => {
       ),
     ].map((match) => `${match[1]}.${match[2]}`);
     expect(new Set(writes)).toEqual(
-      new Set(["supplierUpdateVerification.create", "supplierUpdateVerification.update"]),
+      new Set([
+        "supplierUpdateVerification.create",
+        "supplierUpdateVerification.update",
+        "supplierUpdateVerification.updateMany",
+      ]),
     );
     expect(code).not.toMatch(/\$executeRaw|\$queryRawUnsafe|\$transaction/);
+    expect(code).not.toMatch(/INSERT |UPDATE |DELETE |\bimport\(|\brequire\(/);
+    // Every module it imports, by name: a new one is a deliberate edit here.
+    const imports = [...code.matchAll(/from "([^"]+)"/g)].map((match) => match[1]);
+    expect(imports.sort()).toEqual(
+      [
+        "@prisma/client",
+        "@/lib/feature-flags",
+        "@/server/audit",
+        "@/server/db/client",
+        "@/server/integrations/bigcommerce/listing-audit-read",
+        "@/server/integrations/bigcommerce/listing-read",
+        "@/server/integrations/bigcommerce/store-credentials",
+        "@/server/services/feature-flags",
+        "../supplier-price-send/run-state",
+        "../supplier-price-update/cost-plus",
+        "../validation",
+        "./check-lines",
+        "./rules",
+      ].sort(),
+    );
+    // It waits for a price send, and closes a check that died with its request.
+    expect(code).toContain("runIsLive(run, now)");
+    expect(code).toContain("inNightlySyncWindow(now)");
     // It needs no write switch: the check's permission and the module's own flag.
     expect(code).toContain('export const VERIFY_PERMISSION = "pricing.run_checks";');
     expect(code).toContain("await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);");

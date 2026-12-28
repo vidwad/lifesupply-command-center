@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 
 import { runSupplierUpdateVerificationAction } from "./actions";
 
-const POLL_MS = 8_000;
+const POLL_MS = 10_000;
 
 /**
  * Refreshes the page while a batch or a background run is at work. Mounted

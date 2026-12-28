@@ -20,6 +20,7 @@ import { readLiveVariant } from "@/server/integrations/bigcommerce/listing-read"
 import { resolveStoreCredentials } from "@/server/integrations/bigcommerce/store-credentials";
 import { requireFeature } from "@/server/services/feature-flags";
 
+import { inNightlySyncWindow, runIsLive } from "../supplier-price-send/run-state";
 import { parseRoundingMode } from "../supplier-price-update/cost-plus";
 import { PricingValidationError } from "../validation";
 
@@ -83,6 +84,7 @@ async function loadLines(kind: VerifyKind, ids: string[]): Promise<SampledLine[]
     select: {
       id: true,
       sku: true,
+      status: true,
       matchedSku: true,
       productName: true,
       costPrice: true,
@@ -140,6 +142,7 @@ async function loadLines(kind: VerifyKind, ids: string[]): Promise<SampledLine[]
         currentRegularPrice: amount(item.currentRegularPrice),
         proposedPrice: amount(item.proposedPrice),
       },
+      neededNoChange: item.status === "unchanged",
       copy: item.product
         ? {
             name: item.product.name,
@@ -197,12 +200,40 @@ export async function runSupplierUpdateVerification(args: {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const update = await prisma.supplierPriceUpdate.findUnique({
     where: { id: args.updateId },
-    select: { id: true, storeId: true, status: true, multiplier: true, rounding: true },
+    select: {
+      id: true,
+      storeId: true,
+      status: true,
+      multiplier: true,
+      rounding: true,
+      sendLeaseUntil: true,
+    },
   });
   if (!update) throw new PricingValidationError("That supplier price update does not exist.");
   if (update.status === "draft") {
     throw new PricingValidationError(
       "This update has not been approved, so nothing has been sent to check.",
+    );
+  }
+
+  // The check shares the store's request limit with anything writing to it.
+  // It waits for a price send to finish, and keeps out of the nightly syncs.
+  const now = new Date();
+  if (inNightlySyncWindow(now)) {
+    throw new PricingValidationError(
+      "The nightly syncs run between 06:30 and 09:30 UTC and use the store's request limit. Run the check after that.",
+    );
+  }
+  const runs = await prisma.supplierPriceSendRun.findMany({
+    where: { supplierPriceUpdateId: update.id, status: { in: ["queued", "running"] } },
+    select: { status: true, startedAt: true, heartbeatAt: true },
+  });
+  if (
+    runs.some((run) => runIsLive(run, now)) ||
+    (update.sendLeaseUntil != null && update.sendLeaseUntil > now)
+  ) {
+    throw new PricingValidationError(
+      "Prices are being sent for this update right now. Run the check when the send has finished or been stopped.",
     );
   }
 
@@ -218,7 +249,16 @@ export async function runSupplierUpdateVerification(args: {
   const credentials = await resolveStoreCredentials(update.storeId);
   if (!credentials.ok) throw new PricingValidationError(credentials.reason);
 
-  // One check of an update at a time; one that died with its request is stale.
+  // One check of an update at a time. One that died with its request is
+  // closed here, so it is never shown as still running.
+  await prisma.supplierUpdateVerification.updateMany({
+    where: {
+      supplierPriceUpdateId: update.id,
+      status: "running",
+      startedAt: { lte: new Date(Date.now() - VERIFY_STALE_MS) },
+    },
+    data: { status: "failed", message: "The check did not finish.", finishedAt: new Date() },
+  });
   const running = await prisma.supplierUpdateVerification.findFirst({
     where: {
       supplierPriceUpdateId: update.id,
@@ -255,7 +295,7 @@ export async function runSupplierUpdateVerification(args: {
       variant: (productId, variantId) =>
         readLiveVariant({ credentials: credentials.credentials, productId, variantId }),
     };
-    const results = await verifyLines({
+    const { results, rateLimited } = await verifyLines({
       lines,
       settings: {
         multiplier: Number(update.multiplier),
@@ -266,9 +306,11 @@ export async function runSupplierUpdateVerification(args: {
     });
     const totals = totalsOf(results);
     const message =
-      totals.checked < lines.length
-        ? `Stopped at the time limit after ${totals.checked} of ${lines.length} sampled lines; the rest were not checked.`
-        : null;
+      totals.checked >= lines.length
+        ? null
+        : rateLimited
+          ? `The store asked for fewer requests, so the check stopped after ${totals.checked} of ${lines.length} sampled lines; the rest were not checked.`
+          : `Stopped at the time limit after ${totals.checked} of ${lines.length} sampled lines; the rest were not checked.`;
     await prisma.supplierUpdateVerification.update({
       where: { id: row.id },
       data: {
