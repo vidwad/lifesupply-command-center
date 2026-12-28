@@ -271,6 +271,11 @@ describe("DP-1 execution-path canaries", () => {
     // has. Its own guards are in
     // supplier-product-create/supplier-product-create.test.ts.
     join("services", "pricing", "supplier-product-create", "create.ts"),
+    // The verification check of a supplier price update (docs/46 §5.6) reads
+    // listings from the store and can write to none: it imports the store's
+    // readers only. Its own guards, which name every integration module it
+    // may import, are in supplier-update-verify/supplier-update-verify.test.ts.
+    join("services", "pricing", "supplier-update-verify", "verify.ts"),
   ];
 
   it("reaches the BigCommerce integration from the write and rollback services only", () => {

@@ -97,6 +97,7 @@ model User {
   supplierListingArchives      SupplierListingArchiveLog[] @relation("SupplierListingArchiveActor")
   supplierListingRestores      SupplierListingArchiveLog[] @relation("SupplierListingArchiveRestorer")
   supplierProductCreates       SupplierProductCreateLog[]  @relation("SupplierProductCreateActor")
+  supplierUpdateVerifications SupplierUpdateVerification[] @relation("SupplierUpdateVerificationStarter")
   supplierPriceSendRunsStopped SupplierPriceSendRun[]    @relation("SupplierPriceSendRunStopper")
   priceRecommendationsApproved PriceRecommendation[] @relation("PriceRecommendationApprover")
   priceRecommendationsRejected PriceRecommendation[] @relation("PriceRecommendationRejecter")
@@ -3005,6 +3006,7 @@ model SupplierPriceUpdate {
   sendRuns   SupplierPriceSendRun[]
   archiveLogs SupplierListingArchiveLog[]
   createLogs  SupplierProductCreateLog[]
+  verifications SupplierUpdateVerification[]
 
   @@index([storeId])
   @@index([status])
@@ -3227,6 +3229,36 @@ model SupplierProductCreateLog {
   @@index([supplierPriceUpdateId, status, createdAt])
   @@index([supplierPriceUpdateItemId])
   @@map("supplier_product_create_logs")
+}
+
+/// One verification check of a supplier price update against the store: a
+/// random sample of the lines the update acted on or left alone, each read
+/// from the store (reads only) and compared with what the rules say should
+/// be there. The row holds the counts and, per sampled line, each check and
+/// what was expected and found.
+model SupplierUpdateVerification {
+  id                    String    @id @default(cuid())
+  supplierPriceUpdateId String
+  storeId               String
+  /// "running", "finished" or "failed".
+  status                String    @default("running")
+  sampleSize            Int       @default(0)
+  checked               Int       @default(0)
+  passed                Int       @default(0)
+  failed                Int       @default(0)
+  /// Lines the store could not be read for: neither passed nor failed.
+  unreadable            Int       @default(0)
+  results               Json?
+  message               String?
+  startedById           String?
+  startedAt             DateTime  @default(now())
+  finishedAt            DateTime?
+
+  update    SupplierPriceUpdate @relation(fields: [supplierPriceUpdateId], references: [id], onDelete: Restrict)
+  startedBy User?               @relation("SupplierUpdateVerificationStarter", fields: [startedById], references: [id], onDelete: SetNull)
+
+  @@index([supplierPriceUpdateId, startedAt])
+  @@map("supplier_update_verifications")
 }
 
 /// One background run that works through an approved supplier price update

@@ -251,6 +251,13 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                 </Link>
               </Button>
             ) : null}
+            {update.approvedAt != null ? (
+              <Button asChild variant="outline">
+                <Link href={`/products/pricing/supplier-progress/${update.id}`}>
+                  Progress and verification
+                </Link>
+              </Button>
+            ) : null}
             {canExport ? (
               <Button asChild variant="outline">
                 <a href={`/api/exports/pricing/supplier-updates/${update.id}`}>
