@@ -18,6 +18,8 @@ import { getSourceProvenance } from "@/server/services/data-quality/seed-provena
 import { countOpenExceptions } from "@/server/services/orders/open-exceptions";
 import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
+import { loadStoreSales, type StoreSalesSummary } from "./store-sales";
+
 // -----------------------------------------------------------------------------
 // Type-safe shape returned to the page. Numbers are coerced to plain `number`
 // at the boundary so React Server → Client serialization stays simple.
@@ -30,6 +32,9 @@ export type DashboardKpi = {
 };
 
 export type DashboardData = {
+  /** Sales from the stores' orders, last thirty days (store-sales.ts). */
+  storeSales: StoreSalesSummary;
+
   period: { id: string; name: string; status: string } | null;
   previousPeriod: { id: string; name: string } | null;
 
@@ -347,7 +352,9 @@ async function loadDashboardData(): Promise<DashboardData> {
       take: 5,
     });
     const { ranked, products } = await loadProducts();
+    const storeSales = await loadStoreSales(now);
     return {
+      storeSales,
       openOrders,
       exceptionOrders,
       awaitingSupplier,
@@ -365,6 +372,7 @@ async function loadDashboardData(): Promise<DashboardData> {
     currentSummary,
     trendPeriods,
     {
+      storeSales,
       openOrders,
       exceptionOrders,
       awaitingSupplier,
@@ -544,6 +552,7 @@ async function loadDashboardData(): Promise<DashboardData> {
   const operatingIncomePrev = numOrNull(previousSummary?.operatingIncome);
 
   return {
+    storeSales,
     period: currentPeriod
       ? { id: currentPeriod.id, name: currentPeriod.name, status: currentPeriod.status }
       : null,

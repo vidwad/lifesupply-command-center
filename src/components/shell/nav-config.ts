@@ -43,7 +43,7 @@ export type NavItem = {
  */
 export const PRIMARY_NAV: NavItem[] = [
   {
-    label: "Executive Dashboard",
+    label: "Executive Summary",
     href: "/dashboard",
     icon: LayoutDashboard,
     permission: PERMISSIONS.DASHBOARD_VIEW,

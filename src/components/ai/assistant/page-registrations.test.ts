@@ -15,7 +15,7 @@ const page = (rel: string) => read(join("src/app/(dashboard)", rel));
 const REGISTERED: Record<string, { route: string; expects: string[] }> = {
   "dashboard/page.tsx": {
     route: "/dashboard",
-    expects: ['label: "Revenue"', 'label: "Open orders"'],
+    expects: ['label: "Average order"', 'label: "Period revenue"', 'label: "Open orders"'],
   },
   "customers/page.tsx": { route: "/customers", expects: ['label: "Customers matching"'] },
   "customers/[id]/page.tsx": {
