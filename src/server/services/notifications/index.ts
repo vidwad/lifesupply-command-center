@@ -16,6 +16,8 @@ const APPROVAL_TYPES = [
   "supplier_price_send",
   "supplier_listing_archive",
   "supplier_product_create",
+  // Staff review of a clinic reorder draft (CLN-02).
+  "clinic_reorder_draft",
 ];
 
 export type NotificationCounts = {

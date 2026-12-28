@@ -39,6 +39,7 @@ export const INTERNAL_TOP_LEVEL_SEGMENTS: readonly string[] = [
   "analytics",
   "approvals",
   "automation",
+  "clinic",
   "customers",
   "dashboard",
   "financials",

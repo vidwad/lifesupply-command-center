@@ -116,6 +116,14 @@ export const PERMISSIONS = {
   OPPORTUNITIES_AI_ANALYZE: "opportunities.ai_analyze",
   OPPORTUNITIES_MARK_CONFIDENTIAL: "opportunities.mark_confidential",
 
+  // Clinic supply accounts (CLN-02). `access` is the door to the module:
+  // what a holder sees inside it is decided by membership rows, or by
+  // `view` for staff who work every account.
+  CLINIC_ACCESS: "clinic.access",
+  CLINIC_VIEW: "clinic.view",
+  CLINIC_MANAGE_ACCOUNTS: "clinic.manage_accounts",
+  CLINIC_APPROVE_DRAFTS: "clinic.approve_drafts",
+
   // Admin
   ADMIN_MANAGE_USERS: "admin.manage_users",
   ADMIN_MANAGE_ROLES: "admin.manage_roles",

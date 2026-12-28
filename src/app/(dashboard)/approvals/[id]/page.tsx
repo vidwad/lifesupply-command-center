@@ -6,7 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { formatDateTime } from "@/lib/format";
-import { APPROVAL_TYPE_LABEL, canUserApprove, getApprovalById } from "@/server/services/approvals";
+import {
+  APPROVAL_TYPE_LABEL,
+  approvalVisibleTo,
+  canUserApprove,
+  getApprovalById,
+} from "@/server/services/approvals";
 import { requireUser } from "@/server/permissions";
 
 import { ApprovalDecisionForms, WithdrawForm } from "./approval-decision-forms";
@@ -28,8 +33,11 @@ type Props = { params: Promise<{ id: string }> };
 export async function generateMetadata({ params }: Props) {
   const { id } = await params;
   const approval = await getApprovalById(id);
+  // The title is built before the viewer is known, so an approval that
+  // only some viewers may see is titled as a missing one would be.
+  const open = approval != null && approvalVisibleTo({ id: "", permissions: [] }, approval);
   return {
-    title: approval
+    title: open
       ? `Approval — ${APPROVAL_TYPE_LABEL[approval.approvalType] ?? approval.approvalType}`
       : "Approval",
   };
@@ -40,6 +48,9 @@ export default async function ApprovalDetailPage({ params }: Props) {
   const { id } = await params;
   const approval = await getApprovalById(id);
   if (!approval) notFound();
+  // A clinic draft's approval is shown only to staff who work every clinic
+  // account and to the person who asked for it.
+  if (!approvalVisibleTo(user, approval)) notFound();
 
   const userCanDecide = canUserApprove(user, approval.approvalType);
   const isRequester = approval.requestedById === user.id;

@@ -18,6 +18,7 @@
 import { OrderStatus, type Prisma } from "@prisma/client";
 
 import { PERMISSIONS, type PermissionKey } from "@/lib/permissions";
+import { approvalsVisibleWhere } from "@/server/services/approvals";
 import { prisma } from "@/server/db/client";
 import { filterDashboardForAi } from "@/server/services/ai";
 import { getDashboardData } from "@/server/services/dashboard";
@@ -761,7 +762,8 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
           },
         }),
         prisma.approval.findMany({
-          where: { status: "pending" },
+          // A clinic draft's approval is listed only to those who may see it.
+          where: { status: "pending", ...approvalsVisibleWhere(ctx.userId, ctx.permissions) },
           orderBy: { createdAt: "asc" },
           take: 20,
           select: { id: true, approvalType: true, status: true, createdAt: true },
