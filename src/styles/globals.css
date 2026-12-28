@@ -20,7 +20,8 @@
     --secondary-foreground: 222.2 47.4% 11.2%;
 
     --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
+    /* 44%, from 46.9%: muted text now also sits on the canvas, and must pass AA there. */
+    --muted-foreground: 215.4 16.3% 44%;
 
     --accent: 210 40% 96.1%;
     --accent-foreground: 222.2 47.4% 11.2%;
@@ -87,10 +88,12 @@
     --warning: 38 92% 60%;
     --warning-foreground: 222.2 47.4% 11.2%;
 
+    /* Brighter on a dark field, so its text is dark: white on it is 3.7:1. */
     --brand: 350 84% 60%;
-    --brand-foreground: 0 0% 100%;
+    --brand-foreground: 222 47% 11%;
     --brand-soft: 350 45% 17%;
-    --shell: 222 47% 8%;
+    /* One navy in both themes: the header is always dark, the panel too. */
+    --shell: 222 47% 11%;
     --canvas: 222.2 60% 6.5%;
 
     --border: 217.2 32.6% 17.5%;

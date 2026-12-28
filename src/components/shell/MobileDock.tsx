@@ -170,7 +170,7 @@ export function MobileDock({
         <span className="relative grid h-7 w-7 place-items-center">
           <Icon className="h-5 w-5" aria-hidden="true" />
           {badge > 0 && (
-            <span className="absolute -right-2 -top-1 inline-flex min-w-[16px] items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-semibold tabular-nums text-destructive-foreground">
+            <span className="absolute -right-2 -top-1 inline-flex min-w-[16px] items-center justify-center rounded-full bg-brand px-1 text-[9px] font-semibold tabular-nums text-brand-foreground">
               {badge > 99 ? "99+" : badge}
             </span>
           )}

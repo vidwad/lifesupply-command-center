@@ -75,7 +75,7 @@ export default async function DashboardPage() {
         breadcrumb={`Period: ${periodLabel}`}
         actions={
           data.period && (
-            <Badge variant={data.period.status === "open" ? "secondary" : "success"}>
+            <Badge variant={data.period.status === "open" ? "outline" : "success"}>
               {data.period.status.replace("_", " ")}
             </Badge>
           )

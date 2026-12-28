@@ -46,7 +46,7 @@ export function KpiCard({
         </div>
         <div
           className={cn(
-            "text-[1.35rem] font-bold leading-tight tracking-tight 2xl:text-[1.75rem]",
+            "min-w-0 text-[1.35rem] font-bold leading-tight tracking-tight [overflow-wrap:anywhere]",
             TONE_CLASS[tone],
           )}
         >

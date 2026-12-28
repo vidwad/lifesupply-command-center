@@ -127,7 +127,9 @@ function NavEntry({ item, active, badge }: { item: NavItem; active: boolean; bad
           <span>{item.label}</span>
           {badge > 0 && (
             <SidebarMenuBadge
-              className={active ? "bg-white text-brand" : "bg-brand text-brand-foreground"}
+              className={
+                active ? "bg-background text-foreground" : "bg-brand text-brand-foreground"
+              }
             >
               {badge > 99 ? "99+" : badge}
             </SidebarMenuBadge>

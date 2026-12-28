@@ -124,7 +124,7 @@ export default async function FinancialsPage({
             <Badge variant={APPROVAL_BADGE[data.approvalStatus] ?? "outline"}>
               {data.approvalStatus.replace("_", " ")}
             </Badge>
-            <Badge variant={data.period.status === "open" ? "secondary" : "success"}>
+            <Badge variant={data.period.status === "open" ? "outline" : "success"}>
               {data.period.status.replace("_", " ")}
             </Badge>
             <Link
