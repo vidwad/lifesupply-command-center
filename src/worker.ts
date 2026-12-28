@@ -52,6 +52,7 @@ import { syncGa4DailyMetrics } from "@/server/inngest/functions/ga4/sync-daily";
 import { runSupplierCheck } from "@/server/inngest/functions/supplier/run-check";
 import { delaySweep } from "@/server/inngest/functions/operations/delay-sweep";
 import { competitorPriceCheck } from "@/server/inngest/functions/pricing/competitor-check";
+import { supplierPriceSendRun } from "@/server/inngest/functions/pricing/supplier-price-send-run";
 import { helloWorld } from "@/server/inngest/functions/hello";
 import {
   generateProductStudioImage,
@@ -99,6 +100,7 @@ async function main(): Promise<void> {
           runSupplierCheck,
           delaySweep,
           competitorPriceCheck,
+          supplierPriceSendRun,
           researchProductStudioProject,
           searchProductStudioSellerImages,
           generateProductStudioImage,

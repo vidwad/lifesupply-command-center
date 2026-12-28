@@ -139,3 +139,30 @@ export async function listSupplierPriceSendLogs(updateId: string) {
     },
   });
 }
+
+/** The most recent background runs of an update, newest first. */
+export async function listSupplierPriceSendRuns(updateId: string) {
+  return prisma.supplierPriceSendRun.findMany({
+    where: { supplierPriceUpdateId: updateId },
+    orderBy: [{ startedAt: "desc" }, { id: "desc" }],
+    take: 10,
+    select: {
+      id: true,
+      kind: true,
+      status: true,
+      startedAt: true,
+      heartbeatAt: true,
+      finishedAt: true,
+      stopRequestedAt: true,
+      batches: true,
+      attempted: true,
+      written: true,
+      alreadyThere: true,
+      skipped: true,
+      refused: true,
+      failed: true,
+      message: true,
+      startedBy: { select: { name: true, email: true } },
+    },
+  });
+}

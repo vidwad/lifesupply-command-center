@@ -14,6 +14,10 @@ import { requirePermission } from "@/server/permissions";
 import { requestSendApproval } from "@/server/services/pricing/supplier-price-send/approval";
 import { parseBatchSize } from "@/server/services/pricing/supplier-price-send/rules";
 import {
+  requestStopSupplierPriceRun,
+  startSupplierPriceRun,
+} from "@/server/services/pricing/supplier-price-send/run";
+import {
   rollbackSupplierPriceBatch,
   sendSupplierPriceBatch,
   type BatchResult,
@@ -111,6 +115,61 @@ export async function requestSupplierPriceSendApprovalAction(
     revalidatePath(`${BASE}/${updateId}`);
     revalidatePath("/approvals");
     return { ok: "Approval has been asked for. It is decided on the Approvals page." };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+/**
+ * Starts a background run that works through the update a batch at a time.
+ * It needs the same permission and the same ticked confirmation as a batch
+ * pressed by hand, and does nothing a batch cannot.
+ */
+export async function startSupplierPriceRunAction(
+  _previous: SupplierSendActionState,
+  formData: FormData,
+): Promise<SupplierSendActionState> {
+  const user = await requirePermission(PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
+  const updateId = String(formData.get("updateId") ?? "");
+  const kind = formData.get("kind") === "rollback" ? "rollback" : "send";
+  if (formData.get("confirm") !== "on") {
+    return { error: "Tick the box to confirm that this changes live prices in the store." };
+  }
+  try {
+    await startSupplierPriceRun({
+      updateId,
+      kind,
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+    });
+    revalidatePath(`${BASE}/${updateId}`);
+    return {
+      ok:
+        kind === "send"
+          ? "A background run has started. It works through the update and stops by itself if anything needs a person. This page shows how far it has got."
+          : "A background run has started putting prices back. This page shows how far it has got.",
+    };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+/** Asks a going run to stop; it stops before its next batch. */
+export async function stopSupplierPriceRunAction(
+  _previous: SupplierSendActionState,
+  formData: FormData,
+): Promise<SupplierSendActionState> {
+  const user = await requirePermission(PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
+  const updateId = String(formData.get("updateId") ?? "");
+  const runId = String(formData.get("runId") ?? "");
+  try {
+    await requestStopSupplierPriceRun({
+      runId,
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+    });
+    revalidatePath(`${BASE}/${updateId}`);
+    return { ok: "The run has been asked to stop. It stops before its next batch." };
   } catch (error) {
     return actionError(error);
   }

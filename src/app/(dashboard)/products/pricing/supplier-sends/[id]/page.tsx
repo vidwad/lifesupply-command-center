@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 import { getSendApproval } from "@/server/services/pricing/supplier-price-send/approval";
+import { runIsLive } from "@/server/services/pricing/supplier-price-send/run-state";
 import {
   BATCH_SIZES,
   SEND_REASON_LABELS,
@@ -17,10 +18,18 @@ import {
   getSupplierPriceSendSummary,
   listSupplierPriceSendLogs,
   listSupplierPriceSendProblems,
+  listSupplierPriceSendRuns,
 } from "@/server/services/pricing/supplier-price-send/send-read";
 import { getSupplierPriceUpdate } from "@/server/services/pricing/supplier-price-update/service";
 
-import { RequestApprovalForm, RollbackBatchForm, SendBatchForm } from "../forms";
+import {
+  RequestApprovalForm,
+  RollbackBatchForm,
+  RunRefresher,
+  SendBatchForm,
+  StartRunForm,
+  StopRunForm,
+} from "../forms";
 
 export const metadata = { title: "Send prices to the store" };
 export const dynamic = "force-dynamic";
@@ -66,10 +75,12 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
   const sendApproved = sendApproval?.status === "approved";
   const problems = await listSupplierPriceSendProblems(id);
   const logs = await listSupplierPriceSendLogs(id);
+  const runs = await listSupplierPriceSendRuns(id);
+  const liveRun = runs.find((run) => runIsLive(run)) ?? null;
 
   const canSend = userHasPermission(user, PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
   const approved = update.status === "approved";
-  const unavailable = flagsOff.length > 0 || !canSend || summary.batchRunning;
+  const unavailable = flagsOff.length > 0 || !canSend || summary.batchRunning || liveRun != null;
   const sendBlocked = !approved || unavailable || !sendApproved;
   // Prices already sent can be put back after the update is cancelled.
   const rollbackBlocked =
@@ -245,6 +256,104 @@ export default async function SupplierPriceSendPage({ params }: Props): Promise<
           </CardContent>
         </Card>
       </div>
+
+      <RunRefresher active={liveRun != null} />
+      <Card>
+        <CardHeader>
+          <CardTitle>Run in the background</CardTitle>
+          <CardDescription>
+            A run works through the update a batch at a time on the server, so this page need not
+            stay open. It makes the same checks on every listing as a batch pressed here, keeps to
+            the store&apos;s request limits, and stops by itself at the first thing that needs a
+            person. It is started by a person and never by a schedule. Do it only after a small
+            batch has been sent by hand and checked in the store.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-4">
+          {liveRun ? (
+            <div className="space-y-3 text-sm">
+              <p>
+                A run {liveRun.kind === "send" ? "sending prices" : "putting prices back"} is going,
+                started by {liveRun.startedBy?.name ?? liveRun.startedBy?.email ?? "someone"}. So
+                far: {liveRun.written.toLocaleString("en-CA")} written,{" "}
+                {liveRun.alreadyThere.toLocaleString("en-CA")} already there,{" "}
+                {liveRun.skipped.toLocaleString("en-CA")} skipped,{" "}
+                {liveRun.refused.toLocaleString("en-CA")} refused,{" "}
+                {liveRun.failed.toLocaleString("en-CA")} failed, in{" "}
+                {liveRun.batches.toLocaleString("en-CA")} batches.
+                {liveRun.stopRequestedAt ? " It has been asked to stop." : ""}
+              </p>
+              {canSend && !liveRun.stopRequestedAt ? (
+                <StopRunForm updateId={id} runId={liveRun.id} />
+              ) : null}
+            </div>
+          ) : (
+            <div className="grid gap-6 lg:grid-cols-2">
+              <StartRunForm
+                updateId={id}
+                kind="send"
+                storeName={update.store.name}
+                disabled={sendBlocked || summary.waiting === 0}
+              />
+              <StartRunForm
+                updateId={id}
+                kind="rollback"
+                storeName={update.store.name}
+                disabled={rollbackBlocked || summary.canRollBack === 0}
+              />
+            </div>
+          )}
+          {runs.filter((run) => run.id !== liveRun?.id).length > 0 ? (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="text-left text-xs text-muted-foreground">
+                  <tr>
+                    <th className="py-2 pr-4">Earlier run</th>
+                    <th className="py-2 pr-4">Ended</th>
+                    <th className="py-2 pr-4">Written</th>
+                    <th className="py-2 pr-4">Skipped</th>
+                    <th className="py-2 pr-4">Refused</th>
+                    <th className="py-2 pr-4">Failed</th>
+                    <th className="py-2">Why it ended</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {runs
+                    .filter((run) => run.id !== liveRun?.id)
+                    .map((run) => (
+                      <tr key={run.id} className="border-t align-top">
+                        <td className="py-2 pr-4">
+                          {run.kind === "send" ? "Send" : "Put back"},{" "}
+                          {run.startedAt.toISOString().slice(0, 16).replace("T", " ")} UTC
+                        </td>
+                        <td className="py-2 pr-4">
+                          {run.status === "completed"
+                            ? "Finished"
+                            : run.status === "stopped"
+                              ? "Stopped"
+                              : "Not heard from again"}
+                        </td>
+                        <td className="py-2 pr-4 tabular-nums">
+                          {run.written.toLocaleString("en-CA")}
+                        </td>
+                        <td className="py-2 pr-4 tabular-nums">
+                          {run.skipped.toLocaleString("en-CA")}
+                        </td>
+                        <td className="py-2 pr-4 tabular-nums">
+                          {run.refused.toLocaleString("en-CA")}
+                        </td>
+                        <td className="py-2 pr-4 tabular-nums">
+                          {run.failed.toLocaleString("en-CA")}
+                        </td>
+                        <td className="py-2">{run.message ?? ""}</td>
+                      </tr>
+                    ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

@@ -116,8 +116,9 @@ export async function requestSendApproval(args: {
   });
   if (!update) throw new PricingValidationError("That price update no longer exists.");
   // Approval is asked for only while sending is switched on. An approval
-  // cannot be taken back once given, so none should be waiting, already
-  // approved, for the day the owner turns the switch on.
+  // cannot be taken back once given, so none should have been asked for
+  // before the owner first turns the switch on. (One asked for while it is
+  // on can still be decided after it goes off.)
   const off = await flagsBlockingSupplierPriceSend();
   if (off.length > 0) {
     throw new PricingValidationError(
