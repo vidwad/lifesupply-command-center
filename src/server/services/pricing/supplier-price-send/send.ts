@@ -75,6 +75,7 @@ import {
   UNKNOWN_OUTCOME_REASONS,
   type LiveListing,
 } from "./rules";
+import { ACTIVE_RUN_STATUSES, runIsLive } from "./run-state";
 import { flagsBlockingSupplierPriceSend, rollbackEligibleWhere } from "./send-read";
 
 const num = (value: unknown): number | null => {
@@ -97,6 +98,20 @@ export type BatchArgs = {
    * pressed by hand passes nothing.
    */
   pause?: () => Promise<void>;
+  /**
+   * The background run this batch belongs to, if any. While a run is going
+   * for an update, only that run's batches may work on it: a batch pressed
+   * by hand from a page left open is refused.
+   */
+  runId?: string;
+  /**
+   * When given, a line or row that is being tried again (the store rejected
+   * it, or could not be read for it) is taken only if its last try was
+   * before this moment. A run passes the time it began, so it tries each
+   * such line once and then ends, instead of sending the same refused price
+   * over and over.
+   */
+  retryBefore?: Date;
 };
 
 /**
@@ -209,6 +224,18 @@ async function openBatch(args: BatchArgs, kind: BatchKind): Promise<Opened> {
       kind === "send"
         ? `This price update is ${update.status}. Only an approved update can be sent to a store.`
         : `This price update is ${update.status}. Prices can be put back only for an update that was approved.`,
+    );
+  }
+  // While a background run is going for this update, the update is that
+  // run's: a batch that is not one of its own is refused.
+  const runs = await prisma.supplierPriceSendRun.findMany({
+    where: { supplierPriceUpdateId: update.id, status: { in: [...ACTIVE_RUN_STATUSES] } },
+    select: { id: true, status: true, startedAt: true, heartbeatAt: true },
+  });
+  if (runs.some((run) => run.id !== args.runId && runIsLive(run))) {
+    return refuse(
+      "run_going",
+      "A background run is working on this update. Stop it, or wait for it to finish, before sending or putting back by hand.",
     );
   }
   // A send needs its own Approval row, approved: approving the update
@@ -535,6 +562,9 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
               ...ready,
               sendStatus: "failed",
               sendNote: { in: [REJECTED_NOTE, READ_FAILED_NOTE] },
+              ...(args.retryBefore
+                ? { OR: [{ sendTriedAt: null }, { sendTriedAt: { lt: args.retryBefore } }] }
+                : {}),
             },
             // Least recently tried first, so each has its turn in rotation:
             // the same few can never lead every press.
@@ -625,7 +655,9 @@ export async function sendSupplierPriceBatch(args: BatchArgs): Promise<BatchResu
         const unsettledLine =
           line.sendStatus === "queued" ||
           (line.sendStatus === "failed" && unknownOutcome(line.sendNote ?? ""));
-        if (!unsettledLine) await mark("failed", READ_FAILED_NOTE);
+        // A store asking for fewer requests has said nothing about this
+        // listing: the line is left as it was, not marked as tried.
+        if (!unsettledLine && !read.rateLimited) await mark("failed", READ_FAILED_NOTE);
         result.failed += 1;
         result.stopped = `The store did not answer as expected (${read.message}). Nothing further was sent.`;
         result.stopKind = read.rateLimited ? "rate_limited" : "store";
@@ -835,7 +867,15 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
     const again =
       untried.length < take
         ? await prisma.supplierPriceSendLog.findMany({
-            where: { ...eligible, rollbackNote: ROLLBACK_RETRY_NOTE },
+            where: {
+              ...eligible,
+              rollbackNote: ROLLBACK_RETRY_NOTE,
+              ...(args.retryBefore
+                ? {
+                    OR: [{ rollbackTriedAt: null }, { rollbackTriedAt: { lt: args.retryBefore } }],
+                  }
+                : {}),
+            },
             // Least recently tried first: rotation, as in sending.
             orderBy: [
               { rollbackTriedAt: { sort: "asc" as const, nulls: "first" as const } },
@@ -912,8 +952,10 @@ export async function rollbackSupplierPriceBatch(args: BatchArgs): Promise<Batch
         }
         // The batch stops, since the store may be in trouble altogether; but
         // the row goes behind the others, so that if it is this listing
-        // alone, the next press starts with the rows it was holding up.
-        await setAside(ROLLBACK_RETRY_NOTE);
+        // alone, the next press starts with the rows it was holding up. A
+        // store asking for fewer requests has said nothing about this
+        // listing, so then the row stays where it is.
+        if (!read.rateLimited) await setAside(ROLLBACK_RETRY_NOTE);
         result.failed += 1;
         result.stopped = `The store did not answer as expected (${read.message}). Nothing further was put back; that line will be tried again after the others.`;
         result.stopKind = read.rateLimited ? "rate_limited" : "store";
