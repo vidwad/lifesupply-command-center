@@ -3140,10 +3140,6 @@ model SupplierPriceSendLog {
   @@map("supplier_price_send_logs")
 }
 
-/// One background run that works through an approved supplier price update
-/// a batch at a time, sending its prices or putting them back. A person
-/// starts it and can stop it; it is never scheduled. The row is what the page
-/// shows: how far it has got, why it stopped, and when it was last alive.
 /// One attempt to hide a listing the supplier no longer lists, and stop it
 /// being bought, from an approved supplier price update; or to put it back as
 /// it was. The row is written before the request goes out and holds how the
@@ -3185,6 +3181,10 @@ model SupplierListingArchiveLog {
   @@map("supplier_listing_archive_logs")
 }
 
+/// One background run that works through an approved supplier price update
+/// a batch at a time, sending its prices or putting them back. A person
+/// starts it and can stop it; it is never scheduled. The row is what the page
+/// shows: how far it has got, why it stopped, and when it was last alive.
 model SupplierPriceSendRun {
   id                    String                     @id @default(cuid())
   supplierPriceUpdateId String

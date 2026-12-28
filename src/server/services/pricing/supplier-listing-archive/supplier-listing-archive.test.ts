@@ -50,6 +50,15 @@ describe("whether a listing may be hidden", () => {
       action: "refuse",
       reason: "sku_differs",
     });
+    // A SKU that only begins like the reviewed one, either way round, is another SKU.
+    for (const [reviewedSku, sku] of [
+      ["ABC-1", "ABC-10"],
+      ["ABC-10", "ABC-1"],
+    ] as const) {
+      expect(decideArchive({ reviewedSku, live: { ...shown, sku } })).toMatchObject({
+        reason: "sku_differs",
+      });
+    }
     expect(decideArchive({ reviewedSku: "ABC-1", live: { ...shown, sku: null } })).toMatchObject({
       reason: "sku_differs",
     });
@@ -632,7 +641,10 @@ describe("hiding a batch", () => {
       offList("NOID", "6", { product: null }),
       offList("UNSTATED", "7"),
       offList("NOBASE", "8"),
-      offList("WHOLE", "9", { productVariant: null }),
+      offList("NOROW", "9", { productVariant: null }),
+      offList("NOROW_OPTIONS", "10", { productVariant: null }),
+      offList("NOROW_UNSTATED", "11", { productVariant: null }),
+      offList("NEAR", "12"),
     ];
     const listings: Record<string, Listing | number> = {
       1: visible("OTHER-SKU"),
@@ -643,7 +655,9 @@ describe("hiding a batch", () => {
       4: 404,
       5: visible("RETIRED"),
       7: { sku: "UNSTATED", availability: "available" } as never,
-      9: visible("WHOLE"),
+      9: visible("NOROW"),
+      10: visible("NOROW_OPTIONS", { base_variant_id: null }),
+      12: visible("NEAR-2"),
     };
     const calls = installFetch((url, init) => {
       const productId = /products\/(\d+)/.exec(url)?.[1] ?? "";
@@ -654,11 +668,13 @@ describe("hiding a batch", () => {
         return jsonResponse({ data: { id: Number(productId), ...body } });
       }
       if (productId === "8") return jsonResponse({ data: { id: 8, ...visible("NOBASE") } });
+      if (productId === "11")
+        return jsonResponse({ data: { id: 11, ...visible("NOROW_UNSTATED") } });
       return typeof found !== "object"
         ? jsonResponse({}, 404)
         : jsonResponse({ data: { id: Number(productId), base_variant_id: 77, ...found } });
     });
-    const result = await archiveSupplierListingsBatch(batch);
+    const result = await archiveSupplierListingsBatch({ ...batch, batchSize: 50 });
     expect(
       Object.fromEntries(db.lines.map((line) => [line.id, [line.sendStatus, line.sendNote]])),
     ).toEqual({
@@ -670,13 +686,17 @@ describe("hiding a batch", () => {
       NOID: ["refused", "listing_not_on_record"],
       UNSTATED: ["refused", "state_not_stated"],
       NOBASE: ["refused", "state_not_stated"],
-      WHOLE: ["sent", null],
+      // No variant on record: not taken for a whole product on that account.
+      NOROW: ["refused", "listing_not_on_record"],
+      NOROW_OPTIONS: ["refused", "one_option_of_a_product"],
+      NOROW_UNSTATED: ["refused", "state_not_stated"],
+      NEAR: ["refused", "sku_differs"],
     });
-    expect(result).toMatchObject({ attempted: 9, written: 1, refused: 8 });
-    // Only the one whole product was written, and nothing was asked about a retired listing.
-    expect(puts(calls).map((call) => call.url.split("/").pop())).toEqual(["9"]);
+    expect(result).toMatchObject({ attempted: 12, written: 0, refused: 12 });
+    // Nothing was written, and nothing was asked about a retired listing.
+    expect(puts(calls)).toHaveLength(0);
     expect(calls.some((call) => /products\/5$/.test(call.url))).toBe(false);
-    expect(db.logs).toHaveLength(1);
+    expect(db.logs).toHaveLength(0);
   });
 
   it("skips a listing someone else already hid, and writes no record that could put it back", async () => {
@@ -753,26 +773,155 @@ describe("hiding a batch", () => {
     expect(db.logs[0]).toMatchObject({ restoredAt: null, restoreNote: null });
   });
 
-  it("recognises as its own a write that landed after it was judged lost", async () => {
+  it("recognises a write that landed late only from the latest attempt, and only soon after", async () => {
     const { archiveSupplierListingsBatch, restoreSupplierListingsBatch } =
       await import("./archive");
-    db.lines = [offList("LATE", "1", { sendStatus: "failed", sendNote: "store_rejected" })];
-    db.logs = [
-      hiddenLog("old", "1", {
-        sku: "LATE",
-        supplierPriceUpdateItemId: "LATE",
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    const judgedLost = (id: string, line: string, at: Date, overrides: Row = {}) =>
+      hiddenLog(id, "1", {
+        sku: line,
+        supplierPriceUpdateItemId: line,
         status: "failed",
         reason: ARCHIVE_NOT_LANDED_REASON,
         oldAvailability: "preorder",
-      }),
+        createdAt: at,
+        completedAt: at,
+        ...overrides,
+      });
+    const hiddenStore = () => ({
+      1: visible("LATE", { is_visible: false, availability: "disabled" }),
+    });
+    const failedLine = () => [
+      offList("LATE", "1", { sendStatus: "failed", sendNote: "store_rejected" }),
     ];
-    const listings = { 1: visible("LATE", { is_visible: false, availability: "disabled" }) };
-    const calls = liveStore(listings);
+
+    // Judged lost five minutes ago, and now hidden: it landed late, and can be put back.
+    db.lines = failedLine();
+    db.logs = [judgedLost("recent", "LATE", minutesAgo(5))];
+    let listings = hiddenStore();
+    let calls = liveStore(listings);
     expect(await archiveSupplierListingsBatch(batch)).toMatchObject({ alreadyThere: 1 });
     expect(db.logs[0]).toMatchObject({ status: "sent" });
     await restoreSupplierListingsBatch(batch);
     expect(listings[1]).toMatchObject({ is_visible: true, availability: "preorder" });
     expect(puts(calls)).toHaveLength(1);
+
+    // Judged lost hours ago: a person hid it since. It is theirs, and no put-back touches it.
+    db.lines = failedLine();
+    db.logs = [judgedLost("old", "LATE", minutesAgo(180))];
+    listings = hiddenStore();
+    calls = liveStore(listings);
+    expect(await archiveSupplierListingsBatch(batch)).toMatchObject({
+      alreadyThere: 0,
+      skipped: 1,
+    });
+    expect(db.logs[0]).toMatchObject({ status: "failed" });
+    expect(db.lines[0]).toMatchObject({ sendStatus: "skipped", sendNote: "already_hidden" });
+    expect(await restoreSupplierListingsBatch(batch)).toMatchObject({ attempted: 0 });
+    expect(listings[1]).toMatchObject({ is_visible: false, availability: "disabled" });
+
+    // A later attempt the store plainly rejected: the earlier one claims nothing, however recent.
+    db.lines = failedLine();
+    db.logs = [
+      judgedLost("first", "LATE", minutesAgo(6)),
+      hiddenLog("second", "1", {
+        sku: "LATE",
+        supplierPriceUpdateItemId: "LATE",
+        status: "failed",
+        reason: "store_rejected",
+        createdAt: minutesAgo(4),
+        completedAt: minutesAgo(4),
+      }),
+    ];
+    listings = hiddenStore();
+    liveStore(listings);
+    expect(await archiveSupplierListingsBatch(batch)).toMatchObject({
+      alreadyThere: 0,
+      skipped: 1,
+    });
+    expect(db.logs.map((log) => log.status)).toEqual(["failed", "failed"]);
+    // Another line's recent attempt claims nothing for this line either.
+    db.lines = failedLine();
+    db.logs = [judgedLost("theirs", "OTHER-LINE", minutesAgo(5))];
+    liveStore(hiddenStore());
+    expect(await archiveSupplierListingsBatch(batch)).toMatchObject({
+      alreadyThere: 0,
+      skipped: 1,
+    });
+  });
+
+  it("settles an unsettled attempt before anything can refuse the line, so a hidden listing keeps its way back", async () => {
+    const { archiveSupplierListingsBatch, restoreSupplierListingsBatch } =
+      await import("./archive");
+    const unsettled = (id: string, productId: string, lineOverrides: Row = {}) => {
+      db.lines = [
+        offList(id, productId, {
+          sendStatus: "queued",
+          sendNote: ARCHIVE_UNKNOWN_REASON,
+          ...lineOverrides,
+        }),
+      ];
+      db.logs = [
+        hiddenLog(`${id}-log`, productId, {
+          sku: id,
+          supplierPriceUpdateItemId: id,
+          status: "queued",
+          reason: ARCHIVE_UNKNOWN_REASON,
+        }),
+      ];
+    };
+    const hiddenAs = (sku: string, overrides: Partial<Listing> = {}) =>
+      visible(sku, { is_visible: false, availability: "disabled", ...overrides });
+
+    // The write landed; since then the SKU was edited in the store, the product
+    // gained options, the answer left the base variant out, or the local record was retired.
+    const cases: [string, Listing, Row][] = [
+      ["RENAMED", hiddenAs("SOMETHING-ELSE"), {}],
+      ["OPTIONS", hiddenAs("OPTIONS", { base_variant_id: null }), {}],
+      ["RETIRED", hiddenAs("RETIRED"), { product: { sourceId: "1", deletedAt: new Date() } }],
+      ["NOLOCAL", hiddenAs("NOLOCAL"), { product: null }],
+    ];
+    for (const [id, listing, lineOverrides] of cases) {
+      unsettled(id, "1", lineOverrides);
+      const calls = liveStore({ 1: listing });
+      const result = await archiveSupplierListingsBatch(batch);
+      expect(result, id).toMatchObject({ alreadyThere: 1, refused: 0, written: 0 });
+      expect(db.logs[0], id).toMatchObject({ status: "sent", reason: "found_to_have_landed" });
+      expect(db.lines[0], id).toMatchObject({ sendStatus: "sent" });
+      expect(puts(calls), id).toHaveLength(0);
+      // The row is there for the put-back to work from.
+      expect((await restoreSupplierListingsBatch(batch)).attempted, id).toBe(1);
+    }
+    // One whose identity still holds goes back exactly as it was.
+    unsettled("SAME", "1");
+    const listings = { 1: hiddenAs("SAME") };
+    liveStore(listings);
+    await archiveSupplierListingsBatch(batch);
+    expect(await restoreSupplierListingsBatch(batch)).toMatchObject({ written: 1 });
+    expect(listings[1]).toMatchObject({ is_visible: true, availability: "available" });
+
+    // The write did not land, and the line is now refused: the attempt is closed, nothing is hidden.
+    unsettled("RENAMED", "1");
+    const calls = liveStore({ 1: visible("SOMETHING-ELSE") });
+    expect(await archiveSupplierListingsBatch(batch)).toMatchObject({ refused: 1, written: 0 });
+    expect(db.logs[0]).toMatchObject({ status: "failed", reason: ARCHIVE_NOT_LANDED_REASON });
+    expect(db.lines[0]).toMatchObject({ sendStatus: "refused", sendNote: "sku_differs" });
+    expect(puts(calls)).toHaveLength(0);
+    // Gone from the store altogether: closed as well.
+    unsettled("GONE", "1");
+    liveStore({ 1: 404 });
+    expect(await archiveSupplierListingsBatch(batch)).toMatchObject({ refused: 1 });
+    expect(db.logs[0]).toMatchObject({ status: "failed" });
+  });
+
+  it("takes only its own update's lines", async () => {
+    const { archiveSupplierListingsBatch } = await import("./archive");
+    db.lines = [offList("MINE", "1"), offList("THEIRS", "2", { supplierPriceUpdateId: "u2" })];
+    const listings = { 1: visible("MINE"), 2: visible("THEIRS") };
+    const calls = liveStore(listings);
+    expect(await archiveSupplierListingsBatch(batch)).toMatchObject({ attempted: 1, written: 1 });
+    expect(puts(calls).map((call) => call.url.split("/").pop())).toEqual(["1"]);
+    expect(listings[2]).toMatchObject({ is_visible: true });
   });
 
   it("stops at once when the switch goes off or the update is cancelled", async () => {

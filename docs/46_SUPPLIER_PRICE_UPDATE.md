@@ -243,11 +243,11 @@ The controls:
 2. **The permission to write to the store** (`pricing.writeback_bigcommerce`), checked by the action and again by the service.
 3. **Its own Approval row**, type `supplier_listing_archive`, asked for on the page while the switch is on and decided on the Approvals page by a person who may approve pricing. The approval to send prices does not cover it. As for prices, the update's approver may give it. Putting listings back needs none.
 4. **Only lines a person marked.** A batch takes the update's "no longer on the list" lines that are ready, which is to say marked "to archive" before the update was approved. A line still waiting, kept, or of another kind is never taken.
-5. **Each listing is read first.** Its SKU in the store must be the one reviewed. A listing the store already shows as hidden and not purchasable is skipped and no record is written for it, so a later put-back cannot unhide what someone else hid.
-6. **Whole products only.** A line that is one option of a product with several is refused and left for a person: hiding works on the product, and its other options may still be the supplier's. Where the store's answer does not say whether the product has options, nothing is guessed.
+5. **Each listing is read first.** Its SKU in the store must be the one reviewed. A listing the store already shows as hidden and not purchasable is skipped and no record is written for it, so a later put-back does not unhide what someone else hid. There is one window in which that cannot be told apart from this feature's own work: see control 9.
+6. **Whole products only.** For every line the store must say the product has a base variant, which is to say no options, and the variant on record must be that one. A line that is one option of a product with several is refused and left for a person: hiding works on the product, and its other options may still be the supplier's. A line with no variant on record (the product gained options after review, say) is refused too, and where the store's answer does not say, nothing is guessed.
 7. **The record before the request.** A row holding how the store showed the listing (shown or not, and its availability) is written before the request goes out.
 8. **Read again before every write**: the three flags, the update's status and the lease. The kill switch or a cancellation stops a batch before its next write.
-9. **An unclear answer is settled by reading.** The row stays open, the batch stops, and the next press reads that listing before anything else: hidden means the attempt landed and is marked so; not hidden means it did not, and it is tried again. A write that lands after it was judged lost is recognised the next time the line is read.
+9. **An unclear answer is settled by reading.** The row stays open, the batch stops, and the next press reads that listing before anything else, by the store id the attempt wrote to: hidden means the attempt landed and is marked so, before any other check can refuse the line, so a hidden listing always keeps its row; not hidden means it did not, and the line is judged afresh. A write that lands after it was judged lost is recognised only when the line is read again, only from the latest attempt on that line, and only within an hour of that judgement. In that hour a listing a person hid by hand would be taken for this feature's and could be put back by it; outside it, a hidden listing is someone else's and is left alone. A late write that nobody reads again in that hour stays hidden with no row: the operator rules below cover it.
 10. **Putting back** sets the two fields to what the row recorded, only while the store still shows the listing exactly as this feature left it. A listing someone has changed since is left as it is, with the reason. It works for a cancelled update too.
 11. **A person presses each batch**, of ten or fifty. There is no background run for this and no schedule; a test fails if a worker function or a script names the service. A batch shares the update's lease with the price send, so the two never work one update at once, and it is refused while a background price run is going.
 
@@ -257,8 +257,21 @@ Not done, and to be weighed before the switch is turned on:
 - **Stock and sales are not read again.** The decision to archive was made by a person looking at stock and ninety-day sales from the day the sheet was loaded. A listing that has sold since is still hidden. Until that is built, archive soon after approval, or look at the "has stock or recent sales" lines again first.
 - **Options are left for a person** (control 6), by hand in BigCommerce.
 - **The local copy is not changed.** The Command Center's product row keeps its old visibility until the next product sync reads the store.
-- **No operator rules for a first trial are written yet.** As for prices, a first trial should be a handful of listings on one store, checked by eye in BigCommerce, then put back.
-- It has had no independent review beyond the one that cleared its merge.
+- **Turning the switch off also stops putting back**, as it does for prices: listings already hidden stay hidden until it is on again. To stop hiding and keep put-back, cancel the update and leave the switches on.
+- **One person can ask, approve and press**, if that person holds both the permission to write to the store and the permission to approve pricing. That is the owner's decision of December 18 for prices, carried over here; the owner has not been asked it for hiding.
+
+Operator rules for a first trial, once the owner has turned the switch on (not reviewed as rules; the review asked for them):
+
+1. One store. An update whose lines to archive are a handful of simple products, none with options, each with no stock and no sales, looked at again by hand that day.
+2. Before pressing, write down for each listing whether BigCommerce shows it and whether it can be bought, and its address.
+3. A batch of ten. After it, look at each listing in BigCommerce: hidden, not purchasable, address unchanged.
+4. After any message that the store "did not answer clearly", wait a few minutes, look at that listing in BigCommerce, and press again within the hour so the page reads it; do not cancel the update first.
+5. Put the batch back and look at each listing again against the note made under rule 2.
+6. No price batch or background price run on the same update during the trial, no merge to `main`, and nobody edits those listings by hand.
+7. Do not turn any of the three switches off while listings are waiting to be put back.
+8. Record the result as trial evidence only. It accepts no gate.
+
+Review. The independent review of this part (PR #365) cleared its merge with the switch off and refused the switch on three points it reproduced: a line that had lost its variant row could hide a product with options; an unsettled attempt whose line was then refused left the listing hidden with no row to put it back; and a listing a person hid by hand could be claimed, at any later time, by an old attempt judged lost. Controls 6 and 9 as now written answer them, each with a test that fails without the fix. It also found the approval labelled and linked as a price approval on the Approvals page, which is corrected. The fixes were not themselves reviewed.
 
 ### 5.2 Operator rules for the first trial
 

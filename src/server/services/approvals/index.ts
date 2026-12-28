@@ -56,6 +56,7 @@ export function canUserApprove(
 async function resolveRelatedEntity(
   entityType: string | null,
   entityId: string | null,
+  approvalType?: string | null,
 ): Promise<{ label: string | null; href: string | null }> {
   if (!entityType || !entityId) return { label: null, href: null };
 
@@ -99,6 +100,16 @@ async function resolveRelatedEntity(
         where: { id: entityId },
         select: { fileName: true, store: { select: { name: true } } },
       });
+      // Two decisions hang on one update: sending its prices, and hiding
+      // its off-list listings. Each is named and linked as what it is.
+      if (approvalType === "supplier_listing_archive") {
+        return {
+          label: update
+            ? `Hide off-list listings on ${update.store.name}: ${update.fileName}`
+            : null,
+          href: `/products/pricing/supplier-archives/${entityId}`,
+        };
+      }
       return {
         label: update ? `Prices to ${update.store.name}: ${update.fileName}` : null,
         href: `/products/pricing/supplier-sends/${entityId}`,
@@ -167,7 +178,11 @@ export async function listApprovals(filters: ListApprovalsFilters = {}) {
 
   const enriched = await Promise.all(
     records.map(async (r) => {
-      const related = await resolveRelatedEntity(r.relatedEntityType, r.relatedEntityId);
+      const related = await resolveRelatedEntity(
+        r.relatedEntityType,
+        r.relatedEntityId,
+        r.approvalType,
+      );
       return {
         id: r.id,
         approvalType: r.approvalType,
@@ -200,7 +215,11 @@ export async function getApprovalById(id: string) {
     },
   });
   if (!record) return null;
-  const related = await resolveRelatedEntity(record.relatedEntityType, record.relatedEntityId);
+  const related = await resolveRelatedEntity(
+    record.relatedEntityType,
+    record.relatedEntityId,
+    record.approvalType,
+  );
   return {
     ...record,
     relatedEntityLabel: related.label,
@@ -425,6 +444,7 @@ async function decide(args: {
   }
   if (before.relatedEntityType === "SupplierPriceUpdate" && before.relatedEntityId) {
     revalidatePath(`/products/pricing/supplier-sends/${before.relatedEntityId}`);
+    revalidatePath(`/products/pricing/supplier-archives/${before.relatedEntityId}`);
   }
   if (before.relatedEntityType === "InvestorUpdate" && before.relatedEntityId) {
     revalidatePath("/investors/updates");

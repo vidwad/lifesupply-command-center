@@ -41,6 +41,13 @@ export const MAX_CONSECUTIVE_ARCHIVE_FAILURES = 3;
 export const ARCHIVE_UNKNOWN_REASON = "outcome_not_known";
 /** On an attempt read again and found not to have landed. */
 export const ARCHIVE_NOT_LANDED_REASON = "did_not_land";
+/**
+ * How long after an attempt was judged not to have landed a listing found
+ * hidden is still taken to be that attempt landing late. A late write and a
+ * person hiding the listing by hand cannot be told apart, so the window is
+ * kept short: past it, a hidden listing is someone else's and is left alone.
+ */
+export const ARCHIVE_LATE_CLAIM_MS = 60 * 60 * 1000;
 /** On a put-back the store rejected: tried again, behind the others. */
 export const RESTORE_RETRY_NOTE = "retry_after_store_rejection";
 

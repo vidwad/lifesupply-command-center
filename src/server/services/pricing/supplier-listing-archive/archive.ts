@@ -49,6 +49,7 @@ import {
   hiddenByUpdateWhere,
 } from "./archive-read";
 import {
+  ARCHIVE_LATE_CLAIM_MS,
   ARCHIVE_NOT_LANDED_REASON,
   ARCHIVE_PERMISSION,
   ARCHIVE_REJECTION_STATUSES,
@@ -56,6 +57,7 @@ import {
   ARCHIVE_UNKNOWN_REASON,
   decideArchive,
   decideRestore,
+  isArchived,
   MAX_ARCHIVE_BATCH,
   MAX_CONSECUTIVE_ARCHIVE_FAILURES,
   RESTORE_RETRY_NOTE,
@@ -309,8 +311,27 @@ export async function archiveSupplierListingsBatch(
           },
         });
 
-      const productId = line.product?.sourceId?.trim() ?? "";
-      if (!line.product || line.product.deletedAt != null || !/^\d+$/.test(productId)) {
+      // An attempt left unsettled is settled before anything else can
+      // refuse the line: it may have hidden the listing, and then its row
+      // is the only way back. It is read by the store id that attempt
+      // wrote to, whatever has happened to the local record since.
+      const open = await prisma.supplierListingArchiveLog.findFirst({
+        where: { supplierPriceUpdateItemId: line.id, status: "queued" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { id: true, bigcommerceProductId: true },
+      });
+      const closeOpen = () =>
+        prisma.supplierListingArchiveLog.updateMany({
+          where: { supplierPriceUpdateItemId: line.id, status: "queued" },
+          data: { status: "failed", reason: ARCHIVE_NOT_LANDED_REASON, completedAt: new Date() },
+        });
+
+      const onRecord =
+        line.product != null && line.product.deletedAt == null
+          ? (line.product.sourceId?.trim() ?? "")
+          : "";
+      const productId = open?.bigcommerceProductId ?? onRecord;
+      if (!/^\d+$/.test(productId)) {
         await mark("refused", "listing_not_on_record");
         result.refused += 1;
         continue;
@@ -327,6 +348,8 @@ export async function archiveSupplierListingsBatch(
           break;
         }
         if (read.status === 404) {
+          // Gone from the store: there is nothing hidden to put back.
+          await closeOpen();
           await mark("refused", "listing_not_found_in_store");
           result.refused += 1;
           continue;
@@ -347,26 +370,52 @@ export async function archiveSupplierListingsBatch(
       readFailures = 0;
       const live = read.product;
 
+      if (open) {
+        if (isArchived(live)) {
+          // The attempt landed. It is marked so whatever else is now true
+          // of the listing, which is what lets it be put back.
+          await prisma.supplierListingArchiveLog.update({
+            where: { id: open.id },
+            data: { status: "sent", reason: "found_to_have_landed", completedAt: new Date() },
+          });
+          await mark("sent", null);
+          result.alreadyThere += 1;
+          continue;
+        }
+        // Not hidden: the attempt did not land, and the line is judged afresh.
+        await closeOpen();
+      }
+      if (!onRecord) {
+        await mark("refused", "listing_not_on_record");
+        result.refused += 1;
+        continue;
+      }
+
       // A listing that is one option of a product with several is not
       // hidden: hiding works on the whole product, and the other options
       // may still be the supplier's. Where the answer does not say, no guess.
-      const variantId = line.productVariant?.sourceId?.trim() ?? "";
-      if (variantId) {
-        if (!live.baseVariantStated) {
-          await mark("refused", "state_not_stated");
-          result.refused += 1;
-          continue;
-        }
-        const target = resolveSendTarget({
-          productSourceId: productId,
-          variantSourceId: variantId,
-          liveBaseVariantId: live.baseVariantId,
-        });
-        if (target?.scope !== "product") {
-          await mark("refused", target ? "one_option_of_a_product" : "listing_not_on_record");
-          result.refused += 1;
-          continue;
-        }
+      // This holds for every line, with or without a variant on record: a
+      // line that has lost its variant row (the product gained options
+      // after review, say) is not taken for a whole product on that account.
+      if (!live.baseVariantStated) {
+        await mark("refused", "state_not_stated");
+        result.refused += 1;
+        continue;
+      }
+      if (live.baseVariantId == null) {
+        await mark("refused", "one_option_of_a_product");
+        result.refused += 1;
+        continue;
+      }
+      const target = resolveSendTarget({
+        productSourceId: productId,
+        variantSourceId: line.productVariant?.sourceId,
+        liveBaseVariantId: live.baseVariantId,
+      });
+      if (target?.scope !== "product") {
+        await mark("refused", "listing_not_on_record");
+        result.refused += 1;
+        continue;
       }
 
       const decision = decideArchive({ reviewedSku: line.matchedSku ?? line.sku, live });
@@ -376,18 +425,26 @@ export async function archiveSupplierListingsBatch(
         continue;
       }
       if (decision.action === "already_hidden") {
-        // Hidden already. If an attempt of ours is on record as unsettled,
-        // or was judged not to have landed, it landed after all and is
-        // marked so, which is what lets it be put back. If there is none,
-        // someone else hid the listing: it is left alone, and stays theirs.
-        const ours = await prisma.supplierListingArchiveLog.findFirst({
-          where: {
-            supplierPriceUpdateItemId: line.id,
-            OR: [{ status: "queued" }, { status: "failed", reason: ARCHIVE_NOT_LANDED_REASON }],
-          },
+        // Hidden already (an unsettled attempt was dealt with above). If
+        // the latest attempt on this line was judged not to have landed,
+        // and that was a short while ago, it landed late and is marked so,
+        // which is what lets it be put back. Otherwise someone else hid the
+        // listing: it is left alone, and stays theirs. An older attempt, or
+        // one followed by an attempt the store plainly rejected, claims
+        // nothing.
+        const latest = await prisma.supplierListingArchiveLog.findFirst({
+          where: { supplierPriceUpdateItemId: line.id },
           orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-          select: { id: true },
+          select: { id: true, status: true, reason: true, completedAt: true },
         });
+        const ours =
+          latest != null &&
+          latest.status === "failed" &&
+          latest.reason === ARCHIVE_NOT_LANDED_REASON &&
+          latest.completedAt != null &&
+          Date.now() - latest.completedAt.getTime() < ARCHIVE_LATE_CLAIM_MS
+            ? latest
+            : null;
         if (ours) {
           await prisma.supplierListingArchiveLog.update({
             where: { id: ours.id },
@@ -401,12 +458,6 @@ export async function archiveSupplierListingsBatch(
         }
         continue;
       }
-
-      // Not hidden. Whatever an earlier attempt left open did not land.
-      await prisma.supplierListingArchiveLog.updateMany({
-        where: { supplierPriceUpdateItemId: line.id, status: "queued" },
-        data: { status: "failed", reason: ARCHIVE_NOT_LANDED_REASON, completedAt: new Date() },
-      });
 
       const blocked = await stillAllowed(args, "archive", opened.lease);
       if (blocked) {
