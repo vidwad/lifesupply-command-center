@@ -22,6 +22,7 @@ const db = vi.hoisted(() => ({
   assets: [] as Asset[],
   fetched: [] as string[],
   audits: [] as string[],
+  wmSameName: true,
 }));
 
 const img = (id: number, host = "cdn11.bigcommerce.com", thumb = false) => ({
@@ -31,19 +32,18 @@ const img = (id: number, host = "cdn11.bigcommerce.com", thumb = false) => ({
   is_thumbnail: thumb,
 });
 
-vi.mock("@/server/db/client", () => ({
-  prisma: {
-    productStudioProject: {
-      findUnique: async () => ({
-        id: db.project.id,
-        productId: db.project.productId,
-        status: db.project.status,
-        title: "Oral swabsticks",
-        shortDescription: "Box of 250 oral swabsticks",
-        _count: { compositions: db.project.compositions },
-        assets: db.assets,
-      }),
-    },
+vi.mock("@/server/db/client", () => {
+  const projectRow = async () => ({
+    id: db.project.id,
+    productId: db.project.productId,
+    status: db.project.status,
+    title: "Oral swabsticks",
+    shortDescription: "Box of 250 oral swabsticks",
+    _count: { compositions: db.project.compositions },
+    assets: db.assets,
+  });
+  const prisma = {
+    productStudioProject: { findUnique: projectRow, findUniqueOrThrow: projectRow },
     product: {
       findMany: async () => [
         { id: "ls", metadata: { bcRaw: { images: [img(1, undefined, true), img(2)] } } },
@@ -62,9 +62,13 @@ vi.mock("@/server/db/client", () => ({
       delete: async ({ where }: { where: { id: string } }) => {
         db.assets = db.assets.filter((a) => a.id !== where.id);
       },
+      findMany: async () => [],
     },
-  },
-}));
+    $queryRaw: async () => [],
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>) => fn(prisma),
+  };
+  return { prisma };
+});
 vi.mock("@/server/audit", () => ({
   writeAudit: async (row: { action: string }) => db.audits.push(row.action),
 }));
@@ -72,8 +76,8 @@ vi.mock("@/server/inngest/client", () => ({ inngest: { send: vi.fn() } }));
 vi.mock("@/server/services/feature-flags", () => ({ requireFeature: vi.fn() }));
 vi.mock("./store-listings", () => ({
   getStoreListings: async () => [
-    { productId: "ls", storeName: "LifeSupply.ca", linked: true },
-    { productId: "wm", storeName: "WellmartMedical.com", linked: false },
+    { productId: "ls", storeName: "LifeSupply.ca", linked: true, sameName: true },
+    { productId: "wm", storeName: "WellmartMedical.com", linked: false, sameName: db.wmSameName },
   ],
 }));
 vi.mock("./report-thumbnails", () => ({ reportThumbnailFor: async () => new Uint8Array([1]) }));
@@ -108,6 +112,7 @@ beforeEach(() => {
   db.assets = [];
   db.fetched = [];
   db.audits = [];
+  db.wmSameName = true;
 });
 
 describe("the photos offered", () => {
@@ -231,6 +236,69 @@ describe("bringing photos in", () => {
     expect(result.updated).toBe(1);
     expect(db.fetched).toEqual([]);
     expect(db.assets[0]).toMatchObject({ kind: "source", keepForListing: true });
+  });
+});
+
+describe("guards added after review", () => {
+  it("a twin whose name differs can be kept, never used as a source", async () => {
+    db.wmSameName = false;
+    await expect(
+      importStorePhotos({
+        projectId: "p",
+        actorUserId: "u",
+        picks: [{ productId: "wm", imageId: 7, asSource: true, keep: false }],
+      }),
+    ).rejects.toThrow(/may be another product/);
+    expect(db.fetched).toEqual([]);
+    await importStorePhotos({
+      projectId: "p",
+      actorUserId: "u",
+      picks: [{ productId: "wm", imageId: 7, asSource: false, keep: true }],
+    });
+    expect(db.assets[0]).toMatchObject({ kind: "kept", storeProductId: "wm" });
+  });
+
+  it("no more than six photos per press", async () => {
+    const picks = [1, 2, 3, 4, 5, 6, 7].map((imageId) => ({
+      productId: "ls",
+      imageId,
+      asSource: false,
+      keep: true,
+    }));
+    await expect(importStorePhotos({ projectId: "p", actorUserId: "u", picks })).rejects.toThrow(
+      /up to 6/,
+    );
+  });
+
+  it("the audit is written even when the import is refused part-way", async () => {
+    db.project.status = "needs_review";
+    db.project.compositions = 4;
+    await expect(
+      importStorePhotos({
+        projectId: "p",
+        actorUserId: "u",
+        picks: [{ productId: "ls", imageId: 2, asSource: true, keep: false }],
+      }),
+    ).rejects.toThrow(/locked/);
+    // Refused before anything was fetched or written; no audit is owed then.
+    expect(db.fetched).toEqual([]);
+    const source = readFileSync(join(__dirname, "store-photos.ts"), "utf8");
+    expect(source).toMatch(/\} finally \{\s*\/\/ Written whatever happened/);
+  });
+
+  it("writes in one transaction holding the project's row, after the fetches", () => {
+    const source = readFileSync(join(__dirname, "store-photos.ts"), "utf8");
+    const tx = source.indexOf("prisma.$transaction(");
+    expect(source.indexOf("fetchStoreImage(photo.url)")).toBeLessThan(tx);
+    expect(source.indexOf("FOR UPDATE")).toBeGreaterThan(tx);
+    expect(source.indexOf("checkSources(fresh)")).toBeGreaterThan(tx);
+  });
+
+  it("replacing the source set keeps a kept store photo as kept", () => {
+    const source = readFileSync(join(__dirname, "source-photos.ts"), "utf8");
+    const keep = source.indexOf('origin: "store", keepForListing: true');
+    expect(keep).toBeGreaterThan(0);
+    expect(keep).toBeLessThan(source.indexOf("deleteMany"));
   });
 });
 

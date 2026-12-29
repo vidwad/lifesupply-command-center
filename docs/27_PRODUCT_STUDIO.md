@@ -163,6 +163,19 @@ photo that is also a source as a source. Audited as `product_studio.store_photos
 `product_studio.store_photo_unkept`. Sending kept photos and Studio's images to a twin listing is
 the next stage (linking one project to several listings), under the publish switches and approval.
 
+Safeguards added at review: a twin whose name differs from the project's listing may share the SKU
+without being the same product, so its photos can be kept but never used as a source; at most six
+photos are brought in per press; every photo is fetched and checked first, then one transaction
+holding the project's row checks the research lock and the source count again and writes, and the
+audit row is written whatever happened. The kept list is read from the project's own records, so
+it stays visible if the store drops a photo. "Replace all" on the source photographs keeps a store
+photo that is also kept, as a kept photo.
+
+**Rollback note.** Code from before this change cannot read an asset of kind `kept` (Prisma refuses
+an enum value it does not know), so a project holding one would fail to open. Before rolling back
+past it, remove those rows (`DELETE FROM product_studio_assets WHERE kind = 'kept'`, a production
+write the owner decides) or roll forward instead.
+
 ## 2.6 A seller's image as the reference when there is no photograph (product owner, 2026-10-28)
 
 A product the store has no image of, and nobody has photographed, could not start: research is

@@ -73,6 +73,12 @@ export async function updateSourcePhotos(args: {
   });
   await prisma.$transaction(async (tx) => {
     if (args.mode === "replace") {
+      // A store photo also kept for the product stays, as a kept photo, when
+      // the source set is replaced (2026-12-29).
+      await tx.productStudioAsset.updateMany({
+        where: { projectId: project.id, kind: "source", origin: "store", keepForListing: true },
+        data: { kind: "kept" },
+      });
       await tx.productStudioAsset.deleteMany({ where: { projectId: project.id, kind: "source" } });
     }
     await tx.productStudioAsset.createMany({

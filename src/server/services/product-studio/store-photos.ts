@@ -29,6 +29,9 @@ import { getStoreListings } from "./store-listings";
 /** The most photos one project keeps that are not also source photographs. */
 export const MAX_KEPT_PHOTOS = 12;
 
+/** The most photos brought in by one press, so one request stays short. */
+export const MAX_PICKS_PER_SUBMIT = 6;
+
 export type StorePhoto = {
   productId: string;
   storeName: string | null;
@@ -49,6 +52,12 @@ export type StorePhotoListing = {
   productId: string;
   storeName: string | null;
   linked: boolean;
+  /**
+   * The listing's name agrees with the linked listing's. A twin whose name
+   * differs may be another product sharing the SKU: its photos may be kept,
+   * never used as an authoritative source.
+   */
+  sameName: boolean;
   photos: StorePhoto[];
 };
 
@@ -125,6 +134,7 @@ export async function listStorePhotos(projectId: string): Promise<StorePhotoList
       productId: listing.productId,
       storeName: listing.storeName,
       linked: listing.linked,
+      sameName: listing.sameName,
       photos: storeImagesOf(metadata).map((image) => {
         const asset = project.assets.find(
           (a) => a.storeProductId === listing.productId && a.storeImageId === image.imageId,
@@ -173,35 +183,50 @@ export function parseStorePhotoPicks(
   return [...picks.values()];
 }
 
+type ImportResult = {
+  added: number;
+  updated: number;
+  failed: { imageId: number; reason: string }[];
+};
+
 /**
  * Brings the picked store photos into the project. A photo already in the
  * project is not fetched again; its keep mark is updated, and it becomes a
  * source only under the same rules as a new one.
+ *
+ * Two steps: every photo is fetched and checked first, writing nothing; then
+ * one transaction, holding the project's row, checks the research lock and
+ * the source count again and writes. A research queued, or another photo
+ * added, while the photos were being fetched is seen there.
  */
 export async function importStorePhotos(args: {
   projectId: string;
   actorUserId: string;
   picks: StorePhotoPick[];
-}): Promise<{ added: number; updated: number; failed: { imageId: number; reason: string }[] }> {
+}): Promise<ImportResult> {
   await requireFeature(FEATURE_FLAGS.PRODUCT_STUDIO);
   const picks = args.picks.filter((pick) => pick.asSource || pick.keep);
   if (picks.length === 0) {
     throw new ProductStudioInputError("Tick a photo as a source photograph, to keep, or both.");
   }
+  if (picks.length > MAX_PICKS_PER_SUBMIT) {
+    throw new ProductStudioInputError(
+      `Bring in up to ${MAX_PICKS_PER_SUBMIT} photos at a time; ${picks.length} were ticked.`,
+    );
+  }
   const project = await prisma.productStudioProject.findUnique({
     where: { id: args.projectId },
     select: {
       id: true,
-      status: true,
       title: true,
       shortDescription: true,
+      status: true,
       _count: { select: { compositions: true } },
       assets: {
         where: { kind: { in: ["source", "kept"] } },
         select: {
           id: true,
           kind: true,
-          origin: true,
           storeProductId: true,
           storeImageId: true,
           keepForListing: true,
@@ -210,120 +235,216 @@ export async function importStorePhotos(args: {
     },
   });
   if (!project) throw new ProductStudioInputError("Project not found.");
+  // The lock and the source count, checked before anything is fetched and
+  // again, holding the project's row, before anything is written.
+  const checkSources = (fresh: {
+    status: string;
+    _count: { compositions: number };
+    assets: { kind: string; storeProductId: string | null; storeImageId: number | null }[];
+  }) => {
+    const locked = sourcePhotosLocked({
+      status: fresh.status,
+      compositionCount: fresh._count.compositions,
+    });
+    const newSources = picks.filter(
+      (pick) =>
+        pick.asSource &&
+        fresh.assets.find(
+          (a) => a.storeProductId === pick.productId && a.storeImageId === pick.imageId,
+        )?.kind !== "source",
+    );
+    if (newSources.length > 0 && locked) {
+      throw new ProductStudioInputError(
+        "Source photographs are locked once research has run. Photos can still be kept for the product.",
+      );
+    }
+    const sources = fresh.assets.filter((a) => a.kind === "source").length;
+    if (sources + newSources.length > MAX_SOURCE_PHOTOS) {
+      throw new ProductStudioInputError(
+        `A project holds at most ${MAX_SOURCE_PHOTOS} source photographs; this one has ${sources}.`,
+      );
+    }
+  };
+  checkSources(project);
   const listings = await listStorePhotos(project.id);
-  const offered = new Map(
+  const offered = new Map<string, { photo: StorePhoto; listing: StorePhotoListing }>(
     listings.flatMap((listing) =>
-      listing.photos.map((photo) => [`${photo.productId}:${photo.imageId}`, photo] as const),
+      listing.photos.map(
+        (photo) => [`${photo.productId}:${photo.imageId}`, { photo, listing }] as const,
+      ),
     ),
   );
-  const locked = sourcePhotosLocked({
-    status: project.status,
-    compositionCount: project._count.compositions,
-  });
-  let sources = project.assets.filter((a) => a.kind === "source").length;
-  let kept = project.assets.filter((a) => a.kind === "kept").length;
-
-  // Every check before any fetch or write, so a refusal changes nothing.
   for (const pick of picks) {
-    if (!offered.has(`${pick.productId}:${pick.imageId}`)) {
+    const found = offered.get(`${pick.productId}:${pick.imageId}`);
+    if (!found) {
       throw new ProductStudioInputError(
         "A photo can come only from this project's listing or the same SKU on another store.",
       );
     }
+    if (pick.asSource && !found.listing.sameName) {
+      throw new ProductStudioInputError(
+        `The ${found.listing.storeName ?? "other"} listing's name differs from this project's, so it may be another product. Its photos can be kept, not used as source photographs.`,
+      );
+    }
   }
-  const newSources = picks.filter((pick) => {
-    const existing = project.assets.find(
-      (a) => a.storeProductId === pick.productId && a.storeImageId === pick.imageId,
-    );
-    return pick.asSource && existing?.kind !== "source";
-  });
-  if (newSources.length > 0 && locked) {
-    throw new ProductStudioInputError(
-      "Source photographs are locked once research has run. Photos can still be kept for the product.",
-    );
-  }
-  if (sources + newSources.length > MAX_SOURCE_PHOTOS) {
-    throw new ProductStudioInputError(
-      `A project holds at most ${MAX_SOURCE_PHOTOS} source photographs; this one has ${sources}.`,
-    );
-  }
-
-  let added = 0;
-  let updated = 0;
-  const failed: { imageId: number; reason: string }[] = [];
-  for (const pick of picks) {
-    const photo = offered.get(`${pick.productId}:${pick.imageId}`)!;
-    const existing = project.assets.find(
-      (a) => a.storeProductId === pick.productId && a.storeImageId === pick.imageId,
-    );
-    if (existing) {
-      const toSource = pick.asSource && existing.kind !== "source";
-      const keep = pick.keep || existing.keepForListing;
-      await prisma.productStudioAsset.update({
-        where: { id: existing.id },
-        data: { keepForListing: keep, ...(toSource ? { kind: "source" as const } : {}) },
-      });
-      if (toSource) {
-        sources += 1;
-        kept -= 1;
+  const result: ImportResult = { added: 0, updated: 0, failed: [] };
+  try {
+    // Step 1: fetch and check each photo not yet in the project. No writes.
+    const fetchedByKey = new Map<
+      string,
+      Awaited<ReturnType<typeof prepareProductStudioIntake>>["prepared"][number]
+    >();
+    for (const pick of picks) {
+      const key = `${pick.productId}:${pick.imageId}`;
+      const { photo } = offered.get(key)!;
+      if (photo.assetId) continue;
+      const fetched = await fetchStoreImage(photo.url);
+      if (!fetched.ok) {
+        result.failed.push({ imageId: pick.imageId, reason: fetched.reason });
+        continue;
       }
-      updated += 1;
-      continue;
+      // The intake's own checks (type, size, hash, thumbnail), with the
+      // project's title and description, which already passed them.
+      const { prepared } = await prepareProductStudioIntake({
+        title: project.title,
+        shortDescription: project.shortDescription,
+        files: [
+          new File([fetched.data], `store-${pick.imageId}.${fetched.fileName.split(".").pop()}`, {
+            type: fetched.contentType,
+          }),
+        ],
+      });
+      fetchedByKey.set(key, prepared[0]!);
     }
-    if (!pick.asSource && kept >= MAX_KEPT_PHOTOS) {
-      failed.push({ imageId: pick.imageId, reason: `At most ${MAX_KEPT_PHOTOS} kept photos.` });
-      continue;
-    }
-    const fetched = await fetchStoreImage(photo.url);
-    if (!fetched.ok) {
-      failed.push({ imageId: pick.imageId, reason: fetched.reason });
-      continue;
-    }
-    // The intake's own checks (type, size, hash, thumbnail), with the
-    // project's title and description, which already passed them.
-    const { prepared } = await prepareProductStudioIntake({
-      title: project.title,
-      shortDescription: project.shortDescription,
-      files: [
-        new File([fetched.data], `store-${pick.imageId}.${fetched.fileName.split(".").pop()}`, {
-          type: fetched.contentType,
-        }),
-      ],
-    });
-    await prisma.productStudioAsset.create({
-      data: {
-        ...prepared[0]!,
-        projectId: project.id,
-        kind: pick.asSource ? "source" : "kept",
-        status: "uploaded",
-        origin: "store",
-        storeProductId: pick.productId,
-        storeImageId: pick.imageId,
-        keepForListing: pick.keep,
+
+    // Step 2: one transaction holding the project's row.
+    await prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM product_studio_projects WHERE id = ${project.id} FOR UPDATE`;
+        const fresh = await tx.productStudioProject.findUniqueOrThrow({
+          where: { id: project.id },
+          select: {
+            status: true,
+            _count: { select: { compositions: true } },
+            assets: {
+              where: { kind: { in: ["source", "kept"] } },
+              select: {
+                id: true,
+                kind: true,
+                storeProductId: true,
+                storeImageId: true,
+                keepForListing: true,
+              },
+            },
+          },
+        });
+        checkSources(fresh);
+        const existingFor = (pick: StorePhotoPick) =>
+          fresh.assets.find(
+            (a) => a.storeProductId === pick.productId && a.storeImageId === pick.imageId,
+          );
+        let kept = fresh.assets.filter((a) => a.kind === "kept").length;
+        for (const pick of picks) {
+          const existing = existingFor(pick);
+          if (existing) {
+            const toSource = pick.asSource && existing.kind !== "source";
+            await tx.productStudioAsset.update({
+              where: { id: existing.id },
+              data: {
+                keepForListing: pick.keep || existing.keepForListing,
+                ...(toSource ? { kind: "source" as const } : {}),
+              },
+            });
+            if (toSource && existing.kind === "kept") kept -= 1;
+            result.updated += 1;
+            continue;
+          }
+          const prepared = fetchedByKey.get(`${pick.productId}:${pick.imageId}`);
+          if (!prepared) continue;
+          if (!pick.asSource && kept >= MAX_KEPT_PHOTOS) {
+            result.failed.push({
+              imageId: pick.imageId,
+              reason: `At most ${MAX_KEPT_PHOTOS} kept photos.`,
+            });
+            continue;
+          }
+          await tx.productStudioAsset.create({
+            data: {
+              ...prepared,
+              projectId: project.id,
+              kind: pick.asSource ? "source" : "kept",
+              status: "uploaded",
+              origin: "store",
+              storeProductId: pick.productId,
+              storeImageId: pick.imageId,
+              keepForListing: pick.keep,
+            },
+          });
+          if (!pick.asSource) kept += 1;
+          result.added += 1;
+        }
+      },
+      { timeout: 20_000 },
+    );
+    return result;
+  } finally {
+    // Written whatever happened, with what was done.
+    await writeAudit({
+      actorUserId: args.actorUserId,
+      action: "product_studio.store_photos_imported",
+      entityType: "ProductStudioProject",
+      entityId: project.id,
+      afterData: {
+        picks: picks.map((p) => ({
+          productId: p.productId,
+          imageId: p.imageId,
+          asSource: p.asSource,
+          keep: p.keep,
+        })),
+        ...result,
       },
     });
-    if (pick.asSource) sources += 1;
-    else kept += 1;
-    added += 1;
   }
-  await writeAudit({
-    actorUserId: args.actorUserId,
-    action: "product_studio.store_photos_imported",
-    entityType: "ProductStudioProject",
-    entityId: project.id,
-    afterData: {
-      picks: picks.map((p) => ({
-        productId: p.productId,
-        imageId: p.imageId,
-        asSource: p.asSource,
-        keep: p.keep,
-      })),
-      added,
-      updated,
-      failed,
+}
+
+export type KeptStorePhoto = {
+  assetId: string;
+  storeName: string | null;
+  asSource: boolean;
+  hasThumbnail: boolean;
+};
+
+/**
+ * The store photos this project keeps, from its own records: still listed
+ * here when the store has since dropped the photo or the twin was retired.
+ */
+export async function listKeptStorePhotos(projectId: string): Promise<KeptStorePhoto[]> {
+  const assets = await prisma.productStudioAsset.findMany({
+    where: {
+      projectId,
+      origin: "store",
+      OR: [{ kind: "kept" }, { keepForListing: true }],
     },
+    select: { id: true, kind: true, storeProductId: true },
+    orderBy: { createdAt: "asc" },
   });
-  return { added, updated, failed };
+  if (assets.length === 0) return [];
+  const [products, withThumb] = await Promise.all([
+    prisma.product.findMany({
+      where: { id: { in: assets.map((a) => a.storeProductId).filter((id): id is string => !!id) } },
+      select: { id: true, store: { select: { name: true } } },
+    }),
+    prisma.productStudioAsset.findMany({
+      where: { id: { in: assets.map((a) => a.id) }, reportThumbnail: { not: null } },
+      select: { id: true },
+    }),
+  ]);
+  return assets.map((asset) => ({
+    assetId: asset.id,
+    storeName: products.find((p) => p.id === asset.storeProductId)?.store?.name ?? null,
+    asSource: asset.kind === "source",
+    hasThumbnail: withThumb.some((row) => row.id === asset.id),
+  }));
 }
 
 /**
