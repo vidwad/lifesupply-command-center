@@ -199,9 +199,10 @@ export default async function SupplierProductCreatePage({
           <CardHeader>
             <CardTitle>Where each product is filed</CardTitle>
             <CardDescription>
-              The supplier&apos;s category on each line, and the {update.store.name} category the
-              product is created under. A category with no match in the store goes to
-              &quot;Unassigned&quot;, to be filed properly in Product Studio.
+              For the products still to be created: the supplier&apos;s category on each line, and
+              the {update.store.name} category the product would be created under. A category with
+              no match in the store goes to &quot;Unassigned&quot;, to be filed properly in Product
+              Studio.
             </CardDescription>
           </CardHeader>
           <CardContent>

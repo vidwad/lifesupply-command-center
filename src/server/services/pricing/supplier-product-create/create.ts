@@ -58,6 +58,7 @@ import {
   chooseCategory,
   confirmedHidden,
   CREATE_ACCESS_REFUSED,
+  CREATE_CATEGORY_REFUSED,
   CREATE_LANDED_REASON,
   CREATE_MAYBE_OURS,
   CREATE_NOT_CONFIRMED_HIDDEN,
@@ -68,6 +69,7 @@ import {
   CREATE_UNKNOWN_REASON,
   isOurDraft,
   mayBeOurDraft,
+  storeMessage,
   MAX_CONSECUTIVE_CREATE_FAILURES,
   MAX_CREATE_BATCH,
   supplierCategoryOf,
@@ -642,6 +644,28 @@ export async function createSupplierProductsBatch(
             );
             break;
           }
+        }
+        if (draft.categoryId !== null && /categor/i.test(storeMessage(wrote.response))) {
+          // The store refused the category it was given: one it has removed
+          // since the last catalogue sync, most likely. Nothing is wrong with
+          // the line, and every other line of that category would be refused
+          // the same way, so the batch stops here and the line is tried again.
+          await prisma.supplierProductCreateLog.update({
+            where: { id: log.id },
+            data: {
+              status: "failed",
+              reason: CREATE_CATEGORY_REFUSED,
+              completedAt: new Date(),
+              ...answered,
+            },
+          });
+          await mark("failed", CREATE_CATEGORY_REFUSED);
+          result.failed += 1;
+          stop(
+            "store",
+            "The store refused the category a product was to be filed under. Nothing further was tried. Run a catalogue sync so the store's categories are up to date, then press again.",
+          );
+          break;
         }
         await prisma.supplierProductCreateLog.update({
           where: { id: log.id },

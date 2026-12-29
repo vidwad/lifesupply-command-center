@@ -153,6 +153,13 @@ describe("what a new product is created with", () => {
     expect(chosen("Mob")).toBe("3687 unassigned");
     expect(chosen(null)).toBe("3687 unassigned");
     expect(chosen("Unassigned")).toBe("3687 unassigned");
+    // The very name before one that only reads the same.
+    expect(
+      chooseCategory("Needles and Syringes", [
+        cat("1175", "Needles & Syringes"),
+        cat("1280", "Needles and Syringes"),
+      ])?.id,
+    ).toBe(1280);
     // The same whatever order the rows arrive in.
     expect(chooseCategory("Enteral Feeding", [...store].reverse())?.id).toBe(2632);
     // A store without the holding category: no category is sent.
@@ -1288,8 +1295,9 @@ describe("creating a batch", () => {
       }),
       toAdd("C", { sheetDetails: [["CATEGORY", "Veterinary Supplies"]] }),
       toAdd("D", { sheetDetails: null }),
-      // Not marked to add: no part of the plan.
+      // Not marked to add, or created already: no part of the plan.
       toAdd("E", { status: "needs_review", sheetDetails: [["CATEGORY", "Gloves"]] }),
+      toAdd("S", { sendStatus: "sent", sheetDetails: [["CATEGORY", "Gloves"]] }),
     ];
     expect(await getSupplierProductCategoryPlan({ id: "u1", storeId: "store1" })).toEqual([
       {
@@ -1329,6 +1337,28 @@ describe("creating a batch", () => {
       [3687],
       [3687],
     ]);
+
+    // The store refuses a category it no longer has: the line is tried
+    // again, not left for a person, and the batch stops at the first.
+    db.lines = ["G", "H"].map((sku) => toAdd(sku, { sheetDetails: [["CATEGORY", "Gloves"]] }));
+    db.logs = [];
+    const stale = liveStore([], {
+      onWrite: () =>
+        jsonResponse(
+          {
+            status: 422,
+            title: "Invalid field(s): categories",
+            errors: { categories: "not found" },
+          },
+          422,
+        ),
+    });
+    const refusedCategory = await createSupplierProductsBatch(batch);
+    expect(refusedCategory).toMatchObject({ created: 0, failed: 1, refused: 0, stopKind: "store" });
+    expect(refusedCategory.stopped).toMatch(/refused the category/);
+    expect(posts(stale)).toHaveLength(1);
+    expect(lineOf("G")).toMatchObject({ sendStatus: "failed", sendNote: "category_refused" });
+    expect(lineOf("H").sendStatus).toBeNull();
 
     // A store with no category that fits and no "Unassigned": none is sent.
     db.categories = [];

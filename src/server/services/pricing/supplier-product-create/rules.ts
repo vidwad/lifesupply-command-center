@@ -57,6 +57,8 @@ export const CREATE_REJECTION_STATUSES: readonly number[] = [400, 409, 422];
 /** Rejections, or failed reads, in a row after which a batch stops. */
 export const MAX_CONSECUTIVE_CREATE_FAILURES = 3;
 
+/** On an attempt the store refused over the category it was given. */
+export const CREATE_CATEGORY_REFUSED = "category_refused";
 /** On an attempt: the request went out and it is not known whether it landed. */
 export const CREATE_UNKNOWN_REASON = "outcome_not_known";
 /** On an attempt read again and found not to have landed. */
@@ -166,7 +168,12 @@ export function chooseCategory(
     .sort((a, b) => Number(b.top) - Number(a.top) || a.id - b.id);
   const wanted = categoryKey(supplierCategory);
   if (wanted && wanted !== UNASSIGNED_CATEGORY) {
-    const exact = usable.find((row) => row.active && row.key === wanted);
+    // The very name before one that only reads the same: "Needles and
+    // Syringes" goes to the category so named when the store has both.
+    const literal = (supplierCategory ?? "").trim().toLowerCase();
+    const exact =
+      usable.find((row) => row.active && row.name.trim().toLowerCase() === literal) ??
+      usable.find((row) => row.active && row.key === wanted);
     if (exact) return { id: exact.id, name: exact.name, how: "exact" };
     const close = usable.filter((row) => row.active && row.top && row.key.startsWith(wanted + " "));
     if (close.length === 1) return { id: close[0]!.id, name: close[0]!.name, how: "close" };
@@ -386,6 +393,8 @@ export const CREATE_NOTE_LABELS: Record<string, string> = {
   sku_already_in_store: "The store already has a listing under this SKU; nothing was created",
   read_failed: "The store could not be read for this SKU",
   store_rejected: "The store rejected the product; see what it said below",
+  [CREATE_CATEGORY_REFUSED]:
+    "The store refused the category; tried again after the next catalogue sync",
   store_busy: "The store asked for fewer requests",
   [CREATE_UNKNOWN_REASON]:
     "The store did not answer clearly; the SKU is looked for again next time",

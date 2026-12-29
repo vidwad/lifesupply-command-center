@@ -99,8 +99,9 @@ export type CategoryPlanRow = {
 
 /**
  * Where an update's new products would be filed in its store: each category
- * the supplier's sheet names among the lines marked to add, how many lines
- * carry it, and the store category chosen for it. Reads only, and from this
+ * the supplier's sheet names among the lines still to be created, how many
+ * lines carry it, and the store category chosen for it. A line already
+ * created is no part of it: it was filed, or not, when it was created. Reads only, and from this
  * database only: the lines' own details and the store's synced categories.
  */
 export async function getSupplierProductCategoryPlan(update: {
@@ -108,7 +109,10 @@ export async function getSupplierProductCategoryPlan(update: {
   storeId: string;
 }): Promise<CategoryPlanRow[]> {
   const lines = await prisma.supplierPriceUpdateItem.findMany({
-    where: createLinesWhere(update.id),
+    where: {
+      ...createLinesWhere(update.id),
+      OR: [{ sendStatus: null }, { sendStatus: { in: ["queued", "failed"] } }],
+    },
     select: { sheetDetails: true },
   });
   const categories = await prisma.category.findMany({
