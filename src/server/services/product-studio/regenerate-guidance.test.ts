@@ -20,7 +20,8 @@ type Asset = {
 };
 
 const db = vi.hoisted(() => ({
-  composition: { id: "c3", projectId: "p", slot: 3, status: "generated" },
+  composition: { id: "c3", projectId: "p", slot: 3, status: "generated", updatedAt: new Date() },
+  failSend: false,
   project: { id: "p", status: "needs_review", autopilotRunId: null as string | null },
   assets: [] as Asset[],
   sent: [] as unknown[],
@@ -40,27 +41,42 @@ function latestFor(where: { compositionSlot?: number }) {
 }
 
 vi.mock("@/server/db/client", () => {
+  // Evaluates the composition where clauses the service writes.
+  type W = {
+    id?: string;
+    status?: { in?: string[]; notIn?: string[] } | string;
+    updatedAt?: { gte?: Date; lt?: Date };
+    OR?: W[];
+  };
+  const matches = (w: W): boolean => {
+    const c = db.composition;
+    if (w.id && w.id !== c.id) return false;
+    if (typeof w.status === "string" && w.status !== c.status) return false;
+    if (typeof w.status === "object") {
+      if (w.status.in && !w.status.in.includes(c.status)) return false;
+      if (w.status.notIn && w.status.notIn.includes(c.status)) return false;
+    }
+    if (w.updatedAt?.gte && c.updatedAt < w.updatedAt.gte) return false;
+    if (w.updatedAt?.lt && !(c.updatedAt < w.updatedAt.lt)) return false;
+    if (w.OR && !w.OR.some(matches)) return false;
+    return true;
+  };
   const compositionApi = {
     findUnique: async () => ({
       ...db.composition,
       project: { autopilotRunId: db.project.autopilotRunId },
     }),
-    count: async ({ where }: { where: { status: { in: string[] } } }) =>
-      where.status.in.includes(db.composition.status) ? 1 : 0,
+    count: async ({ where }: { where: W }) => (matches(where) ? 1 : 0),
     update: async ({ data }: { data: { status: string } }) => {
       db.composition.status = data.status;
+      db.composition.updatedAt = new Date();
     },
-    updateMany: async ({
-      where,
-      data,
-    }: {
-      where: { status: { notIn?: string[]; in?: string[] } };
-      data: { status: string };
-    }) => {
-      const ok = where.status.notIn
-        ? !where.status.notIn.includes(db.composition.status)
-        : where.status.in!.includes(db.composition.status);
-      if (ok) db.composition.status = data.status;
+    updateMany: async ({ where, data }: { where: W; data: { status: string } }) => {
+      const ok = matches(where);
+      if (ok) {
+        db.composition.status = data.status;
+        db.composition.updatedAt = new Date();
+      }
       return { count: ok ? 1 : 0 };
     },
   };
@@ -118,7 +134,12 @@ vi.mock("@/server/audit", () => ({
   },
 }));
 vi.mock("@/server/inngest/client", () => ({
-  inngest: { send: async (event: unknown) => db.sent.push(event) },
+  inngest: {
+    send: async (event: unknown) => {
+      if (db.failSend) throw new Error("worker unreachable");
+      db.sent.push(event);
+    },
+  },
 }));
 vi.mock("@/server/services/feature-flags", () => ({ requireFeature: vi.fn() }));
 vi.mock("./openai", () => ({
@@ -143,6 +164,8 @@ const asset = (revision: number, status: string): Asset => ({
 
 beforeEach(() => {
   db.composition.status = "generated";
+  db.composition.updatedAt = new Date();
+  db.failSend = false;
   db.project.status = "needs_review";
   db.assets = [asset(1, "rejected")];
   db.sent = [];
@@ -228,6 +251,36 @@ describe("queueing a regeneration", () => {
     const queue = body.indexOf("queueProductStudioGeneration({");
     expect(reject).toBeGreaterThan(0);
     expect(reject).toBeLessThan(queue);
+  });
+});
+
+describe("a lock with no job behind it", () => {
+  it("is released after twenty minutes: the image can be reviewed and regenerated again", async () => {
+    db.composition.status = "queued";
+    db.composition.updatedAt = new Date(Date.now() - 21 * 60_000);
+    await reviewProductStudioAsset({ assetId: "r1", actorUserId: "u", decision: "rejected" });
+    expect(db.composition.status).toBe("failed");
+    db.composition.status = "generating";
+    db.composition.updatedAt = new Date(Date.now() - 21 * 60_000);
+    await queueProductStudioGeneration({ projectId: "p", slot: 3, actorUserId: "u" });
+    expect(db.composition.status).toBe("queued");
+    expect(db.sent).toHaveLength(1);
+  });
+
+  it("a fresh lock is not released", async () => {
+    db.composition.status = "generating";
+    db.composition.updatedAt = new Date(Date.now() - 5 * 60_000);
+    await expect(
+      reviewProductStudioAsset({ assetId: "r1", actorUserId: "u", decision: "rejected" }),
+    ).rejects.toThrow(/generating a new revision/);
+  });
+
+  it("a dispatch that fails undoes the claim instead of leaving the image queued", async () => {
+    db.failSend = true;
+    await expect(
+      queueProductStudioGeneration({ projectId: "p", slot: 3, actorUserId: "u" }),
+    ).rejects.toThrow(/could not be reached/);
+    expect(db.composition.status).toBe("failed");
   });
 });
 

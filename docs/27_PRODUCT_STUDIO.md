@@ -60,7 +60,10 @@ Admin step in §5.5; the review workflow itself still publishes nothing.
    is refused when it is made rather than dropped later. These close a fault seen on December 29,
    2026: a rejection made mid-generation freed the one-at-a-time lock, and a second guided request
    was accepted and then silently discarded. If the worker ever skips a request, it puts the
-   image's status back and writes `product_studio.image_request_skipped`.
+   image's status back and writes `product_studio.image_request_skipped`. A generating image whose
+   status has not changed for 20 minutes has no job behind it (a failed dispatch, a worker that
+   died twice, the generation switch turned off mid-wait), so its lock is released and it can be
+   reviewed or regenerated again; a dispatch that fails undoes the queued mark at once.
 10. After four drafts are approved, the project status becomes `approved`. This means approved inside
     Command Center only. Sending anything to the store is the separate Super Admin step in §5.5.
 11. When `product_studio.enabled` is off, intake, research, generation, and review actions all fail

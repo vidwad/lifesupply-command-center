@@ -3,7 +3,11 @@ import { normaliseOperatorInstructions } from "./prompt-controls";
 import { parseDepictableSpec, parseProductMode } from "./depiction";
 import { compileProductImagePrompt } from "./prompts";
 import { rebuildCompositionBrief, rebuildIdentity, rebuildListing } from "./recompile";
-import { isWorkflowBusy } from "./workflow-progress";
+import {
+  GENERATION_STALE_AFTER_MS,
+  isCompositionLocked,
+  isWorkflowBusy,
+} from "./workflow-progress";
 import { reportThumbnailFor } from "./report-thumbnails";
 import { planGenerationRevision } from "./revisions";
 
@@ -575,11 +579,17 @@ export async function queueProductStudioGeneration(args: {
   });
   if (!composition) throw new ProductStudioInputError("Research this project before generating.");
   await assertNotUnderAutopilot(composition.project, "Image generation");
-  if (["queued", "generating"].includes(composition.status)) {
+  if (isCompositionLocked(composition)) {
     throw new ProductStudioInputError(`Composition ${args.slot} is already ${composition.status}.`);
   }
+  // A lock older than GENERATION_STALE_AFTER_MS has no job behind it.
+  const staleBefore = new Date(Date.now() - GENERATION_STALE_AFTER_MS);
   const busy = await prisma.productStudioComposition.count({
-    where: { projectId: args.projectId, status: { in: ["queued", "generating"] } },
+    where: {
+      projectId: args.projectId,
+      status: { in: ["queued", "generating"] },
+      updatedAt: { gte: staleBefore },
+    },
   });
   if (busy > 0) {
     throw new ProductStudioInputError(
@@ -618,7 +628,10 @@ export async function queueProductStudioGeneration(args: {
   // already queued instead of queueing a duplicate.
   await prisma.$transaction(async (tx) => {
     const claimed = await tx.productStudioComposition.updateMany({
-      where: { id: composition.id, status: { notIn: ["queued", "generating"] } },
+      where: {
+        id: composition.id,
+        OR: [{ status: { notIn: ["queued", "generating"] } }, { updatedAt: { lt: staleBefore } }],
+      },
       data: { status: "queued", errorMessage: null },
     });
     if (claimed.count === 0) {
@@ -629,11 +642,26 @@ export async function queueProductStudioGeneration(args: {
       data: { status: "generating", errorMessage: null },
     });
   });
-  await inngest.send({
-    id: `product-studio-generate-${args.projectId}-${args.slot}-${Date.now()}`,
-    name: "product-studio/image.requested",
-    data: { ...args, operatorInstructions },
-  });
+  try {
+    await inngest.send({
+      id: `product-studio-generate-${args.projectId}-${args.slot}-${Date.now()}`,
+      name: "product-studio/image.requested",
+      data: { ...args, operatorInstructions },
+    });
+  } catch (error) {
+    // No job will run: undo the claim so the image is not left "queued".
+    const message = "The worker could not be reached. Try again in a moment.";
+    await prisma.productStudioComposition.updateMany({
+      where: { id: composition.id, status: "queued" },
+      data: { status: "failed", errorMessage: message },
+    });
+    await prisma.productStudioProject.updateMany({
+      where: { id: args.projectId, status: "generating" },
+      data: { status: "failed", errorMessage: message },
+    });
+    console.error("product_studio.image_dispatch_failed", error);
+    throw new ProductStudioInputError(message);
+  }
   await writeAudit({
     actorUserId: args.actorUserId,
     action: "product_studio.image_queued",
@@ -674,7 +702,7 @@ export async function reviewProductStudioAsset(args: {
   const [slot, newest] = await Promise.all([
     prisma.productStudioComposition.findUnique({
       where: { projectId_slot: { projectId: asset.projectId, slot: asset.compositionSlot } },
-      select: { status: true },
+      select: { status: true, updatedAt: true },
     }),
     prisma.productStudioAsset.findFirst({
       where: {
@@ -686,7 +714,7 @@ export async function reviewProductStudioAsset(args: {
       select: { id: true },
     }),
   ]);
-  if (slot && ["queued", "generating"].includes(slot.status)) {
+  if (slot && isCompositionLocked(slot)) {
     throw new ProductStudioInputError(
       `Image ${asset.compositionSlot} is generating a new revision. Review it when it arrives.`,
     );
@@ -696,18 +724,25 @@ export async function reviewProductStudioAsset(args: {
       "A newer revision of this image exists. Review that one instead.",
     );
   }
+  // The slot's status is written only if no generation claimed it since the
+  // check above, in one step, so a review can never free a fresh lock.
+  const staleBefore = new Date(Date.now() - GENERATION_STALE_AFTER_MS);
+  const written = await prisma.productStudioComposition.updateMany({
+    where: {
+      projectId: asset.projectId,
+      slot: asset.compositionSlot,
+      OR: [{ status: { notIn: ["queued", "generating"] } }, { updatedAt: { lt: staleBefore } }],
+    },
+    data: { status: args.decision === "rejected" ? "failed" : "generated" },
+  });
+  if (written.count === 0) {
+    throw new ProductStudioInputError(
+      `Image ${asset.compositionSlot} is generating a new revision. Review it when it arrives.`,
+    );
+  }
   await prisma.productStudioAsset.update({
     where: { id: asset.id },
     data: { status: args.decision, autoReviewedAt: args.automatic ? new Date() : null },
-  });
-  await prisma.productStudioComposition.update({
-    where: {
-      projectId_slot: {
-        projectId: asset.projectId,
-        slot: asset.compositionSlot,
-      },
-    },
-    data: { status: args.decision === "rejected" ? "failed" : "generated" },
   });
   const approvedSlots = await prisma.productStudioAsset.findMany({
     where: { projectId: asset.projectId, kind: "generated", status: "approved" },

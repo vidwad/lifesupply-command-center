@@ -61,6 +61,7 @@ import {
   approvedSlotCount,
   buildWorkflowSteps,
   isWorkflowBusy,
+  releaseStaleCompositions,
 } from "@/server/services/product-studio/workflow-progress";
 
 import {
@@ -141,21 +142,22 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
         (candidate) => candidate.compositionSlot === asset.compositionSlot,
       ) === index,
   );
-  const nextComposition = project.compositions.find((item) =>
-    ["planned", "failed"].includes(item.status),
-  );
+  // A generation lock with no job behind it for 20 minutes is released
+  // (2026-12-29), so a stuck image can be reviewed or regenerated again.
+  const compositions = releaseStaleCompositions(project.compositions);
+  const nextComposition = compositions.find((item) => ["planned", "failed"].includes(item.status));
   // Busyness must include the research phase, which runs before any
   // composition row exists. Deriving it from compositions alone left the
   // whole research stage rendering as idle with no button and no progress.
   const progressInput = {
     status: project.status,
-    compositions: project.compositions,
+    compositions,
     assets: project.assets,
   };
   const busy = isWorkflowBusy(progressInput);
   const workflowSteps = buildWorkflowSteps(progressInput);
   const approvedCount = approvedSlotCount(progressInput);
-  const remainingSlots = project.compositions.filter((item) =>
+  const remainingSlots = compositions.filter((item) =>
     ["planned", "failed"].includes(item.status),
   ).length;
   // Research is grounded in the photographs, so a project created in bulk
@@ -563,7 +565,7 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                   </div>
                 ) : (
                   <div className="grid gap-4 lg:grid-cols-2">
-                    {project.compositions.map((composition) => {
+                    {compositions.map((composition) => {
                       const asset = generatedAssets.find(
                         (item) => item.compositionSlot === composition.slot,
                       );
