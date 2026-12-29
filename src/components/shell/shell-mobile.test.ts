@@ -92,6 +92,24 @@ describe("the sidebar groups every destination and the header names the open one
     expect(navItemForPath("/products/studio/abc")?.href).toBe("/products/studio");
     expect(navItemForPath("/orders/123")?.href).toBe("/orders");
     expect(navGroupForPath("/orders/123")?.label).toBe("Commerce");
+    // The owner's sections (2026-12-29).
+    expect(NAV_GROUPS.map((group) => group.label)).toEqual([
+      "Overview",
+      "Commerce",
+      "Products",
+      "Pricing",
+      "Fulfilment",
+      "Marketing & Analytics",
+      "Finance & Growth",
+      "Intelligence",
+      "Workflow",
+      "Administration",
+    ]);
+    expect(navGroupForPath("/products/studio/abc")?.label).toBe("Products");
+    expect(navGroupForPath("/products/abc")?.label).toBe("Products");
+    expect(navGroupForPath("/analytics")?.label).toBe("Marketing & Analytics");
+    expect(navGroupForPath("/marketing/campaigns")?.label).toBe("Marketing & Analytics");
+    expect(navGroupForPath("/suppliers/x")?.label).toBe("Fulfilment");
     expect(navItemForPath("/settings-that-do-not-exist")).toBeNull();
   });
 
