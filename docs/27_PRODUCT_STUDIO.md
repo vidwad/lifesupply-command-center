@@ -87,6 +87,20 @@ Admin step in §5.5; the review workflow itself still publishes nothing.
   history, warnings and sources. Read-only, the same two permissions as the Studio pages, audited
   as `export.product_studio.report`, up to fifty projects. WebP photographs cannot be embedded and
   are noted rather than shown.
+- **In development and Completed (product owner, 2026-12-29).** The list has two tabs. "In
+  development" is the default and holds the work still open: draft, in progress, needs review and
+  failed. "Completed" holds approved and archived projects and every project whose product the
+  store removed. Each tab has its own status pills and counts; a link that names a status opens
+  the tab that status belongs to. Archived projects have no pill of their own and show under "All
+  completed", so that tab's pills need not add up to its total. A batch opened without a tab
+  (from the products list, or a project's "Batch" link) opens on Completed when none of its
+  projects is open. The button that starts a workspace reads "New product".
+- **Deleting the selected projects (product owner, 2026-12-29).** The selection bar has "Delete
+  selected", in both layouts. A second press confirms, naming how many go. Each project is deleted
+  through the same service as the Delete on its card, so the same permissions and refusals apply
+  (work in progress, an unattended run) and each leaves its own audit entry. A project that is
+  refused is named with the reason and the others are still deleted. Up to a hundred at a time.
+  Nothing is sent to a store: a deleted project's published images and listing stay as they are.
 
 ## 2.6 A seller's image as the reference when there is no photograph (product owner, 2026-10-28)
 
@@ -309,11 +323,12 @@ that). A walk that does return the id again clears the mark, since the mapper's 
 `deletedAt` back to null; BigCommerce does not reuse ids, so in practice a removed listing stays
 removed and a relisted item arrives as a new product.
 
-**Where such projects show.** Out of every status view of the Product Studio list, "All" and "Needs
-review" included (product owner, 2026-11-11): there is nothing left to review or publish for them.
-They are listed only under a "Removed from store" pill of their own, badged as such in both
-layouts, so they can be found and archived. An unlinked project has no product to be retired and
-stays where it was.
+**Where such projects show.** Out of every status pill of the Product Studio list, "Needs review"
+included (product owner, 2026-11-11): there is nothing left to review or publish for them. They
+are listed under a "Removed from store" pill of their own, badged as such in both layouts, so
+they can be found and archived; since 2026-12-29 that pill is on the Completed tab and they are
+also in "All completed". An unlinked project has no product to be retired and stays where it
+was.
 
 **Clearing the backlog.** `pnpm catalog:retire-removed --actor-email <owner>` (dry run) reads the
 product ids from the publish refusals in the audit log, asks the store about each one again through

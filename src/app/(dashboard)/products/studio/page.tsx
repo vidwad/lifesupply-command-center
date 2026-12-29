@@ -19,13 +19,15 @@ import { Card, CardContent } from "@/components/ui/card";
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 import {
+  COMPLETED_STATUS_FILTER_KEYS,
   countProductStudioProjectsByStatus,
   listProductStudioProjects,
+  OPEN_STATUS_FILTER_KEYS,
   parseListingFilter,
   parseProjectSort,
   parseProjectStatusFilter,
-  PROJECT_STATUS_FILTER_KEYS,
   PROJECT_STATUS_FILTER_LABELS,
+  projectTabFor,
   summarizeProjectAssets,
 } from "@/server/services/product-studio";
 
@@ -46,6 +48,8 @@ type SearchParams = {
   status?: string;
   /** "removed" (2026-11-11): only projects whose product the store no longer lists. */
   listing?: string;
+  /** "completed" (2026-12-29): the finished projects; anything else is the open work. */
+  tab?: string;
 };
 
 /** The sort choices offered in both layouts; the list's column headers offer more. */
@@ -63,7 +67,7 @@ function SelectBox({ id, title }: { id: string; title: string }) {
       name="id"
       value={id}
       form={STUDIO_REPORT_FORM_ID}
-      aria-label={`Select ${title} for the summary report`}
+      aria-label={`Select ${title}`}
       className="h-4 w-4 accent-primary"
     />
   );
@@ -91,16 +95,34 @@ export default async function ProductStudioPage({
   // pills: a status never shows a project whose product the store removed.
   const listing = parseListingFilter(params.listing);
   const status = listing ? undefined : parseProjectStatusFilter(params.status);
-  const [projects, statusCounts] = await Promise.all([
-    listProductStudioProjects({ batchId, includeIds, status, listing, sort, dir }),
-    countProductStudioProjectsByStatus({ batchId, includeIds }),
-  ]);
+  // Two tabs (product owner, 2026-12-29): the work still open, and what is
+  // finished. A status or the removed view names its own tab.
+  // A batch reads its counts first, so a batch with nothing open opens on
+  // Completed rather than an empty tab.
+  const statusCounts = await countProductStudioProjectsByStatus({ batchId, includeIds });
+  const tab = projectTabFor({
+    tab: params.tab,
+    status,
+    listing,
+    batchCounts: batchId ? statusCounts : undefined,
+  });
+  const projects = await listProductStudioProjects({
+    batchId,
+    includeIds,
+    status,
+    listing,
+    tab,
+    sort,
+    dir,
+  });
   const first = batchId ? projects[0] : null;
-  const carried = { batch: batchId ?? undefined, view, status, listing };
+  const carriedTab = !status && !listing ? tab : undefined;
+  const carried = { batch: batchId ?? undefined, view, status, listing, tab: carriedTab };
   // One link builder for the layout toggle, the status pills and the sort
   // choices: each changes one thing and keeps the rest.
   const href = (next: {
     view?: "cards" | "list";
+    tab?: "open" | "completed";
     status?: string | undefined;
     listing?: string | undefined;
     sort?: string | undefined;
@@ -115,6 +137,8 @@ export default async function ProductStudioPage({
     if (nextListing) qs.set("listing", nextListing);
     const nextStatus = nextListing ? undefined : "status" in next ? next.status : status;
     if (nextStatus) qs.set("status", nextStatus);
+    const nextTab = "tab" in next ? next.tab : tab;
+    if (!nextStatus && !nextListing && nextTab) qs.set("tab", nextTab);
     const nextSort = "sort" in next ? next.sort : sort;
     const nextDir = "sort" in next ? next.dir : params.dir;
     if (nextSort) qs.set("sort", nextSort);
@@ -177,7 +201,7 @@ export default async function ProductStudioPage({
             </Button>
             <Button asChild>
               <Link href="/products/studio/new">
-                <Plus /> New project
+                <Plus /> New product
               </Link>
             </Button>
           </div>
@@ -187,7 +211,9 @@ export default async function ProductStudioPage({
         {batchId ? (
           <div className="flex flex-wrap items-center gap-3 rounded-md border bg-card p-4 text-sm">
             <p>
-              <span className="font-medium">Batch of {projects.length}</span>
+              <span className="font-medium">
+                Batch of {statusCounts.open + statusCounts.completed}
+              </span>
               <span className="text-muted-foreground">
                 {" "}
                 · created together from the products list. Each project page steps to the next.
@@ -210,15 +236,36 @@ export default async function ProductStudioPage({
          * Status filter and sort (product owner, 2026-10-27). Both are plain
          * links so they work in either layout; the counts honour the batch.
          */}
+        {/*
+         * The split (product owner, 2026-12-29): the products being worked
+         * on come first; approved and removed ones are under their own tab.
+         */}
+        <nav
+          className="flex flex-wrap gap-1 border-b"
+          aria-label="Projects in development or completed"
+        >
+          <TabLink
+            href={href({ tab: "open", status: undefined })}
+            label="In development"
+            count={statusCounts.open}
+            active={tab === "open"}
+          />
+          <TabLink
+            href={href({ tab: "completed", status: undefined })}
+            label="Completed"
+            count={statusCounts.completed}
+            active={tab === "completed"}
+          />
+        </nav>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-medium text-muted-foreground">Status</span>
           <FilterPill
             href={href({ status: undefined })}
-            label="All"
-            count={statusCounts.all}
+            label={tab === "open" ? "All open" : "All completed"}
+            count={tab === "open" ? statusCounts.open : statusCounts.completed}
             active={!status && !listing}
           />
-          {PROJECT_STATUS_FILTER_KEYS.map((key) => (
+          {(tab === "open" ? OPEN_STATUS_FILTER_KEYS : COMPLETED_STATUS_FILTER_KEYS).map((key) => (
             <FilterPill
               key={key}
               href={href({ status: key })}
@@ -228,13 +275,15 @@ export default async function ProductStudioPage({
             />
           ))}
           {/* Projects whose product the store no longer lists (2026-11-11):
-              out of every status view, found only here, to be archived. */}
-          <FilterPill
-            href={href({ listing: "removed" })}
-            label="Removed from store"
-            count={statusCounts.removed}
-            active={listing === "removed"}
-          />
+              out of every status pill, found here and in All completed. */}
+          {tab === "completed" ? (
+            <FilterPill
+              href={href({ listing: "removed" })}
+              label="Removed from store"
+              count={statusCounts.removed}
+              active={listing === "removed"}
+            />
+          ) : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-medium text-muted-foreground">Sort</span>
@@ -258,8 +307,14 @@ export default async function ProductStudioPage({
           ) : null}
         </div>
 
-        {projects.length > 0 ? (
-          <ReportBar total={projects.length} canAutopilot={canAutopilot} />
+        {/* Kept when the list empties, so "N deleted" still shows; keyed on
+            the view, so a selection never carries over to another tab. */}
+        {projects.length > 0 || statusCounts.all + statusCounts.removed > 0 ? (
+          <ReportBar
+            key={`${tab}:${status ?? ""}:${listing ?? ""}`}
+            total={projects.length}
+            canAutopilot={canAutopilot}
+          />
         ) : null}
 
         {projects.length === 0 ? (
@@ -270,14 +325,18 @@ export default async function ProductStudioPage({
                 ? "No projects for removed listings"
                 : status
                   ? "No projects with this status"
-                  : "No Product Studio projects"
+                  : tab === "completed"
+                    ? "No completed projects"
+                    : "No products in development"
             }
             description={
               listing
                 ? "Every project's catalogue product is still listed on its store."
                 : status
-                  ? "Choose another status above, or All."
-                  : "Create a project with one to four authoritative product photographs."
+                  ? "Choose another status above."
+                  : tab === "completed"
+                    ? "Approved projects, and projects whose product the store removed, are listed here."
+                    : "Use New product to start one with one to four authoritative product photographs."
             }
           />
         ) : view === "list" ? (
@@ -439,6 +498,35 @@ export default async function ProductStudioPage({
         )}
       </div>
     </div>
+  );
+}
+
+function TabLink({
+  href,
+  label,
+  count,
+  active,
+}: {
+  href: string;
+  label: string;
+  count: number;
+  active: boolean;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      className={
+        active
+          ? "-mb-px inline-flex items-center gap-2 border-b-2 border-primary px-4 py-2 text-sm font-semibold"
+          : "-mb-px inline-flex items-center gap-2 border-b-2 border-transparent px-4 py-2 text-sm font-medium text-muted-foreground hover:text-foreground"
+      }
+    >
+      {label}
+      <span className="rounded bg-muted px-1.5 py-0.5 text-xs tabular-nums text-foreground/70">
+        {count.toLocaleString()}
+      </span>
+    </Link>
   );
 }
 
