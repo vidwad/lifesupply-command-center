@@ -263,9 +263,10 @@ describe("the supplier marker a new product is given", () => {
     expect(storedMarkers(" , ")).toEqual([]);
   });
 
-  it("offers small batches and needs its own flag", () => {
-    expect([...CREATE_BATCH_SIZES]).toEqual([10, 50]);
-    expect(MAX_CREATE_BATCH).toBe(50);
+  it("offers batches of up to five hundred and needs its own flag", () => {
+    expect([...CREATE_BATCH_SIZES]).toEqual([10, 50, 200, 500]);
+    expect(MAX_CREATE_BATCH).toBe(500);
+    expect(CREATE_TIME_BUDGET_MS).toBe(12 * 60_000);
     expect([...REQUIRED_CREATE_FLAGS]).toEqual([
       "pricing.intelligence",
       "pricing.supplier_product_create",
@@ -1137,25 +1138,27 @@ describe("creating a batch", () => {
 
   it("takes at most the batch size, untried lines by SKU, and never more than the maximum", async () => {
     const { createSupplierProductsBatch } = await import("./create");
-    db.lines = Array.from({ length: 70 }, (_, i) => toAdd(`S${String(i).padStart(2, "0")}`));
+    db.lines = Array.from({ length: 520 }, (_, i) => toAdd(`S${String(i).padStart(3, "0")}`));
     const calls = liveStore([]);
     expect(await createSupplierProductsBatch({ ...batch, batchSize: 10 })).toMatchObject({
       attempted: 10,
       created: 10,
     });
     expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual(
-      Array.from({ length: 10 }, (_, i) => `S0${i}`),
+      Array.from({ length: 10 }, (_, i) => `S00${i}`),
     );
     expect(await createSupplierProductsBatch({ ...batch, batchSize: 5000 })).toMatchObject({
-      attempted: 50,
-      created: 50,
+      attempted: 500,
+      created: 500,
     });
+    // Ten lines are left for the next press.
+    expect(db.lines.filter((line) => line.sendStatus == null)).toHaveLength(10);
     for (const bad of [0, -1, 2.5, Number.NaN]) {
       await expect(createSupplierProductsBatch({ ...batch, batchSize: bad })).rejects.toThrow(
         /how many/,
       );
     }
-    expect(posts(calls)).toHaveLength(60);
+    expect(posts(calls)).toHaveLength(510);
   });
 
   it("stops taking lines when the time budget is spent", async () => {
@@ -1387,6 +1390,41 @@ describe("answers that are not clear", () => {
         sendNote: "sku_already_in_store",
       });
     }
+  });
+
+  it("renews its lease on every line, so lines that end without a write cannot let it lapse", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    const { prisma } = await import("@/server/db/client");
+    db.lines = ["A", "B", "C", "D"].map((sku) => toAdd(sku));
+    const calls = liveStore(["A", "B", "C", "D"].map((sku, i) => inStore(i + 1, sku)));
+    const renew = vi.mocked(prisma.supplierPriceUpdate.updateMany);
+    renew.mockClear();
+    const leases: unknown[] = [];
+    const result = await createSupplierProductsBatch({
+      ...batch,
+      now: () => {
+        leases.push(db.update?.sendLeaseUntil);
+        return 0;
+      },
+    });
+    expect(result).toMatchObject({ created: 0, refused: 4 });
+    expect(nonGets(calls)).toHaveLength(0);
+    // Taken once, renewed once a line, released once.
+    expect(renew.mock.calls.length).toBeGreaterThanOrEqual(6);
+    expect(db.update?.sendLeaseUntil).toBeNull();
+    // A batch whose lease was taken from it stops before its next line.
+    db.lines = ["E", "F"].map((sku) => toAdd(sku));
+    let seen = 0;
+    const taken = await createSupplierProductsBatch({
+      ...batch,
+      now: () => {
+        seen += 1;
+        if (seen === 3 && db.update) db.update.sendLeaseUntil = new Date(Date.now() + 999_999);
+        return 0;
+      },
+    });
+    expect(taken.stopped).toMatch(/another batch took it over/);
+    expect(db.lines.filter((line) => line.sendStatus == null).length).toBeGreaterThan(0);
   });
 
   it("a hidden draft with our marker under another name is neither claimed nor disowned", async () => {
@@ -2085,7 +2123,12 @@ describe("the create path stays narrow", () => {
     // The service asks before its one write, writes its row before the
     // request, and names no writer that changes a listing the store has.
     const service = stripComments(read(SERVICE));
-    expect(service.match(/await stillAllowed\(/g)).toHaveLength(1);
+    // Once at the top of every line, to keep the lease, and once more just
+    // before the request.
+    expect(service.match(/await stillAllowed\(/g)).toHaveLength(2);
+    expect(service.lastIndexOf("await stillAllowed(")).toBeLessThan(
+      service.indexOf("supplierProductCreateLog.create"),
+    );
     expect(service.match(/createBigCommerceDraftProduct\(/g)).toHaveLength(1);
     expect(service).not.toMatch(
       /\.delete\(|deleteMany|regular-price-write|price-writeback|listing-visibility-write|catalog-publish/,
