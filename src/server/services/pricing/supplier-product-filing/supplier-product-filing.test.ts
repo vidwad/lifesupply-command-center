@@ -156,6 +156,7 @@ const db = vi.hoisted(() => ({
   approvals: [] as Record<string, unknown>[],
   runs: [] as Record<string, unknown>[],
   categories: [] as Record<string, unknown>[],
+  variants: [] as Record<string, unknown>[],
   events: [] as string[],
   credentialsOk: true,
 }));
@@ -248,6 +249,7 @@ vi.mock("@/server/db/client", () => {
       },
       supplierPriceSendRun: table(() => db.runs),
       category: table(() => db.categories),
+      productVariant: { findMany: vi.fn(async () => db.variants) },
       approval: table(() => db.approvals),
       supplierProductCreateLog: {
         ...table(() => db.logs),
@@ -362,6 +364,7 @@ beforeEach(() => {
   db.audits = [];
   db.events = [];
   db.runs = [];
+  db.variants = [];
   db.credentialsOk = true;
   db.approvals = [
     {
@@ -467,6 +470,34 @@ describe("filing a batch", () => {
       ["I", "skipped", "no_category"],
     ]);
     expect(logOf("A").categoryId).toBe("77");
+  });
+
+  it("does not file a duplicate of a listing the store already had (2026-12-28)", async () => {
+    const { fileSupplierProductsBatch } = await import("./file");
+    db.logs = [created("3M 1527-0", "501"), created("DYND 11554", "502"), created("NEW-9", "503")];
+    db.variants = [
+      // The listings the store had all along, and the drafts created beside
+      // them as the catalogue sync has since read them.
+      { sku: "A3M 1527-0", product: { sourceId: "900", name: "3M Transpore Tape" } },
+      { sku: "3M 1527-0", product: { sourceId: "501", name: "Product 3M 1527-0" } },
+      { sku: "DYND11554", product: { sourceId: "901", name: "Gauze" } },
+      { sku: "NEW-9", product: { sourceId: "503", name: "Product NEW-9" } },
+    ];
+    const calls = liveStore({
+      501: draft("3M 1527-0"),
+      502: draft("DYND 11554"),
+      503: draft("NEW-9"),
+    });
+    const result = await fileSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ attempted: 3, filed: 1, skipped: 2 });
+    expect(puts(calls).map((call) => call.url.split("/").pop())).toEqual(["503"]);
+    // A duplicate is not even read: it is to be removed, whatever its state.
+    expect(calls.filter((call) => /products\/50[12]\b/.test(call.url))).toHaveLength(0);
+    expect(db.logs.map((row) => [row.id, row.categoryState, row.categoryNote])).toEqual([
+      ["3M 1527-0", "skipped", "duplicate_of_listing"],
+      ["DYND 11554", "skipped", "duplicate_of_listing"],
+      ["NEW-9", "filed", null],
+    ]);
   });
 
   it("settles a lost answer by reading again, and never files twice", async () => {

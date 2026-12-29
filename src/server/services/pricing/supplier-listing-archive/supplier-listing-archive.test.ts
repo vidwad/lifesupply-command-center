@@ -1201,6 +1201,43 @@ describe("putting a batch back", () => {
     db.update = approvedUpdate();
   });
 
+  it("never hides a listing the sheet names under another way of writing its SKU (2026-12-28)", async () => {
+    const { archiveSupplierListingsBatch } = await import("./archive");
+    db.lines = [
+      // Raised as off the list, and marked to archive: the store's own
+      // spelling of products the sheet does carry.
+      offList("A3M 1527-0", "1"),
+      offList("DYND11554", "2"),
+      // Really off the list.
+      offList("GONE-1", "3"),
+      // The sheet's lines of the same update, and one of another update.
+      offList("s1", "0", { kind: "new_product", sku: "3M 1527-0", matchedSku: null }),
+      offList("s2", "0", { kind: "price_update", sku: "DYND 11554", matchedSku: null }),
+      offList("s3", "0", {
+        kind: "new_product",
+        sku: "GONE 1",
+        matchedSku: null,
+        supplierPriceUpdateId: "u2",
+      }),
+    ];
+    db.logs = [];
+    const calls = liveStore({
+      1: visible("A3M 1527-0"),
+      2: visible("DYND11554"),
+      3: visible("GONE-1"),
+    });
+    const result = await archiveSupplierListingsBatch(batch);
+    expect(result).toMatchObject({ attempted: 3, written: 1, refused: 2 });
+    expect(puts(calls).map((call) => call.url.split("/").pop())).toEqual(["3"]);
+    // Not even read from the store: nothing about them is in question.
+    expect(calls.filter((call) => /products\/[12]\b/.test(call.url))).toHaveLength(0);
+    expect(db.lines.slice(0, 3).map((line) => [line.sku, line.sendStatus, line.sendNote])).toEqual([
+      ["A3M 1527-0", "refused", "on_sheet_under_similar_sku"],
+      ["DYND11554", "refused", "on_sheet_under_similar_sku"],
+      ["GONE-1", "sent", null],
+    ]);
+  });
+
   it("leaves a listing changed since, one already back, one renamed and one gone, each with its reason", async () => {
     const { restoreSupplierListingsBatch } = await import("./archive");
     db.logs = [

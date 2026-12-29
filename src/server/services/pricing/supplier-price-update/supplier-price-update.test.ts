@@ -1937,6 +1937,8 @@ describe("this stage cannot reach a store", () => {
     "@/components/ui/label",
     "@/lib/feature-flags",
     "@/lib/permissions",
+    // Pure: how a sheet's SKU is recognised under another way of writing it.
+    "@/lib/sku-match",
     "@/server/audit",
     "@/server/db/client",
     "@/server/permissions",

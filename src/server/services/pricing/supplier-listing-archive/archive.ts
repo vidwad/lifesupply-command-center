@@ -24,6 +24,7 @@
  * function for it.
  */
 import { ARCHIVED_STATE, type ListingState } from "@/lib/listing-state";
+import { looseSkuKey, storeSkuForms } from "@/lib/sku-match";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { readLiveProduct } from "@/server/integrations/bigcommerce/listing-read";
@@ -289,6 +290,19 @@ export async function archiveSupplierListingsBatch(
       select: LINE_SELECT,
     });
 
+    // Every SKU of the sheet this update was built from, in each form a
+    // store might hold it under. A listing raised as off the list whose SKU
+    // is one of these is on the list after all (the store writes "A3M 1527-0"
+    // where the sheet writes "3M 1527-0"), and is never hidden.
+    const sheetLines = await prisma.supplierPriceUpdateItem.findMany({
+      where: {
+        supplierPriceUpdateId: args.updateId,
+        kind: { in: ["price_update", "new_product"] },
+      },
+      select: { sku: true },
+    });
+    const onSheet = new Set(sheetLines.flatMap((sheetLine) => storeSkuForms(sheetLine.sku)));
+
     let rejections = 0;
     let readFailures = 0;
     for (const line of [...unsettled, ...fresh, ...again]) {
@@ -333,6 +347,12 @@ export async function archiveSupplierListingsBatch(
           where: { supplierPriceUpdateItemId: line.id, status: "queued" },
           data: { status: "failed", reason: ARCHIVE_NOT_LANDED_REASON, completedAt: new Date() },
         });
+
+      if (!open && onSheet.has(looseSkuKey(line.matchedSku ?? line.sku))) {
+        await mark("refused", "on_sheet_under_similar_sku");
+        result.refused += 1;
+        continue;
+      }
 
       const onRecord =
         line.product != null && line.product.deletedAt == null

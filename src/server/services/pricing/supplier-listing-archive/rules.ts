@@ -133,6 +133,8 @@ export function decideRestore(args: {
 
 export const ARCHIVE_NOTE_LABELS: Record<string, string> = {
   sku_differs: "The store's SKU for this listing is not the one that was reviewed",
+  on_sheet_under_similar_sku:
+    "The supplier's sheet has this product under a SKU written differently; it is still listed, and was not hidden",
   state_not_stated: "The store did not say whether the listing is shown or can be bought",
   one_option_of_a_product: "One option of a product with several: not hidden; left for a person",
   listing_not_on_record: "No store id on record for this listing, or it was retired here",

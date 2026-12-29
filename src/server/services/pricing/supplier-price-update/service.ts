@@ -20,6 +20,7 @@ import type { Prisma } from "@prisma/client";
 
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
+import { looseSkuKey, storeSkuForms } from "@/lib/sku-match";
 import { prisma } from "@/server/db/client";
 import { requireFeature } from "@/server/services/feature-flags";
 import { SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
@@ -73,9 +74,11 @@ export const ITEMS_PAGE_SIZE = 100;
  * upload. Products the store no longer lists are left out, so a retired
  * listing can never be proposed a price or raised for archiving.
  */
-export async function loadStoreCatalogue(
-  storeId: string,
-): Promise<{ bySku: Map<string, CatalogueMatch[]>; listings: CatalogueMatch[] }> {
+export async function loadStoreCatalogue(storeId: string): Promise<{
+  bySku: Map<string, CatalogueMatch[]>;
+  byLooseSku: Map<string, CatalogueMatch[]>;
+  listings: CatalogueMatch[];
+}> {
   const variants = await prisma.productVariant.findMany({
     where: { product: { storeId, deletedAt: null } },
     select: {
@@ -89,6 +92,7 @@ export async function loadStoreCatalogue(
     },
   });
   const bySku = new Map<string, CatalogueMatch[]>();
+  const byLooseSku = new Map<string, CatalogueMatch[]>();
   const listings: CatalogueMatch[] = [];
   for (const variant of variants) {
     const key = skuKey(variant.sku);
@@ -108,8 +112,14 @@ export async function loadStoreCatalogue(
     const existing = bySku.get(key);
     if (existing) existing.push(match);
     else bySku.set(key, [match]);
+    const loose = looseSkuKey(variant.sku);
+    if (loose) {
+      const similar = byLooseSku.get(loose);
+      if (similar) similar.push(match);
+      else byLooseSku.set(loose, [match]);
+    }
   }
-  return { bySku, listings };
+  return { bySku, byLooseSku, listings };
 }
 
 /**
@@ -173,10 +183,31 @@ export async function loadUnitsSold(args: {
   return sold;
 }
 
+/**
+ * The store's listings for a sheet SKU: those under the very SKU, and only
+ * when there are none, those under another way of writing it
+ * (`src/lib/sku-match.ts`). Two listings found that way are an ambiguous
+ * match like any other, and block the line.
+ */
+function listingsFor(
+  sku: string | null | undefined,
+  catalogue: ReadonlyMap<string, readonly CatalogueMatch[]>,
+  looseCatalogue: ReadonlyMap<string, readonly CatalogueMatch[]>,
+): { matches: readonly CatalogueMatch[]; similarSku: boolean } {
+  const exact = catalogue.get(skuKey(sku));
+  if (exact && exact.length > 0) return { matches: exact, similarSku: false };
+  const found = new Map<string, CatalogueMatch>();
+  for (const form of storeSkuForms(sku)) {
+    for (const match of looseCatalogue.get(form) ?? []) found.set(match.productVariantId, match);
+  }
+  return { matches: [...found.values()], similarSku: found.size > 0 };
+}
+
 export function matchRows(
   rows: readonly SheetRow[],
   catalogue: ReadonlyMap<string, readonly CatalogueMatch[]>,
   previousCosts: ReadonlyMap<string, number> = new Map(),
+  looseCatalogue: ReadonlyMap<string, readonly CatalogueMatch[]> = new Map(),
 ): MatchedRow[] {
   return rows.map((row) => ({
     line: row.line,
@@ -189,7 +220,7 @@ export function matchRows(
     category: row.category,
     upc: row.upc,
     details: row.details,
-    matches: catalogue.get(skuKey(row.sku)) ?? [],
+    ...listingsFor(row.sku, catalogue, looseCatalogue),
     previousCost: previousCosts.get(skuKey(row.sku)) ?? null,
   }));
 }
@@ -294,6 +325,9 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
     listings: number;
   }[] = [];
   const sheetSkus = new Set(args.sheet.rows.map((row) => skuKey(row.sku)).filter(Boolean));
+  // A listing the sheet names under another way of writing its SKU is on
+  // the list: it is never raised as one the supplier dropped.
+  const sheetSkuForms = new Set(args.sheet.rows.flatMap((row) => storeSkuForms(row.sku)));
   const detailsBudget = newDetailsBudget();
   for (const target of args.targets) {
     const catalogue = await loadStoreCatalogue(target.storeId);
@@ -303,16 +337,19 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
     });
     let items: ProposedItem[];
     try {
-      items = proposeItems(matchRows(args.sheet.rows, catalogue.bySku, previousCosts), {
-        multiplier: target.multiplier,
-        rounding: args.rounding,
-        reviewThresholdPct: args.reviewThresholdPct,
-        fullCatalogue,
-        supplierMarkers: markers,
-        // One count for the whole upload: refused the moment it is passed,
-        // before the rest of the sheet's details are built.
-        detailsBudget,
-      });
+      items = proposeItems(
+        matchRows(args.sheet.rows, catalogue.bySku, previousCosts, catalogue.byLooseSku),
+        {
+          multiplier: target.multiplier,
+          rounding: args.rounding,
+          reviewThresholdPct: args.reviewThresholdPct,
+          fullCatalogue,
+          supplierMarkers: markers,
+          // One count for the whole upload: refused the moment it is passed,
+          // before the rest of the sheet's details are built.
+          detailsBudget,
+        },
+      );
     } catch (error) {
       if (error instanceof DraftDetailsLimitError) throw new PricingValidationError(error.message);
       throw error;
@@ -324,7 +361,10 @@ export async function buildSupplierPriceUpdates(args: BuildArgs): Promise<BuiltU
         tagMatchesMarkers(listing.supplierTag, markers),
       );
       markedListings = marked.length;
-      const absent = marked.filter((listing) => !sheetSkus.has(skuKey(listing.sku)));
+      const absent = marked.filter(
+        (listing) =>
+          !sheetSkus.has(skuKey(listing.sku)) && !sheetSkuForms.has(looseSkuKey(listing.sku)),
+      );
       const sold = await loadUnitsSold({
         storeId: target.storeId,
         variantIds: absent.map((listing) => listing.productVariantId),
