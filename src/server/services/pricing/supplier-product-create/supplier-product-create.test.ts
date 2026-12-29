@@ -2367,7 +2367,13 @@ describe("the create path stays narrow", () => {
     // a category, which reads each product before it writes (its own guards
     // are in supplier-product-filing.test.ts).
     expect(naming(/new-listing-read/)).toEqual(
-      [SERVICE, "src/server/services/pricing/supplier-product-filing/file.ts"].sort(),
+      [
+        SERVICE,
+        "src/server/services/pricing/supplier-product-filing/file.ts",
+        // The repair of the first live update's duplicates reads a draft and
+        // its twin before it deletes (supplier-duplicate-drafts.test.ts).
+        "src/server/services/pricing/supplier-duplicate-drafts/remove.ts",
+      ].sort(),
     );
     expect(naming(/createSupplierProductsBatch\b/)).toEqual([SERVICE, ACTIONS].sort());
     expect(naming(/supplier-product-create\/create["'`]/)).toEqual([ACTIONS]);

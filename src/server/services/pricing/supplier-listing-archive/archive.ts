@@ -412,6 +412,11 @@ export async function archiveSupplierListingsBatch(
         }
         // Not hidden: the attempt did not land, and the line is judged afresh.
         await closeOpen();
+        if (onSheet.has(looseSkuKey(line.matchedSku ?? line.sku))) {
+          await mark("refused", "on_sheet_under_similar_sku");
+          result.refused += 1;
+          continue;
+        }
       }
       if (!onRecord) {
         await mark("refused", "listing_not_on_record");

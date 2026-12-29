@@ -184,6 +184,9 @@ async function openBatch(args: CreateBatchArgs): Promise<Opened> {
   const resolved = await resolveStoreCredentials(update.storeId);
   if (!resolved.ok) return refuse("no_store_connection", resolved.reason);
 
+  // Read before the lease is taken, so a failure here leaves none held.
+  const twins = await loadTwinIndex(update.storeId);
+
   const now = new Date();
   const until = new Date(now.getTime() + SEND_LEASE_MS);
   const leased = await prisma.supplierPriceUpdate.updateMany({
@@ -218,7 +221,7 @@ async function openBatch(args: CreateBatchArgs): Promise<Opened> {
     lease: { until },
     marker,
     categories,
-    twins: await loadTwinIndex(update.storeId),
+    twins,
   };
 }
 

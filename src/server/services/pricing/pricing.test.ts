@@ -277,6 +277,12 @@ describe("DP-1 execution-path canaries", () => {
     // none. Its own guards are in
     // supplier-product-filing/supplier-product-filing.test.ts.
     join("services", "pricing", "supplier-product-filing", "file.ts"),
+    // WIDENED for one repair (docs/46 §5.5.3, owner instruction 2026-12-28):
+    // the one module that deletes a listing, and only a hidden draft this
+    // feature created beside a twin listing the store still has. Run from a
+    // script by a named person; its own guards are in
+    // supplier-duplicate-drafts/supplier-duplicate-drafts.test.ts.
+    join("services", "pricing", "supplier-duplicate-drafts", "remove.ts"),
     // The verification check of a supplier price update (docs/46 §5.6) reads
     // listings from the store and can write to none: it imports the store's
     // readers only. Its own guards, which name every integration module it

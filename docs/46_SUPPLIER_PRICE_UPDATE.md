@@ -377,7 +377,7 @@ The first live update created 304 products the stores already listed. A sheet li
 - **A prefix the store adds.** Every 3M product is "3M 1527-0" on Best Buy Medical's sheet and "A3M 1527-0" in both stores: 171 on WellmartMedical.com and 133 on LifeSupply.ca, of which 171 and 123 were created again as hidden drafts.
 - **Spaces and punctuation.** "DYND 11554" against "DYND11554", "WA 777-PM2WAS" against "WA-777-PM2WAS": ten on LifeSupply.ca, all created again.
 
-Three things followed for each such product: a duplicate hidden draft, no new price for the real listing, and the real listing raised as "no longer on the list" (171 were marked to archive on WellmartMedical.com; none was hidden).
+Three things followed for each such product: a duplicate hidden draft, no new price for the real listing, and the real listing raised as "no longer on the list". On WellmartMedical.com 171 were marked to archive; the one hide batch that ran there (49 listings, 42 of them A3M) was put back in full the same hour, and no listing is hidden by this feature now.
 
 `src/lib/sku-match.ts` now gives the forms a store may hold a sheet's SKU under: its letters and digits alone, and the store's known prefix (`STORE_SKU_PREFIXES`, one entry, 3M to A3M; add to it only when a store's own listings show a pattern). The exact SKU is always tried first.
 
@@ -388,6 +388,21 @@ Three things followed for each such product: a duplicate hidden draft, no new pr
 5. **Filing** (`file.ts`). A created product with such a twin is a duplicate to be removed: it is set aside, not given a category.
 
 `sku-twins.ts` reads the synced catalogue for 4 and 5; it has no route to a store. The catalogue can be hours behind, so 4 is a second line behind the matching, not the first.
+
+### 5.5.3 Removing the duplicates (built December 28, 2026; a repair, run from a script)
+
+Owner instruction: remove the duplicates from the stores and correct the records. `supplier-duplicate-drafts/remove.ts` is the only module that deletes a listing, through `integrations/bigcommerce/product-draft-delete.ts`, which makes one request, a DELETE to one product by its id, with no body and no filter. It is run from `pnpm pricing:remove-duplicate-drafts` by a named person holding the store write permission, a dry run unless `--apply` is given (and, in production, the acknowledgement flag). No page, action, worker or schedule can reach it; a test fails if one names it.
+
+For each new-product line of an update whose SKU the synced catalogue shows once more, written differently, on a listing this feature did not create:
+
+1. **A draft was created for the line.** The draft is read from the store, then the twin. The draft is deleted only when the store still shows it hidden, not purchasable, under the same SKU and supplier marker, and still has the twin under another way of writing the SKU. Otherwise it is kept, with the reason. A draft the store no longer has needs only its records corrected.
+2. **Nothing was created for the line.** It is set aside (`excluded`), so nothing ever is.
+3. **The twin listing** is taken off the update's "no longer on the list" lines (`excluded`, kept), whether marked to archive or still to decide.
+4. **Records.** A deleted draft's line becomes `rolled_back` with the note `duplicate_removed`, and its record of creation `rolled_back` likewise, so it leaves Product Studio's "New from supplier" and the filing step.
+
+A product this feature created is never the twin that justifies a delete: two sheet lines that read alike ("DM TR 8024", "DM TR8024") made drafts of each other, and both are left for a person. It takes the update's lease, reads the create flags before each delete, stops at the first delete the store refuses, and can be bounded with `--limit`.
+
+After a run, this database's copy of each deleted draft stays until a full catalogue sync retires it. **The sheet must not be uploaded again before that sync**: the exact SKU is tried first, and it would match the dead copy instead of the real listing. Order: remove, full catalogue sync, upload.
 
 ### 5.6 Progress and the verification check (built; reads only)
 
