@@ -142,6 +142,40 @@ not agree with the linked listing's is flagged for a person to check. What Studi
 counts distinct images since the last restore of the listing, and a description since the last
 restore of it. `store-listings.ts` reads only.
 
+## 2.5.2 Store photos brought into a project (product owner, 2026-12-29)
+
+Instead of copying store photos from one store to another, a linked project's **Store photos** panel
+(inside the source photographs card) shows the photos of its listing and of the same SKU on the other
+stores, read from the last product sync. Each can be ticked as:
+
+- **Source**: an authoritative source photograph for research and every generated image, under the
+  same rules as an upload: at most four, and only until research has run;
+- **Keep**: one of the product's images, kept beside the generated compositions (up to twelve). A
+  photo kept but not a source is stored as asset kind `kept`, which research and generation never
+  read, so it can be added at any time.
+
+A photo can be both. "Bring in ticked photos" fetches each from the store's own image host only (the
+bounds of `fetchStoreImage`: https, a BigCommerce host, JPEG, PNG or WebP, 8 MiB, 15 seconds) and
+holds a copy in the project, recording which listing and image it came from (`origin`,
+`storeProductId`, `storeImageId`, `keepForListing`). Only the project's own listing and its twins are
+offered; nothing is written to any store. "Stop keeping" removes a kept-only copy, and leaves a
+photo that is also a source as a source. Audited as `product_studio.store_photos_imported` and
+`product_studio.store_photo_unkept`. Sending kept photos and Studio's images to a twin listing is
+the next stage (linking one project to several listings), under the publish switches and approval.
+
+Safeguards added at review: a twin whose name differs from the project's listing may share the SKU
+without being the same product, so its photos can be kept but never used as a source; at most six
+photos are brought in per press; every photo is fetched and checked first, then one transaction
+holding the project's row checks the research lock and the source count again and writes, and the
+audit row is written whatever happened. The kept list is read from the project's own records, so
+it stays visible if the store drops a photo. "Replace all" on the source photographs keeps a store
+photo that is also kept, as a kept photo.
+
+**Rollback note.** Code from before this change cannot read an asset of kind `kept` (Prisma refuses
+an enum value it does not know), so a project holding one would fail to open. Before rolling back
+past it, remove those rows (`DELETE FROM product_studio_assets WHERE kind = 'kept'`, a production
+write the owner decides) or roll forward instead.
+
 ## 2.6 A seller's image as the reference when there is no photograph (product owner, 2026-10-28)
 
 A product the store has no image of, and nobody has photographed, could not start: research is

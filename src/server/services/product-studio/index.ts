@@ -453,6 +453,8 @@ export async function getProductStudioProject(id: string) {
           publishedAt: true,
           bigCommerceImageId: true,
           autoReviewedAt: true,
+          origin: true,
+          keepForListing: true,
           createdAt: true,
         },
         orderBy: [{ kind: "asc" }, { compositionSlot: "asc" }, { revision: "desc" }],

@@ -177,7 +177,7 @@ describe("what the comparison suggests", () => {
   });
   it("says how many store photos each has, including one against none", () => {
     expect(twinAdvice(row({ imageCount: 1 }), row({ imageCount: 6 }))).toBe(
-      "This listing has 6 store photos; the linked listing has 1.",
+      "This listing has 6 store photos; the linked listing has 1. They can be brought in under Store photos.",
     );
     expect(twinAdvice(row({ imageCount: 0 }), row({ imageCount: 1 }))).toMatch(
       /has 1 store photo;/,
@@ -190,7 +190,6 @@ describe("what the comparison suggests", () => {
   it("names no action the page cannot take", () => {
     const all = [
       twinAdvice(row({ studioImagesPublished: 1 }), row({})),
-      twinAdvice(row({}), row({ imageCount: 9 })),
       twinAdvice(row({}), row({ otherProjectId: "q" })),
     ].join(" ");
     expect(all).not.toMatch(/copy|brought into|Finish one/i);

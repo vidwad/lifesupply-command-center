@@ -134,7 +134,7 @@ export function resolvePublishTarget(product: LinkedProduct | null | undefined):
 
 export type PublishableAsset = {
   id: string;
-  kind: "source" | "generated";
+  kind: "source" | "generated" | "kept";
   compositionSlot: number | null;
   revision: number;
   status: string;

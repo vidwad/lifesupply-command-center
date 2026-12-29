@@ -221,7 +221,7 @@ export function twinAdvice(linked: ListingRow, twin: ListingRow): string {
     twin.imageCount > linked.imageCount &&
     (linked.imageCount === 0 || twin.imageCount >= linked.imageCount + 2)
   ) {
-    return `This listing has ${twin.imageCount} store photo${twin.imageCount === 1 ? "" : "s"}; the linked listing has ${linked.imageCount}.`;
+    return `This listing has ${twin.imageCount} store photo${twin.imageCount === 1 ? "" : "s"}; the linked listing has ${linked.imageCount}. They can be brought in under Store photos.`;
   }
   if (twinDone && !studioDone) {
     return "Studio work is published here but not to the linked listing.";

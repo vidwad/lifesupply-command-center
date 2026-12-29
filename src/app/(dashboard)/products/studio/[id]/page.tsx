@@ -77,6 +77,7 @@ import {
 import { StudioActionForm } from "../studio-action-form";
 import { LinkProductPanel } from "./link-product-panel";
 import { StoreListingsCard } from "./store-listings-card";
+import { StorePhotosPanel } from "./store-photos-panel";
 import { PublishPanel } from "./publish-panel";
 import { SellerImagePanel } from "./seller-image-panel";
 import { WorkflowProgress } from "./workflow-progress";
@@ -492,6 +493,11 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                                 {seller.sellerName}
                               </a>
                             </p>
+                          ) : asset.origin === "store" ? (
+                            <p className="text-xs text-muted-foreground">
+                              From a store listing
+                              {asset.keepForListing ? " · kept for the product" : ""}
+                            </p>
                           ) : (
                             <p className="truncate text-xs text-muted-foreground">
                               {asset.fileName}
@@ -555,6 +561,13 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                     </div>
                   </StudioActionForm>
                 )}
+                {project.product ? (
+                  <StorePhotosPanel
+                    projectId={project.id}
+                    sourcesLocked={photosLocked}
+                    sourceCount={sourceAssets.length}
+                  />
+                ) : null}
               </CardContent>
             </Card>
 
