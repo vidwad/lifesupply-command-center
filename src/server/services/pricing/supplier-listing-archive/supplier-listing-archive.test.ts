@@ -1236,6 +1236,31 @@ describe("putting a batch back", () => {
       ["DYND11554", "refused", "on_sheet_under_similar_sku"],
       ["GONE-1", "sent", null],
     ]);
+
+    // An attempt left open on such a listing is settled first; found not to
+    // have hidden it, the listing is still refused, not hidden now.
+    db.lines = [
+      offList("A3M 1527-0", "1", { sendStatus: "queued" }),
+      offList("s1", "0", { kind: "new_product", sku: "3M 1527-0", matchedSku: null }),
+    ];
+    db.logs = [
+      {
+        id: "open1",
+        supplierPriceUpdateItemId: "A3M 1527-0",
+        status: "queued",
+        bigcommerceProductId: "1",
+        createdAt: new Date(),
+      },
+    ];
+    const reopened = liveStore({ 1: visible("A3M 1527-0") });
+    const settled = await archiveSupplierListingsBatch(batch);
+    expect(settled).toMatchObject({ written: 0, refused: 1 });
+    expect(puts(reopened)).toHaveLength(0);
+    expect(db.lines[0]).toMatchObject({
+      sendStatus: "refused",
+      sendNote: "on_sheet_under_similar_sku",
+    });
+    expect(db.logs[0]).toMatchObject({ status: "failed" });
   });
 
   it("leaves a listing changed since, one already back, one renamed and one gone, each with its reason", async () => {
