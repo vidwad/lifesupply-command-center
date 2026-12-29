@@ -35,6 +35,11 @@ export type NavItem = {
   icon: LucideIcon;
   permission: PermissionKey;
   badge?: string;
+  /**
+   * Other addresses whose pages belong to this item: screens reached from it
+   * that live beside its address, not beneath it.
+   */
+  alsoUnder?: readonly string[];
 };
 
 /**
@@ -114,6 +119,13 @@ export const PRIMARY_NAV: NavItem[] = [
     href: "/products/pricing/supplier-updates",
     icon: FileSpreadsheet,
     permission: PERMISSIONS.PRICING_VIEW,
+    // An update's own screens: what it sent, hid, created and its progress.
+    alsoUnder: [
+      "/products/pricing/supplier-sends",
+      "/products/pricing/supplier-archives",
+      "/products/pricing/supplier-new-products",
+      "/products/pricing/supplier-progress",
+    ],
   },
   {
     label: "Pricing operations",
@@ -240,20 +252,37 @@ export const NAV_GROUPS: NavGroup[] = GROUP_HREFS.map(([label, hrefs]) => ({
     .filter((item): item is NavItem => item != null),
 }));
 
-/** Whether the address is the item's page or one beneath it. */
-export function isNavItemActive(pathname: string, item: NavItem): boolean {
-  return pathname === item.href || pathname.startsWith(`${item.href}/`);
+/**
+ * The one item of `items` an address belongs to: the deepest matching one.
+ *
+ * Several items live under another's address (`/products/studio` and the
+ * pricing pages under `/products`, Product Studio runs under `/automation`),
+ * so a page there matches its parent too. The sidebar lights one item, the
+ * deepest, or the parent stays lit after moving to the child (owner report,
+ * 2026-12-28). Given the items a reader may see, a page whose own item is
+ * hidden from them falls back to the nearest one above it.
+ */
+export function activeNavItem<T extends Pick<NavItem, "href" | "alsoUnder">>(
+  pathname: string,
+  items: readonly T[],
+): T | null {
+  let best: T | null = null;
+  let bestLength = 0;
+  for (const item of items) {
+    for (const address of [item.href, ...(item.alsoUnder ?? [])]) {
+      const matches = pathname === address || pathname.startsWith(`${address}/`);
+      if (matches && address.length > bestLength) {
+        best = item;
+        bestLength = address.length;
+      }
+    }
+  }
+  return best;
 }
 
 /** The navigation item an address belongs to: the deepest matching one. */
 export function navItemForPath(pathname: string): NavItem | null {
-  let best: NavItem | null = null;
-  for (const item of PRIMARY_NAV) {
-    if (isNavItemActive(pathname, item) && (!best || item.href.length > best.href.length)) {
-      best = item;
-    }
-  }
-  return best;
+  return activeNavItem(pathname, PRIMARY_NAV);
 }
 
 export function navGroupForPath(pathname: string): NavGroup | null {

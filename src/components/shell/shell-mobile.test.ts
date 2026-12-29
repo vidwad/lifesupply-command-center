@@ -13,7 +13,13 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { NAV_GROUPS, PRIMARY_NAV, navGroupForPath, navItemForPath } from "./nav-config";
+import {
+  NAV_GROUPS,
+  PRIMARY_NAV,
+  activeNavItem,
+  navGroupForPath,
+  navItemForPath,
+} from "./nav-config";
 
 const read = (name: string) => readFileSync(join(__dirname, name), "utf8").replace(/\r\n/g, "\n");
 const ROOT = join(__dirname, "..", "..", "..");
@@ -87,6 +93,47 @@ describe("the sidebar groups every destination and the header names the open one
     expect(navItemForPath("/orders/123")?.href).toBe("/orders");
     expect(navGroupForPath("/orders/123")?.label).toBe("Commerce");
     expect(navItemForPath("/settings-that-do-not-exist")).toBeNull();
+  });
+
+  it("lights one sidebar item for an address, the deepest the reader can see (2026-12-28)", () => {
+    const lit = (pathname: string, items = PRIMARY_NAV) =>
+      items.filter((item) => item.href === activeNavItem(pathname, items)?.href).map((i) => i.href);
+    // A page under another item's address lights its own item, not both.
+    expect(lit("/products/studio")).toEqual(["/products/studio"]);
+    expect(lit("/products/studio/abc")).toEqual(["/products/studio"]);
+    expect(lit("/products/pricing")).toEqual(["/products/pricing"]);
+    expect(lit("/products/pricing/supplier-updates/x")).toEqual([
+      "/products/pricing/supplier-updates",
+    ]);
+    // An update's own screens live beside its address and belong to it.
+    for (const screen of ["progress", "sends", "archives", "new-products"]) {
+      expect(lit(`/products/pricing/supplier-${screen}/x`)).toEqual([
+        "/products/pricing/supplier-updates",
+      ]);
+    }
+    // No item of its own: the nearest one above.
+    expect(lit("/products/pricing/rules")).toEqual(["/products/pricing"]);
+    expect(lit("/automation/product-studio/new")).toEqual(["/automation/product-studio"]);
+    expect(lit("/products")).toEqual(["/products"]);
+    expect(lit("/products/abc123")).toEqual(["/products"]);
+    expect(lit("/productsX")).toEqual([]);
+    // Every item's own address lights that item alone.
+    for (const item of PRIMARY_NAV) expect(lit(item.href)).toEqual([item.href]);
+    // An item the reader cannot see falls back to the one above it.
+    const withoutStudio = PRIMARY_NAV.filter((item) => item.href !== "/products/studio");
+    expect(lit("/products/studio/abc", withoutStudio)).toEqual(["/products"]);
+    // The sidebar uses this rule and not the prefix match on its own.
+    const sidebar = read("AppSidebar.tsx");
+    expect(sidebar).toContain("active={item.href === activeHref}");
+    // Among the items the reader can see, not all of them.
+    expect(sidebar).toContain("groups.flatMap((group) => group.items)");
+    // A chosen item is lit before the address changes, and only until it does.
+    expect(sidebar).toContain("chosen && chosen.from === address");
+    expect(sidebar).toContain("const address = `${pathname}?${useSearchParams().toString()}`;");
+    expect(sidebar).toContain("if (seenAddress !== address) {");
+    expect(sidebar).toContain("setChosen(null);");
+    expect(sidebar).toContain("onChoose={() => setChosen({ href: item.href, from: address })}");
+    expect(sidebar).not.toContain("isNavItemActive");
   });
 
   it("the header shows the item's label and the sidebar collapses to icons with tooltips", () => {

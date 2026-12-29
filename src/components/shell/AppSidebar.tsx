@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { useEffect } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
 
 import {
   Sidebar,
@@ -22,7 +22,7 @@ import { cn } from "@/lib/utils";
 
 import { ContextOptionLists } from "./ContextOptionLists";
 import type { ContextOption } from "./context-params";
-import { NAV_GROUPS, isNavItemActive, type NavItem } from "./nav-config";
+import { NAV_GROUPS, activeNavItem, type NavItem } from "./nav-config";
 
 type Props = {
   permissions: string[];
@@ -58,6 +58,29 @@ export function AppSidebar({ permissions, divisions, periods, counts }: Props) {
     ...group,
     items: group.items.filter((item) => permissions.includes(item.permission)),
   })).filter((group) => group.items.length > 0);
+  // One item is lit: the deepest the reader can see that the address is under.
+  // The address only changes when the next page has arrived from the server,
+  // so a chosen item is lit at once and held until the address moves on;
+  // otherwise the old item stays lit for as long as a slow page takes.
+  const [chosen, setChosen] = useState<{ href: string; from: string } | null>(null);
+  // A choice ends when the address moves, wherever to: left in place, coming
+  // back to the page it was made on (the browser's Back) would light it again.
+  // The query counts as a move: a filter or page link clicked on the old
+  // screen while the chosen one is still loading replaces that navigation,
+  // and the choice must go with it.
+  const address = `${pathname}?${useSearchParams().toString()}`;
+  const [seenAddress, setSeenAddress] = useState(address);
+  if (seenAddress !== address) {
+    setSeenAddress(address);
+    setChosen(null);
+  }
+  const activeHref =
+    chosen && chosen.from === address
+      ? chosen.href
+      : activeNavItem(
+          pathname,
+          groups.flatMap((group) => group.items),
+        )?.href;
 
   return (
     <Sidebar
@@ -87,7 +110,8 @@ export function AppSidebar({ permissions, divisions, periods, counts }: Props) {
                   <NavEntry
                     key={item.href}
                     item={item}
-                    active={isNavItemActive(pathname, item)}
+                    active={item.href === activeHref}
+                    onChoose={() => setChosen({ href: item.href, from: address })}
                     badge={BADGES[item.href]?.(counts) ?? 0}
                   />
                 ))}
@@ -109,7 +133,17 @@ export function AppSidebar({ permissions, divisions, periods, counts }: Props) {
   );
 }
 
-function NavEntry({ item, active, badge }: { item: NavItem; active: boolean; badge: number }) {
+function NavEntry({
+  item,
+  active,
+  badge,
+  onChoose,
+}: {
+  item: NavItem;
+  active: boolean;
+  badge: number;
+  onChoose: () => void;
+}) {
   const Icon = item.icon;
   return (
     <SidebarMenuItem>
@@ -117,6 +151,16 @@ function NavEntry({ item, active, badge }: { item: NavItem; active: boolean; bad
         <Link
           href={item.href}
           aria-current={active ? "page" : undefined}
+          onClick={(event) => {
+            // A click that opens another tab or window leaves this page as it is.
+            const elsewhere =
+              event.button !== 0 ||
+              event.metaKey ||
+              event.ctrlKey ||
+              event.shiftKey ||
+              event.altKey;
+            if (!elsewhere) onChoose();
+          }}
           className={cn(
             active
               ? "bg-brand font-medium text-brand-foreground shadow-sm hover:bg-brand hover:text-brand-foreground"
