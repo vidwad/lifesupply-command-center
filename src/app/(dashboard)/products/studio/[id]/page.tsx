@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -293,7 +294,9 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
       ) : null}
 
       {project.product ? (
-        <StoreListingsCard projectId={project.id} productId={project.product.id} />
+        <Suspense fallback={null}>
+          <StoreListingsCard projectId={project.id} productId={project.product.id} />
+        </Suspense>
       ) : (
         <LinkProductPanel projectId={project.id} query={linkQuery} />
       )}

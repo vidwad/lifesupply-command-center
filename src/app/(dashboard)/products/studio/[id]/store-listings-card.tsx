@@ -43,7 +43,7 @@ export async function StoreListingsCard({
               } the same SKU.`}
         </span>
       </div>
-      <div className="overflow-x-auto">
+      <div className="relative overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
           <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
             <tr>
@@ -102,8 +102,11 @@ function ListingTableRow({ row }: { row: ListingRow }) {
         <span className="line-clamp-2">{row.name}</span>
         <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {row.sku ? <span className="font-mono">{row.sku}</span> : null}
-          {row.listingState === "hidden" ? <Badge variant="outline">Hidden</Badge> : null}
-          {row.listingState === "not_purchasable" ? (
+          {row.removed ? <Badge variant="destructive">Removed from store</Badge> : null}
+          {!row.removed && row.listingState === "hidden" ? (
+            <Badge variant="outline">Hidden</Badge>
+          ) : null}
+          {!row.removed && row.listingState === "not_purchasable" ? (
             <Badge variant="outline">Not purchasable</Badge>
           ) : null}
           {row.storeUrl ? (
@@ -126,6 +129,7 @@ function ListingTableRow({ row }: { row: ListingRow }) {
           <>
             {formatCurrency(row.salePrice)}{" "}
             <span className="text-xs text-muted-foreground line-through">
+              <span className="sr-only">was </span>
               {formatCurrency(row.price)}
             </span>
           </>

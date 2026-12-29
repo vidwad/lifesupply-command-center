@@ -14,6 +14,10 @@
 import { prisma } from "@/server/db/client";
 import { looseSkuKey } from "@/lib/sku-match";
 
+import { listingMatchesProject } from "./listing-identity";
+import { isRestorePayload } from "./restore-plan";
+import { absoluteListingUrl } from "./storefront";
+
 export type ListingRow = {
   productId: string;
   storeId: string | null;
@@ -29,7 +33,15 @@ export type ListingRow = {
   storeUrl: string | null;
   /** True for the listing this project is linked to. */
   linked: boolean;
-  /** Studio images and description published to this listing, from the publish log. */
+  /** The store no longer lists it (only ever the linked listing; twins are live). */
+  removed: boolean;
+  /** For a twin: its name agrees with the linked listing's, so it is likely the same product. */
+  sameName: boolean;
+  /**
+   * Studio images and description on this listing now, from the publish log:
+   * distinct images published since the last restore, and whether a
+   * description was published since the last restore of it.
+   */
   studioImagesPublished: number;
   studioDescriptionPublished: boolean;
   /** Another live Studio project for this listing, if one exists. */
@@ -63,11 +75,31 @@ function listingStateOf(status: string): ListingRow["listingState"] {
   return status === "draft" ? "hidden" : status === "inactive" ? "not_purchasable" : "live";
 }
 
-function absoluteUrl(storeUrl: string | null, path: string | null): string | null {
-  if (!path) return null;
-  if (/^https:\/\//i.test(path)) return path;
-  if (!storeUrl || !/^https:\/\//i.test(storeUrl) || !path.startsWith("/")) return null;
-  return `${storeUrl.replace(/\/+$/, "")}${path}`;
+type LogRow = {
+  productId: string | null;
+  kind: "image" | "description";
+  assetId: string | null;
+  requestPayload: unknown;
+};
+
+/**
+ * What Studio has on a listing now, from its succeeded publish rows in the
+ * order written. A restore undoes Studio's work on the listing, so it clears
+ * what came before it of the same kind; publishing one draft twice counts once.
+ */
+export function publishedNow(rows: readonly LogRow[]): { images: number; description: boolean } {
+  const images = new Set<string>();
+  let description = false;
+  for (const row of rows) {
+    const restore = isRestorePayload(row.requestPayload);
+    if (row.kind === "image") {
+      if (restore) images.clear();
+      else if (row.assetId) images.add(row.assetId);
+    } else {
+      description = !restore;
+    }
+  }
+  return { images: images.size, description };
 }
 
 const LISTING_SELECT = {
@@ -76,6 +108,7 @@ const LISTING_SELECT = {
   sku: true,
   url: true,
   status: true,
+  deletedAt: true,
   imageCount: true,
   descriptionLength: true,
   storeId: true,
@@ -119,10 +152,10 @@ export async function getStoreListings(args: {
   const rows = [linked, ...twins];
   const ids = rows.map((row) => row.id);
   const [logs, projects] = await Promise.all([
-    prisma.productStudioPublishLog.groupBy({
-      by: ["productId", "kind"],
+    prisma.productStudioPublishLog.findMany({
       where: { productId: { in: ids }, status: "succeeded" },
-      _count: { _all: true },
+      select: { productId: true, kind: true, assetId: true, requestPayload: true },
+      orderBy: { createdAt: "asc" },
     }),
     prisma.productStudioProject.findMany({
       where: {
@@ -141,8 +174,8 @@ export async function getStoreListings(args: {
       .filter((v): v is number => v != null && Number.isFinite(v) && v > 0);
     const price = prices.length > 0 ? Math.min(...prices) : null;
     const sale = sales.length > 0 ? Math.min(...sales) : null;
-    const count = (kind: "image" | "description") =>
-      logs.find((log) => log.productId === row.id && log.kind === kind)?._count._all ?? 0;
+    const studio = publishedNow(logs.filter((log) => log.productId === row.id));
+    const removed = row.deletedAt != null;
     return {
       productId: row.id,
       storeId: row.storeId,
@@ -154,30 +187,41 @@ export async function getStoreListings(args: {
       imageCount: row.imageCount,
       descriptionLength: row.descriptionLength,
       listingState: listingStateOf(row.status),
-      storeUrl: absoluteUrl(row.store?.url ?? null, row.url),
+      storeUrl: removed ? null : absoluteListingUrl(row.store?.url ?? null, row.url),
       linked: index === 0,
-      studioImagesPublished: count("image"),
-      studioDescriptionPublished: count("description") > 0,
+      removed,
+      sameName: index === 0 || listingMatchesProject(row.name, linked.name).ok,
+      studioImagesPublished: studio.images,
+      studioDescriptionPublished: studio.description,
       otherProjectId: projects.find((p) => p.productId === row.id)?.id ?? null,
     };
   });
 }
 
 /**
- * What the comparison suggests for a twin listing, in plain words. Pure, so
- * the page and the tests agree.
+ * What the comparison shows for a twin listing, in plain words: facts, not
+ * actions this page cannot yet take. Pure, so the page and the tests agree.
  */
 export function twinAdvice(linked: ListingRow, twin: ListingRow): string {
+  if (!twin.sameName) {
+    return "The names differ from the linked listing. Check it is the same product before using one for the other.";
+  }
+  if (linked.removed) {
+    return "The linked listing has been removed from its store; this one is still listed.";
+  }
   const studioDone = linked.studioImagesPublished > 0 || linked.studioDescriptionPublished;
   const twinDone = twin.studioImagesPublished > 0 || twin.studioDescriptionPublished;
   if (twin.otherProjectId && !twinDone) {
-    return "Has its own Studio project. Finish one and use it for both, rather than working twice.";
+    return "Has its own Studio project, not yet published. The same work may be under way twice.";
   }
   if (studioDone && !twinDone) {
-    return "Studio work is published to the linked listing only. This listing needs a copy of it, not a new project.";
+    return "Studio work is published to the linked listing only. This listing still shows the store's own content.";
   }
-  if (twin.imageCount > linked.imageCount + 1) {
-    return "This listing has more store photos. They can be brought into this project as source photographs.";
+  if (
+    twin.imageCount > linked.imageCount &&
+    (linked.imageCount === 0 || twin.imageCount >= linked.imageCount + 2)
+  ) {
+    return `This listing has ${twin.imageCount} store photo${twin.imageCount === 1 ? "" : "s"}; the linked listing has ${linked.imageCount}.`;
   }
   if (twinDone && !studioDone) {
     return "Studio work is published here but not to the linked listing.";

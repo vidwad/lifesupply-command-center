@@ -763,6 +763,8 @@ model ProductStudioPublishLog {
   @@index([projectId])
   @@index([assetId])
   @@index([status])
+  /// What Studio has published to a listing, for the Store listings card (2026-12-29).
+  @@index([productId, status])
   @@map("product_studio_publish_logs")
 }
 
