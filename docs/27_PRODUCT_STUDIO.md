@@ -125,6 +125,20 @@ Admin step in §5.5; the review workflow itself still publishes nothing.
   refused is named with the reason and the others are still deleted. Up to a hundred at a time.
   Nothing is sent to a store: a deleted project's published images and listing stay as they are.
 
+## 2.5.1 Store listings and the same product on other stores (product owner, 2026-12-29)
+
+A linked project shows a **Store listings** card at the top of its page: the listing it is linked to,
+and the same SKU on the other stores, side by side, with each listing's price, store photo count,
+description length, visibility, a link to the live listing, and what Product Studio has published to
+it (from the publish log). A line under the table says what the comparison suggests: a copy of work
+already published to the linked listing, store photos to bring in as source photographs, or one
+project instead of two. The Studio list also names each project's store.
+
+A twin is a live listing on another store whose SKU reduces to the same letters and digits. The
+lookup uses the SKU index with the usual spellings (spaces, hyphens, case), which covered 17,894 of
+the 17,982 SKUs carried by both stores on December 29, 2026; a SKU written very differently in the
+two stores is not found. `store-listings.ts` reads only.
+
 ## 2.6 A seller's image as the reference when there is no photograph (product owner, 2026-10-28)
 
 A product the store has no image of, and nobody has photographed, could not start: research is

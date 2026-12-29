@@ -39,8 +39,10 @@ describe("linking a project to a catalogue product", () => {
 
   it("the project page offers the panel only when there is no product", () => {
     const detail = page("products", "studio", "[id]", "page.tsx");
-    expect(detail).toContain(
-      "{project.product ? null : <LinkProductPanel projectId={project.id} query={linkQuery} />}",
+    // Linked: the store listings card (2026-12-29); not linked: the panel.
+    const flat = detail.replace(/\s+/g, " ");
+    expect(flat).toContain(
+      "{project.product ? ( <StoreListingsCard projectId={project.id} productId={project.product.id} /> ) : ( <LinkProductPanel projectId={project.id} query={linkQuery} /> )}",
     );
   });
 

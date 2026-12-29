@@ -355,7 +355,15 @@ export async function listProductStudioProjects(filter: ListProjectsFilter = {})
     orderBy: projectOrderBy(filter.sort, filter.dir ?? "asc", Boolean(filter.batchId)),
     take: 100,
     include: {
-      product: { select: { id: true, name: true, sku: true, deletedAt: true } },
+      product: {
+        select: {
+          id: true,
+          name: true,
+          sku: true,
+          deletedAt: true,
+          store: { select: { name: true } },
+        },
+      },
       // Small per-asset rows for the list's photo, approval and publish
       // counts (2026-10-26); never the bytes.
       assets: {
