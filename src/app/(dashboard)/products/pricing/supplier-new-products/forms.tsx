@@ -59,6 +59,10 @@ export function CreateBatchForm({
           ))}
         </select>
       </div>
+      <p className="text-sm text-muted-foreground">
+        A product takes about a second, so 500 take eight or nine minutes. Keep this page open until
+        the batch reports back.
+      </p>
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" name="confirm" className="mt-1" />
         <span>

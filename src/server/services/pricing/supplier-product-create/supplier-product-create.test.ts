@@ -263,9 +263,10 @@ describe("the supplier marker a new product is given", () => {
     expect(storedMarkers(" , ")).toEqual([]);
   });
 
-  it("offers small batches and needs its own flag", () => {
-    expect([...CREATE_BATCH_SIZES]).toEqual([10, 50]);
-    expect(MAX_CREATE_BATCH).toBe(50);
+  it("offers batches of up to five hundred and needs its own flag", () => {
+    expect([...CREATE_BATCH_SIZES]).toEqual([10, 50, 200, 500]);
+    expect(MAX_CREATE_BATCH).toBe(500);
+    expect(CREATE_TIME_BUDGET_MS).toBe(12 * 60_000);
     expect([...REQUIRED_CREATE_FLAGS]).toEqual([
       "pricing.intelligence",
       "pricing.supplier_product_create",
@@ -1137,25 +1138,27 @@ describe("creating a batch", () => {
 
   it("takes at most the batch size, untried lines by SKU, and never more than the maximum", async () => {
     const { createSupplierProductsBatch } = await import("./create");
-    db.lines = Array.from({ length: 70 }, (_, i) => toAdd(`S${String(i).padStart(2, "0")}`));
+    db.lines = Array.from({ length: 520 }, (_, i) => toAdd(`S${String(i).padStart(3, "0")}`));
     const calls = liveStore([]);
     expect(await createSupplierProductsBatch({ ...batch, batchSize: 10 })).toMatchObject({
       attempted: 10,
       created: 10,
     });
     expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual(
-      Array.from({ length: 10 }, (_, i) => `S0${i}`),
+      Array.from({ length: 10 }, (_, i) => `S00${i}`),
     );
     expect(await createSupplierProductsBatch({ ...batch, batchSize: 5000 })).toMatchObject({
-      attempted: 50,
-      created: 50,
+      attempted: 500,
+      created: 500,
     });
+    // Ten lines are left for the next press.
+    expect(db.lines.filter((line) => line.sendStatus == null)).toHaveLength(10);
     for (const bad of [0, -1, 2.5, Number.NaN]) {
       await expect(createSupplierProductsBatch({ ...batch, batchSize: bad })).rejects.toThrow(
         /how many/,
       );
     }
-    expect(posts(calls)).toHaveLength(60);
+    expect(posts(calls)).toHaveLength(510);
   });
 
   it("stops taking lines when the time budget is spent", async () => {

@@ -37,11 +37,20 @@ export const REQUIRED_CREATE_FLAGS = [
 
 export const CREATE_PERMISSION = "pricing.writeback_bigcommerce";
 
-/** Products one press may attempt, and the choices offered. */
-export const CREATE_BATCH_SIZES = [10, 50] as const;
-export const MAX_CREATE_BATCH = 50;
-/** A batch stops taking new lines after this long, whatever its size. */
-export const CREATE_TIME_BUDGET_MS = 60_000;
+/**
+ * Products one press may attempt, and the choices offered. Up to 500 by the
+ * owner's instruction of December 28, 2026, after the first live batches of
+ * fifty on a store with more than a thousand products to add.
+ */
+export const CREATE_BATCH_SIZES = [10, 50, 200, 500] as const;
+export const MAX_CREATE_BATCH = 500;
+/**
+ * A batch stops taking new lines after this long, whatever its size. The
+ * first live batches took about a second a product (a read, then the
+ * request), so five hundred need eight or nine minutes; a batch that runs
+ * out of time stops cleanly and the next press carries on.
+ */
+export const CREATE_TIME_BUDGET_MS = 12 * 60_000;
 
 /** Answers that mean the store refused this product and created nothing. */
 export const CREATE_REJECTION_STATUSES: readonly number[] = [400, 409, 422];
