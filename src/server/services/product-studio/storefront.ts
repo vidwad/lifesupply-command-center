@@ -83,7 +83,9 @@ type ProjectRow = Awaited<ReturnType<typeof readCompleted>>[number];
 /**
  * The image a tile shows: the one chosen as the listing's main image, else
  * the latest published composition (lowest slot first), else the first
- * authoritative photograph. Only assets with a stored thumbnail qualify.
+ * authoritative photograph. Only assets with a stored thumbnail qualify, and
+ * a photograph taken from another seller's listing never does: the tile reads
+ * as the store listing, and that image was never ours to show as it.
  */
 export function tileImageFor(project: {
   mainImageAssetId: string | null;
@@ -94,6 +96,7 @@ export function tileImageFor(project: {
     revision: number;
     publishedAt: Date | null;
     hasThumbnail: boolean;
+    fromSeller?: boolean;
   }[];
 }): string | null {
   const usable = project.assets.filter((asset) => asset.hasThumbnail);
@@ -108,10 +111,11 @@ export function tileImageFor(project: {
         a.id.localeCompare(b.id),
     );
   if (published[0]) return published[0].id;
-  return usable.find((asset) => asset.kind === "source")?.id ?? null;
+  return usable.find((asset) => asset.kind === "source" && !asset.fromSeller)?.id ?? null;
 }
 
-function absoluteListingUrl(storeUrl: string | null, path: string | null): string | null {
+/** The live listing's address: https only, from a stored https URL or the store's https URL and a path. */
+export function absoluteListingUrl(storeUrl: string | null, path: string | null): string | null {
   if (!path) return null;
   if (/^https:\/\//i.test(path)) return path;
   if (!storeUrl || !/^https:\/\//i.test(storeUrl) || !path.startsWith("/")) return null;
@@ -150,6 +154,7 @@ async function readCompleted(filter: ListProjectsFilter) {
           compositionSlot: true,
           revision: true,
           publishedAt: true,
+          sellerCandidate: { select: { id: true } },
         },
       },
     },
@@ -181,7 +186,10 @@ function toTile(
     .filter((v): v is number => v != null && Number.isFinite(v) && v > 0);
   const price = prices.length > 0 ? Math.min(...prices) : null;
   const salePrice = sales.length > 0 ? Math.min(...sales) : null;
-  const categoryId = product?.categoryId ?? null;
+  // A category whose row is not held is treated as no category, in the menu
+  // and in the grouped grid alike.
+  const categoryId =
+    product?.categoryId && categories.has(product.categoryId) ? product.categoryId : null;
   const department = categoryId ? topLevelOf(categoryId, categories) : null;
   return {
     projectId: project.id,
@@ -199,7 +207,11 @@ function toTile(
     priceFrom: new Set(prices).size > 1,
     imageAssetId: tileImageFor({
       mainImageAssetId: project.mainImageAssetId,
-      assets: project.assets.map((asset) => ({ ...asset, hasThumbnail: withThumb.has(asset.id) })),
+      assets: project.assets.map((asset) => ({
+        ...asset,
+        hasThumbnail: withThumb.has(asset.id),
+        fromSeller: asset.sellerCandidate != null,
+      })),
     }),
     status: project.status,
     removed: Boolean(product?.deletedAt),
@@ -254,11 +266,13 @@ export function sortTiles(tiles: StorefrontTile[], sort: StorefrontSort): Storef
     case "newest":
       return copy.sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || byName(a, b));
     case "category":
-      // Departments A–Z, uncategorised last, then category, then name.
+      // Departments A–Z (by id within a name, so a name two stores share
+      // stays two groups), uncategorised last, then category, then name.
       return copy.sort(
         (a, b) =>
-          (a.departmentName == null ? 1 : 0) - (b.departmentName == null ? 1 : 0) ||
+          (a.departmentId == null ? 1 : 0) - (b.departmentId == null ? 1 : 0) ||
           (a.departmentName ?? "").localeCompare(b.departmentName ?? "") ||
+          (a.departmentId ?? "").localeCompare(b.departmentId ?? "") ||
           (a.categoryName ?? "").localeCompare(b.categoryName ?? "") ||
           byName(a, b),
       );
@@ -309,28 +323,39 @@ export async function getCompletedStorefront(args: {
   const categoryIds = [
     ...new Set(projects.map((p) => p.product?.categoryId).filter((id): id is string => !!id)),
   ];
-  // The categories these products sit in and every ancestor, for the menu.
+  const storeIds = [
+    ...new Set(projects.map((p) => p.product?.store?.id).filter((id): id is string => !!id)),
+  ];
+  // One read: the stores' categories (a few hundred rows), which hold every
+  // ancestor, plus any category of these products kept without a store.
   const categories = new Map<string, { name: string; parentCategoryId: string | null }>();
-  let frontier = categoryIds;
-  for (let depth = 0; frontier.length > 0 && depth < 8; depth += 1) {
+  if (categoryIds.length > 0) {
     const rows = await prisma.category.findMany({
-      where: { id: { in: frontier } },
+      where: { OR: [{ storeId: { in: storeIds } }, { id: { in: categoryIds } }] },
       select: { id: true, name: true, parentCategoryId: true },
     });
     for (const row of rows) categories.set(row.id, row);
-    frontier = [
-      ...new Set(
-        rows
-          .map((row) => row.parentCategoryId)
-          .filter((id): id is string => !!id && !categories.has(id)),
-      ),
-    ];
   }
   const withThumb = await thumbnailIds(projects.map((p) => p.id));
   const all = projects.map((project) => toTile(project, withThumb, categories));
 
   const storeCounts = new Map<string, { id: string; name: string; count: number }>();
+  // Two stores may share a top-level category name: only then, say which store.
+  const idsByName = new Map<string, Set<string>>();
   for (const tile of all) {
+    if (!tile.departmentId || !tile.departmentName) continue;
+    const ids = idsByName.get(tile.departmentName) ?? new Set<string>();
+    ids.add(tile.departmentId);
+    idsByName.set(tile.departmentName, ids);
+  }
+  for (const tile of all) {
+    if (
+      tile.departmentName &&
+      tile.storeName &&
+      (idsByName.get(tile.departmentName)?.size ?? 0) > 1
+    ) {
+      tile.departmentName = `${tile.departmentName} (${tile.storeName})`;
+    }
     if (!tile.storeId) continue;
     const entry = storeCounts.get(tile.storeId) ?? {
       id: tile.storeId,

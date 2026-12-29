@@ -25,8 +25,8 @@ vi.mock("@/server/db/client", () => ({
       findMany: async () => [...db.thumbs].map((id) => ({ id })),
     },
     category: {
-      findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
-        db.categories.filter((c) => where.id.in.includes(c.id)),
+      // The storefront reads its stores' categories in one query.
+      findMany: async () => db.categories,
     },
   },
 }));
@@ -34,7 +34,9 @@ vi.mock("@/server/audit", () => ({ writeAudit: vi.fn() }));
 vi.mock("@/server/inngest/client", () => ({ inngest: { send: vi.fn() } }));
 vi.mock("@/server/services/feature-flags", () => ({ requireFeature: vi.fn() }));
 
+import { productStudioProjectWhere } from "./index";
 import {
+  absoluteListingUrl,
   buildMenu,
   getCompletedStorefront,
   parseStorefrontSort,
@@ -80,6 +82,22 @@ describe("the tile's image", () => {
         assets: [asset("s", { kind: "source", publishedAt: null, compositionSlot: null })],
       }),
     ).toBe("s");
+  });
+
+  it("never another seller's photograph", () => {
+    expect(
+      tileImageFor({
+        mainImageAssetId: null,
+        assets: [
+          asset("seller", {
+            kind: "source",
+            publishedAt: null,
+            compositionSlot: null,
+            fromSeller: true,
+          }),
+        ],
+      }),
+    ).toBeNull();
   });
 
   it("only an asset with a stored thumbnail qualifies", () => {
@@ -223,7 +241,7 @@ describe("the storefront read", () => {
     ];
     db.thumbs = new Set(["img1"]);
     const result = await getCompletedStorefront({ filter: {}, sort: "price_asc", page: 1 });
-    expect(JSON.stringify(db.where)).toContain("approved");
+    expect(db.where).toEqual(productStudioProjectWhere({ tab: "completed" }));
     expect(result.total).toBe(60);
     expect(result.tiles).toHaveLength(STOREFRONT_PAGE_SIZE);
     expect(result.pageCount).toBe(2);
@@ -258,8 +276,20 @@ describe("the storefront read", () => {
     expect(search.tiles.map((t) => t.projectId)).toEqual(["p12"]);
   });
 
+  it("builds only https listing addresses", () => {
+    expect(absoluteListingUrl("https://www.lifesupply.ca/", "/a-b")).toBe(
+      "https://www.lifesupply.ca/a-b",
+    );
+    expect(absoluteListingUrl(null, "https://x.example/p")).toBe("https://x.example/p");
+    expect(absoluteListingUrl("http://www.lifesupply.ca", "/a")).toBeNull();
+    expect(absoluteListingUrl("https://www.lifesupply.ca", "javascript:alert(1)")).toBeNull();
+    expect(absoluteListingUrl("https://www.lifesupply.ca", "a-b")).toBeNull();
+    expect(absoluteListingUrl("https://www.lifesupply.ca", null)).toBeNull();
+  });
+
   it("reads only: no write, no store client, no full image bytes", () => {
     const source = readFileSync(join(__dirname, "storefront.ts"), "utf8");
+    expect(source).not.toMatch(/reportThumbnail: true/);
     expect(source).not.toMatch(/\.(create|update|upsert|delete|deleteMany|updateMany)\(/);
     expect(source).not.toMatch(/integrations\/|bigcommerce/i);
     expect(source).not.toMatch(/\bdata: true/);

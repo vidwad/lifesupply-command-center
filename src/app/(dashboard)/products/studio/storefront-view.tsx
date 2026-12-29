@@ -54,7 +54,7 @@ export function StorefrontView({
   );
   const menuTotal = result.menu.reduce((sum, e) => sum + e.count, 0) + result.uncategorised;
 
-  const menu = (
+  const menu = (suffix: string) => (
     <nav aria-label="Categories" className="space-y-4 text-sm">
       <form method="GET" action="/products/studio" role="search" className="flex gap-1">
         {base.map(([key, value], index) => (
@@ -65,11 +65,11 @@ export function StorefrontView({
         {params.order && params.order !== "recent" ? (
           <input type="hidden" name="order" value={params.order} />
         ) : null}
-        <label className="sr-only" htmlFor="storefront-q">
+        <label className="sr-only" htmlFor={`storefront-q-${suffix}`}>
           Search completed products
         </label>
         <input
-          id="storefront-q"
+          id={`storefront-q-${suffix}`}
           name="q"
           defaultValue={params.q ?? ""}
           placeholder="Search name or SKU"
@@ -159,10 +159,10 @@ export function StorefrontView({
   return (
     <div className="grid gap-6 md:grid-cols-[220px_minmax(0,1fr)]">
       {/* The menu: a column beside the grid, folded away on a phone. */}
-      <aside className="hidden md:block">{menu}</aside>
+      <aside className="hidden md:block">{menu("side")}</aside>
       <details className="rounded-md border p-3 md:hidden">
         <summary className="cursor-pointer text-sm font-medium">Search and categories</summary>
-        <div className="mt-3">{menu}</div>
+        <div className="mt-3">{menu("panel")}</div>
       </details>
 
       <div className="min-w-0 space-y-4">
@@ -197,12 +197,14 @@ export function StorefrontView({
             {result.tiles.map((tile, index) => {
               const heading =
                 grouped &&
-                (index === 0 || result.tiles[index - 1]?.departmentName !== tile.departmentName) ? (
+                (index === 0 || result.tiles[index - 1]?.departmentId !== tile.departmentId) ? (
                   <li
                     key={`h-${tile.departmentId ?? "none"}`}
                     className="col-span-full border-b pb-1 pt-3 text-sm font-semibold first:pt-0"
                   >
-                    {tile.departmentName ?? "No category"}
+                    <h3 className="text-sm font-semibold">
+                      {tile.departmentName ?? "No category"}
+                    </h3>
                   </li>
                 ) : null;
               return [heading, <ProductTile key={tile.projectId} tile={tile} />];
@@ -279,7 +281,12 @@ function ProductTile({ tile }: { tile: StorefrontTile }) {
           className="block h-4 w-4 accent-primary"
         />
       </div>
-      <Link href={projectHref} className="block aspect-square bg-white" tabIndex={-1}>
+      <Link
+        href={projectHref}
+        className="block aspect-square bg-white"
+        tabIndex={-1}
+        aria-hidden="true"
+      >
         {tile.imageAssetId ? (
           // eslint-disable-next-line @next/next/no-img-element -- an authenticated API route
           <img
