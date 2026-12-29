@@ -30,9 +30,14 @@ import {
   projectTabFor,
   summarizeProjectAssets,
 } from "@/server/services/product-studio";
+import {
+  getCompletedStorefront,
+  parseStorefrontSort,
+} from "@/server/services/product-studio/storefront";
 
 import { ProjectActions } from "./project-actions";
 import { ReportBar, STUDIO_REPORT_FORM_ID } from "./report-bar";
+import { StorefrontView } from "./storefront-view";
 
 export const metadata = { title: "Product Studio" };
 export const dynamic = "force-dynamic";
@@ -50,6 +55,12 @@ type SearchParams = {
   listing?: string;
   /** "completed" (2026-12-29): the finished projects; anything else is the open work. */
   tab?: string;
+  /** The storefront view of Completed (2026-12-29): store, category, search, order, page. */
+  store?: string;
+  cat?: string;
+  q?: string;
+  order?: string;
+  page?: string;
 };
 
 /** The sort choices offered in both layouts; the list's column headers offer more. */
@@ -106,16 +117,38 @@ export default async function ProductStudioPage({
     listing,
     batchCounts: batchId ? statusCounts : undefined,
   });
-  const projects = await listProductStudioProjects({
-    batchId,
-    includeIds,
-    status,
-    listing,
-    tab,
-    sort,
-    dir,
-  });
-  const first = batchId ? projects[0] : null;
+  // Completed in the cards layout is a storefront (product owner, 2026-12-29);
+  // the list layout stays the table.
+  const storefront = tab === "completed" && view === "cards";
+  const storefrontParams = {
+    store: params.store?.trim() || undefined,
+    cat: params.cat?.trim() || undefined,
+    q: params.q?.trim().slice(0, 100) || undefined,
+    order: parseStorefrontSort(params.order),
+    page: Number(params.page) || 1,
+  };
+  const [projects, store] = await Promise.all([
+    storefront
+      ? Promise.resolve([] as Awaited<ReturnType<typeof listProductStudioProjects>>)
+      : listProductStudioProjects({ batchId, includeIds, status, listing, tab, sort, dir }),
+    storefront
+      ? getCompletedStorefront({
+          filter: { batchId, includeIds, status, listing },
+          storeId: storefrontParams.store,
+          categoryId: storefrontParams.cat,
+          query: storefrontParams.q,
+          sort: storefrontParams.order,
+          page: storefrontParams.page,
+        })
+      : Promise.resolve(null),
+  ]);
+  const first = !batchId
+    ? null
+    : store
+      ? store.tiles[0]
+        ? { id: store.tiles[0].projectId }
+        : null
+      : projects[0];
   const carriedTab = !status && !listing ? tab : undefined;
   const carried = { batch: batchId ?? undefined, view, status, listing, tab: carriedTab };
   // One link builder for the layout toggle, the status pills and the sort
@@ -173,7 +206,7 @@ export default async function ProductStudioPage({
                 className="rounded-r-none"
               >
                 <Link href={viewHref("cards")} aria-current={view === "cards" ? "page" : undefined}>
-                  <LayoutGrid /> Cards
+                  <LayoutGrid /> {tab === "completed" ? "Store" : "Cards"}
                 </Link>
               </Button>
               <Button
@@ -285,7 +318,7 @@ export default async function ProductStudioPage({
             />
           ) : null}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className={storefront ? "hidden" : "flex flex-wrap items-center gap-2"}>
           <span className="text-xs font-medium text-muted-foreground">Sort</span>
           {SORT_CHOICES.map((choice) => {
             const active =
@@ -311,13 +344,29 @@ export default async function ProductStudioPage({
             the view, so a selection never carries over to another tab. */}
         {projects.length > 0 || statusCounts.all + statusCounts.removed > 0 ? (
           <ReportBar
-            key={`${tab}:${status ?? ""}:${listing ?? ""}`}
-            total={projects.length}
+            key={`${tab}:${status ?? ""}:${listing ?? ""}:${view}:${
+              storefront ? JSON.stringify(storefrontParams) : ""
+            }`}
+            total={store ? store.tiles.length : projects.length}
             canAutopilot={canAutopilot}
           />
         ) : null}
 
-        {projects.length === 0 ? (
+        {store ? (
+          <StorefrontView
+            result={store}
+            params={storefrontParams}
+            base={[
+              ...(batchId ? [["batch", batchId] as [string, string]] : []),
+              ...includeIds.map((id) => ["id", id] as [string, string]),
+              ...(status
+                ? [["status", status] as [string, string]]
+                : listing
+                  ? [["listing", listing] as [string, string]]
+                  : [["tab", "completed"] as [string, string]]),
+            ]}
+          />
+        ) : projects.length === 0 ? (
           <EmptyState
             icon={Sparkles}
             title={

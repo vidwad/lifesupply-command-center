@@ -95,6 +95,19 @@ Admin step in §5.5; the review workflow itself still publishes nothing.
   completed", so that tab's pills need not add up to its total. A batch opened without a tab
   (from the products list, or a project's "Batch" link) opens on Completed when none of its
   projects is open. The button that starts a workspace reads "New product".
+- **Completed as a storefront (product owner, 2026-12-29).** In the cards layout (labelled
+  "Store" on that tab) the Completed tab shows each project as a product in a store: the published
+  image (the chosen main image, else the first published composition, else a photograph), the
+  listing's store price with any sale price, its category, its store, a link to the live listing,
+  and badges for a listing removed, hidden or not purchasable. A menu beside the grid lists the
+  top-level store categories with counts, opening one shows its subcategories, and a store filter
+  and a name or SKU search sit above it; on a phone the menu folds into a panel. Sorts: recently
+  updated, grouped by category (department headings in the grid), name, price either way, and
+  newest. 48 products a page. The list layout stays the table. `storefront.ts` reads only, from
+  what the store sync and Product Studio already hold, and never asks a store; tiles load the stored
+  640-pixel thumbnail through `/api/product-studio/assets/{id}?size=thumb`, never the full file.
+  The category is the one category the sync records for a product, which on LifeSupply.ca is
+  sometimes a supplier or brand category (for example BBM01).
 - **Deleting the selected projects (product owner, 2026-12-29).** The selection bar has "Delete
   selected", in both layouts. A second press confirms, naming how many go. Each project is deleted
   through the same service as the Delete on its card, so the same permissions and refusals apply

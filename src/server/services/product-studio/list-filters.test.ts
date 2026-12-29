@@ -80,7 +80,7 @@ describe("projects whose product the store no longer lists (product owner, 2026-
       "const status = listing ? undefined : parseProjectStatusFilter(params.status);",
     );
     expect(page.replace(/\s+/g, " ")).toContain(
-      "listProductStudioProjects({ batchId, includeIds, status, listing, tab, sort, dir, })",
+      "listProductStudioProjects({ batchId, includeIds, status, listing, tab, sort, dir })",
     );
     expect(page.match(/Removed from store/g)?.length).toBe(3);
   });
