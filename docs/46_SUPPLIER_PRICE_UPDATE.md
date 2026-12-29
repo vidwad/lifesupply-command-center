@@ -370,6 +370,25 @@ A product created from now on is recorded as filed when it is created with a cat
 
 Not done: nothing here changes a category once a product has one, files a product that is shown or purchasable, or touches a listing this feature did not create. No request from this module has reached a real store when this was written: whether the store repeats `categories` in its answer to the PUT is unproven, and an answer that does not is treated as not confirmed and read again.
 
+### 5.5.2 A SKU the store writes differently (found and fixed December 28, 2026)
+
+The first live update created 304 products the stores already listed. A sheet line is matched to a listing by SKU, ignoring case and outer spaces, and two differences defeated that:
+
+- **A prefix the store adds.** Every 3M product is "3M 1527-0" on Best Buy Medical's sheet and "A3M 1527-0" in both stores: 171 on WellmartMedical.com and 133 on LifeSupply.ca, of which 171 and 123 were created again as hidden drafts.
+- **Spaces and punctuation.** "DYND 11554" against "DYND11554", "WA 777-PM2WAS" against "WA-777-PM2WAS": ten on LifeSupply.ca, all created again.
+
+Three things followed for each such product: a duplicate hidden draft, no new price for the real listing, and the real listing raised as "no longer on the list" (171 were marked to archive on WellmartMedical.com; none was hidden).
+
+`src/lib/sku-match.ts` now gives the forms a store may hold a sheet's SKU under: its letters and digits alone, and the store's known prefix (`STORE_SKU_PREFIXES`, one entry, 3M to A3M; add to it only when a store's own listings show a pattern). The exact SKU is always tried first.
+
+1. **Matching** (`matchRows`). A line with no listing under its very SKU is matched to the listing under one of those forms. It becomes a price change for that listing, under the store's SKU, and waits for a person with the reason "matched to a listing whose SKU is written differently". Two such listings block the line as ambiguous.
+2. **Off the list.** A listing whose SKU is a form of any sheet SKU is on the list, and is not raised.
+3. **Hiding** (`archive.ts`). A line marked to archive whose SKU is a form of a sheet SKU in the same update is refused before the store is read. This is what protects the 171 already marked.
+4. **Creating** (`create.ts`). A line the synced catalogue shows under another form is refused, "the store already lists this product under a SKU written differently".
+5. **Filing** (`file.ts`). A created product with such a twin is a duplicate to be removed: it is set aside, not given a category.
+
+`sku-twins.ts` reads the synced catalogue for 4 and 5; it has no route to a store. The catalogue can be hours behind, so 4 is a second line behind the matching, not the first.
+
 ### 5.6 Progress and the verification check (built; reads only)
 
 Owner request, December 28, 2026: while an update runs, one screen shows what is progressing and on which store, how many prices went up, went down or did not change, how many products were added and how many archived; and afterwards a random check, on about a hundred products, that the right things happened under the rules.

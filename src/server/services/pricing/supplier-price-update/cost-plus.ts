@@ -172,6 +172,7 @@ export type BlockedReason =
 
 /** Why a line waits for a person before it may be approved. */
 export type ReviewReason =
+  | "similar_sku"
   | "marked_for_another_supplier"
   | "cost_above_current_price"
   | "cost_changed_sharply"
@@ -192,6 +193,8 @@ export const REASON_LABELS: Record<BlockedReason | ReviewReason, string> = {
   unmatched_sku: "SKU not found in this store",
   ambiguous_sku: "SKU matches more than one listing in this store",
   duplicate_sku: "SKU appears more than once in the sheet",
+  similar_sku:
+    "Matched to a listing whose SKU is written differently in the store; confirm it is the same product",
   marked_for_another_supplier: "Listing is marked for another supplier",
   cost_above_current_price: "New cost is at or above the current selling price",
   cost_changed_sharply: "Cost moved sharply since this supplier's last list",
@@ -222,6 +225,8 @@ export type MatchedRow = {
   details?: (() => readonly (readonly [string, string])[]) | null;
   /** Catalogue rows in this store carrying the SKU. */
   matches: readonly CatalogueMatch[];
+  /** The rows were found under another way of writing the SKU, not the SKU itself. */
+  similarSku?: boolean;
   /** The cost this supplier's last approved list recorded for the SKU. */
   previousCost?: number | null;
 };
@@ -571,6 +576,10 @@ export function proposeItems(
       reason,
     });
 
+    // Found under another way of writing the SKU ("3M 1527-0" on the sheet,
+    // "A3M 1527-0" in the store): a person confirms it is the same product
+    // before its price is part of an approval.
+    if (row.similarSku) return held("similar_sku");
     if (current == null) return held("no_current_price");
     if (toCents(current) === toCents(proposed)) {
       return { ...priced, status: "unchanged", reason: null };

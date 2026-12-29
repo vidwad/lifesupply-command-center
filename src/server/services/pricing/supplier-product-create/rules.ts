@@ -391,6 +391,8 @@ export const CREATE_NOTE_LABELS: Record<string, string> = {
   no_marker: "The update has no supplier marker to give the product",
   not_sendable: "The line does not fit the store's limits",
   sku_already_in_store: "The store already has a listing under this SKU; nothing was created",
+  similar_sku_in_store:
+    "The store already lists this product under a SKU written differently; nothing was created",
   read_failed: "The store could not be read for this SKU",
   store_rejected: "The store rejected the product; see what it said below",
   [CREATE_CATEGORY_REFUSED]:

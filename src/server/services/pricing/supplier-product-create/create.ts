@@ -45,6 +45,7 @@ import type { Prisma } from "@prisma/client";
 
 import { SEND_LEASE_MS } from "../supplier-price-send/rules";
 import { ACTIVE_RUN_STATUSES, runIsLive } from "../supplier-price-send/run-state";
+import { loadTwinIndex, twinsOf, type TwinIndex } from "../sku-twins";
 import { PricingValidationError } from "../validation";
 import { approvedCreateApprovalId } from "./approval";
 import {
@@ -116,6 +117,7 @@ type Opened = {
   lease: Lease;
   marker: string;
   categories: StoreCategory[];
+  twins: TwinIndex;
 };
 
 async function openBatch(args: CreateBatchArgs): Promise<Opened> {
@@ -216,6 +218,7 @@ async function openBatch(args: CreateBatchArgs): Promise<Opened> {
     lease: { until },
     marker,
     categories,
+    twins: await loadTwinIndex(update.storeId),
   };
 }
 
@@ -489,6 +492,15 @@ export async function createSupplierProductsBatch(
       }
       // The store has no such SKU: an attempt left open did not land.
       await closeOpen(CREATE_NOT_LANDED_REASON);
+
+      // The store lists the product under another way of writing the SKU
+      // ("A3M 1527-0" for the sheet's "3M 1527-0"): creating it would make a
+      // second listing of one product.
+      if (twinsOf(opened.twins, line.sku).length > 0) {
+        await mark("refused", "similar_sku_in_store");
+        result.refused += 1;
+        continue;
+      }
 
       const built = buildDraft(
         {

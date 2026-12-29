@@ -47,6 +47,7 @@ import {
 } from "../supplier-product-create/rules";
 import { SEND_LEASE_MS } from "../supplier-price-send/rules";
 import { ACTIVE_RUN_STATUSES, runIsLive } from "../supplier-price-send/run-state";
+import { loadTwinIndex, twinsOf, type TwinIndex } from "../sku-twins";
 import { PricingValidationError } from "../validation";
 import {
   FILING_ALREADY,
@@ -90,6 +91,7 @@ type Opened = {
   credentials: StoreCredentials;
   lease: Lease;
   categories: StoreCategory[];
+  twins: TwinIndex;
 };
 
 async function openBatch(args: FilingBatchArgs): Promise<Opened> {
@@ -146,6 +148,7 @@ async function openBatch(args: FilingBatchArgs): Promise<Opened> {
   if (!resolved.ok) return refuse("no_store_connection", resolved.reason);
 
   // Read before the lease is taken, so a failure here leaves none held.
+  const twins = await loadTwinIndex(update.storeId);
   const categories = await prisma.category.findMany({
     where: { storeId: update.storeId, sourceSystem: "bigcommerce" },
     select: {
@@ -178,6 +181,7 @@ async function openBatch(args: FilingBatchArgs): Promise<Opened> {
     credentials: resolved.credentials,
     lease: { until },
     categories,
+    twins,
   };
 }
 
@@ -298,6 +302,15 @@ export async function fileSupplierProductsBatch(args: FilingBatchArgs): Promise<
         continue;
       }
       seen.add(productId);
+
+      // A product created beside a listing the store already had, under
+      // another way of writing the SKU, is a duplicate to be removed: it is
+      // not given a category.
+      if (twinsOf(opened.twins, log.sku, productId).length > 0) {
+        await settle(FILING_SKIPPED, "duplicate_of_listing");
+        result.skipped += 1;
+        continue;
+      }
 
       const read = await readFiledListing({ credentials: opened.credentials, productId });
       if (!read.ok) {

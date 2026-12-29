@@ -749,6 +749,7 @@ const db = vi.hoisted(() => ({
   runs: [] as Row[],
   tags: [] as Row[],
   categories: [] as Row[],
+  variants: [] as Row[],
   credentialsOk: true,
 }));
 
@@ -878,6 +879,9 @@ vi.mock("@/server/db/client", () => {
       ),
     },
     category: table(() => db.categories, "category"),
+    // The synced catalogue, as the twin check reads it: rows already scoped
+    // to the store by the test that sets them.
+    productVariant: { findMany: vi.fn(async () => db.variants) },
     approval: {
       ...table(() => db.approvals, "approval"),
       create: vi.fn(async (args: { data: Row }) => {
@@ -1069,6 +1073,7 @@ beforeEach(() => {
   db.approvals = [createApproval()];
   db.runs = [];
   db.categories = [];
+  db.variants = [];
   db.tags = [
     { storeId: "store1", deletedAt: null, supplierTag: "BBM01", count: 40 },
     { storeId: "store1", deletedAt: null, supplierTag: "BBM01-No Image", count: 90 },
@@ -1172,6 +1177,29 @@ describe("creating a batch", () => {
       entityId: "u1",
       afterData: { created: 2 },
     });
+  });
+
+  it("creates nothing the store already lists under another way of writing the SKU (2026-12-28)", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    db.variants = [
+      { sku: "A3M 1527-0", product: { sourceId: "900", name: "3M Transpore Tape" } },
+      { sku: "DYND11554", product: { sourceId: "901", name: "Gauze" } },
+      { sku: "SEED-1", product: { sourceId: "not-a-store-id", name: "Seed" } },
+    ];
+    db.lines = [toAdd("3M 1527-0"), toAdd("DYND 11554"), toAdd("NEW-9"), toAdd("SEED 1")];
+    const calls = liveStore([]);
+    const result = await createSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ created: 2, refused: 2 });
+    expect(posts(calls).map((call) => (JSON.parse(String(call.init?.body)) as Row).sku)).toEqual([
+      "NEW-9",
+      "SEED 1",
+    ]);
+    expect(lineOf("3M 1527-0")).toMatchObject({
+      sendStatus: "refused",
+      sendNote: "similar_sku_in_store",
+    });
+    expect(lineOf("DYND 11554")).toMatchObject({ sendNote: "similar_sku_in_store" });
+    expect(CREATE_NOTE_LABELS.similar_sku_in_store).toMatch(/written differently/);
   });
 
   it("gives each product the store's own way of writing the supplier, from this store only", async () => {
