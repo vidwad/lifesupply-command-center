@@ -136,6 +136,68 @@ export async function findStoreListingsBySku(args: {
   return { ok: true, matches };
 }
 
+export type FiledListing = DraftListing & {
+  /** The store's ids for the categories the product is filed under. */
+  categoryIds: number[];
+};
+
+/**
+ * How one product stands in the store, with the categories it is filed
+ * under: read before a created product is given a category, so one that has
+ * a category, or is no longer the draft that was created, is left alone.
+ */
+export async function readFiledListing(args: {
+  credentials: StoreCredentials;
+  productId: string;
+}): Promise<{ ok: true; listing: FiledListing } | ListingReadFailure> {
+  if (!/^\d+$/.test(args.productId)) {
+    return { ok: false, status: "shape", message: "Not a product id." };
+  }
+  const read = await readData(
+    args.credentials,
+    "/v3/catalog/products/" +
+      encodeURIComponent(args.productId) +
+      "?include_fields=sku,name,is_visible,availability,bin_picking_number,categories",
+  );
+  if (!read.ok) return read;
+  if (!read.data || typeof read.data !== "object" || Array.isArray(read.data)) {
+    return {
+      ok: false,
+      status: "shape",
+      message: "BigCommerce returned no listing where one was expected.",
+    };
+  }
+  const record = read.data as Record<string, unknown>;
+  const id = idOrNull(record.id);
+  if (id !== args.productId) {
+    return { ok: false, status: "shape", message: "BigCommerce answered with another product." };
+  }
+  // No list of categories is no answer: a product is never taken to have
+  // none because the store left the field out.
+  if (
+    !Array.isArray(record.categories) ||
+    !record.categories.every((value) => typeof value === "number" && Number.isInteger(value))
+  ) {
+    return {
+      ok: false,
+      status: "shape",
+      message: "BigCommerce did not say which categories the product is in.",
+    };
+  }
+  return {
+    ok: true,
+    listing: {
+      id,
+      sku: stringOrNull(record.sku),
+      name: stringOrNull(record.name),
+      isVisible: typeof record.is_visible === "boolean" ? record.is_visible : null,
+      availability: stringOrNull(record.availability),
+      binPickingNumber: stringOrNull(record.bin_picking_number),
+      categoryIds: record.categories as number[],
+    },
+  };
+}
+
 /** How one product stands in the store: what a draft created here is compared with. */
 export async function readDraftListing(args: {
   credentials: StoreCredentials;

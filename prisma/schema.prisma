@@ -3225,6 +3225,16 @@ model SupplierProductCreateLog {
   actorUserId               String?
   createdAt                 DateTime                @default(now())
   completedAt               DateTime?
+  /// How the created product stands as to its store category: null when it
+  /// has not been looked at, "filed" (created with one, or given one since),
+  /// "already_filed" (the store showed one), "skipped" (no longer the draft
+  /// this created), "queued" (a request is out) or "failed" (to try again).
+  categoryState             String?
+  categoryNote              String?
+  /// The store's id for the category asked for or created with.
+  categoryId                String?
+  categoryTriedAt           DateTime?
+  categoryFiledAt           DateTime?
 
   update SupplierPriceUpdate      @relation(fields: [supplierPriceUpdateId], references: [id], onDelete: Restrict)
   item   SupplierPriceUpdateItem? @relation(fields: [supplierPriceUpdateItemId], references: [id], onDelete: SetNull)

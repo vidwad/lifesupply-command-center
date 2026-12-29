@@ -22,8 +22,14 @@ import {
   storeMessage,
 } from "@/server/services/pricing/supplier-product-create/rules";
 import { getSupplierPriceUpdate } from "@/server/services/pricing/supplier-price-update/service";
+import {
+  FILING_BATCH_SIZES,
+  FILING_NOTE_LABELS,
+  getSupplierProductFilingSummary,
+  listSupplierProductFilingProblems,
+} from "@/server/services/pricing/supplier-product-filing/file-read";
 
-import { CreateBatchForm, RequestCreateApprovalForm } from "../forms";
+import { CreateBatchForm, FileBatchForm, RequestCreateApprovalForm } from "../forms";
 
 export const metadata = { title: "Create new products" };
 export const dynamic = "force-dynamic";
@@ -57,6 +63,8 @@ export default async function SupplierProductCreatePage({
     storeId: update.storeId,
   });
   const flagsOff = await flagsBlockingSupplierProductCreate();
+  const filing = await getSupplierProductFilingSummary(id);
+  const filingProblems = await listSupplierProductFilingProblems(id);
   const approval = await getCreateApproval(id);
   const createApproved = approval?.status === "approved";
   const problems = await listSupplierProductCreateProblems(id);
@@ -69,6 +77,8 @@ export default async function SupplierProductCreatePage({
   const unavailable = flagsOff.length > 0 || !canWrite;
   const createBlocked =
     !approved || unavailable || !createApproved || summary.waiting === 0 || marker == null;
+  // Filing needs what creating needs, but not that anything is left to create.
+  const filingBlocked = !approved || unavailable || !createApproved;
 
   const tiles: { label: string; value: number }[] = [
     { label: "Marked to add", value: summary.total },
@@ -284,10 +294,14 @@ export default async function SupplierProductCreatePage({
               </dd>
               <dt className="text-muted-foreground">Shown to shoppers</dt>
               <dd>No. Hidden, and not purchasable.</dd>
+              <dt className="text-muted-foreground">Category</dt>
+              <dd>
+                The store category that best matches the supplier&apos;s, or &quot;Unassigned&quot;.
+              </dd>
               <dt className="text-muted-foreground">Left empty</dt>
               <dd>
-                Description, images, category, brand and weight (set to 0). Set the weight before a
-                product is shown, or shipping by weight will be wrong for it.
+                Images, brand and weight (set to 0). Set the weight before a product is shown, or
+                shipping by weight will be wrong for it.
               </dd>
             </dl>
           </CardContent>
@@ -311,6 +325,76 @@ export default async function SupplierProductCreatePage({
           </CardContent>
         </Card>
       </div>
+
+      {filing.waiting > 0 || filingProblems.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>File created products under a category</CardTitle>
+            <CardDescription>
+              Products this update created before a category was sent with them have none in the
+              store. This gives each the category it would be created with today: the best match for
+              the supplier&apos;s, or &quot;Unassigned&quot;. Each product is read from the store
+              first and left alone if it already has a category, or is no longer the hidden draft
+              that was created. Only the category is changed.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <dl className="grid grid-cols-2 gap-3 text-sm sm:grid-cols-5">
+              {[
+                ["Created", filing.created],
+                ["To file", filing.waiting],
+                ["Filed", filing.filed],
+                ["Already in a category", filing.alreadyFiled],
+                ["Left alone", filing.skipped],
+              ].map(([label, value]) => (
+                <div key={String(label)} className="rounded-lg border bg-card p-3">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="text-xl font-semibold tabular-nums">
+                    {Number(value).toLocaleString("en-CA")}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            {filing.waiting > 0 ? (
+              <FileBatchForm
+                updateId={id}
+                sizes={FILING_BATCH_SIZES}
+                storeName={update.store.name}
+                disabled={filingBlocked}
+              />
+            ) : null}
+            {filingProblems.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[32rem] text-sm">
+                  <thead className="text-left text-xs text-muted-foreground">
+                    <tr>
+                      <th className="py-1 pr-4">SKU</th>
+                      <th className="py-1 pr-4">Product</th>
+                      <th className="py-1 pr-4">Store id</th>
+                      <th className="py-1">Why it was not filed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filingProblems.map((row) => (
+                      <tr key={row.id} className="border-t align-top">
+                        <td className="py-1 pr-4 font-mono text-xs">{row.sku}</td>
+                        <td className="py-1 pr-4">{row.name}</td>
+                        <td className="py-1 pr-4 tabular-nums">{row.bigcommerceProductId}</td>
+                        <td className="py-1">
+                          {FILING_NOTE_LABELS[row.categoryNote ?? ""] ??
+                            (row.categoryState === "queued"
+                              ? "A request is out; read again on the next press"
+                              : "To be tried again")}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {problems.length > 0 ? (
         <Card>

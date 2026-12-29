@@ -351,6 +351,25 @@ Operator rules for a first trial, once the owner has turned the switch on (not r
 
 Review. The independent review of this part (PR #368) cleared its merge with the switch off and held the switch on two points it reproduced, both ways for a product this feature created to go unrecorded: a conflict followed by a failed read marked the line refused for good; and a draft whose name the store held differently was called someone else's. Control 10 as now written answers them, each with a test. It also found that a refusal of access was reported as an unclear answer, that an attempt the store had plainly refused could claim a product made later by someone else, and that the guard against anything turning the switch on did not read the migrations; all three are corrected. Lines that share a name, and settling with the switch off, are recorded above as not done. The fixes were not themselves reviewed.
 
+### 5.5.1 Filing created products under a category (built December 28, 2026)
+
+The first products created, 1,109 on WellmartMedical.com, went to the store before a category was sent with them and have none. Owner instruction the same day: give them the category in the app, not by hand.
+
+`supplier-product-filing/file.ts` is the only module that sets a listing's categories, through `integrations/bigcommerce/product-category-write.ts`, which makes one request, a PUT to one product, whose whole body is `{ "categories": [id] }`. No caller can pass another field or a second category.
+
+1. **Which products.** Only those an approved update created, by the store's own id on the record of their creation (`supplier_product_create_logs`, `sent`, with a product id), and not yet settled as to their category.
+2. **Read first.** Each product is read from the store with `readFiledListing` (a GET). It is left alone, and recorded as such, when the store no longer has it, when it is not still the hidden, not purchasable draft under the same SKU and supplier marker, or when it is already in any category. A product a person has since filed, shown or changed is theirs.
+3. **Which category.** The one it would be created with today: `chooseCategory` on the supplier's category kept on the reviewed line. With no match and no "Unassigned" in the store, nothing is sent.
+4. **On record before the request.** The category asked for is written to the product's record (`categoryState: queued`, `categoryId`) before the PUT, and settled after it.
+5. **An answer not heard is read again.** Setting a category twice gives the same result, so the next press reads the product and finds it filed or not.
+6. **Stops.** A category the store refuses stops the batch (every other product of that category would be refused too); so do a busy store, three unreadable products running, the kill switch, a cancellation and a lease taken over.
+7. **What it needs.** What creating needs: `pricing.supplier_product_create`, `pricing.intelligence` and `external.writebacks`, read before every product; the `pricing.writeback_bigcommerce` permission; the approved `supplier_product_create` approval for the update; and the update's lease, renewed on every product. No flag or approval of its own: the owner's decision of December 28 was to use the create switch and the create approval.
+8. **Batches a person presses**, of 10, 50, 200 or 500, from the new-products page, with a ticked confirmation. No background function; a test fails if a worker or a script names the module.
+
+A product created from now on is recorded as filed when it is created with a category, so this step has nothing to do for it. Five nullable columns on `supplier_product_create_logs` hold the state (migration `20270101120000_supplier_product_category_filing`).
+
+Not done: nothing here changes a category once a product has one, files a product that is shown or purchasable, or touches a listing this feature did not create. No request from this module has reached a real store when this was written: whether the store repeats `categories` in its answer to the PUT is unproven, and an answer that does not is treated as not confirmed and read again.
+
 ### 5.6 Progress and the verification check (built; reads only)
 
 Owner request, December 28, 2026: while an update runs, one screen shows what is progressing and on which store, how many prices went up, went down or did not change, how many products were added and how many archived; and afterwards a random check, on about a hundred products, that the right things happened under the rules.

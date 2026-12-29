@@ -17,6 +17,11 @@ import {
   type CreateBatchResult,
 } from "@/server/services/pricing/supplier-product-create/create";
 import { CREATE_BATCH_SIZES } from "@/server/services/pricing/supplier-product-create/rules";
+import {
+  fileSupplierProductsBatch,
+  type FilingBatchResult,
+} from "@/server/services/pricing/supplier-product-filing/file";
+import { FILING_BATCH_SIZES } from "@/server/services/pricing/supplier-product-filing/file-read";
 import { PricingValidationError } from "@/server/services/pricing/validation";
 
 export type SupplierCreateActionState = { error?: string; ok?: string } | undefined;
@@ -90,6 +95,47 @@ export async function requestSupplierProductCreateApprovalAction(
     revalidatePath(`${BASE}/${updateId}`);
     revalidatePath("/approvals");
     return { ok: "Approval has been asked for. It is decided on the Approvals page." };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+function describeFiling(result: FilingBatchResult): string {
+  const n = (value: number) => value.toLocaleString("en-CA");
+  const parts = [`${n(result.filed)} ${result.filed === 1 ? "product" : "products"} filed`];
+  if (result.alreadyFiled > 0) parts.push(`${n(result.alreadyFiled)} already in a category`);
+  if (result.skipped > 0) parts.push(`${n(result.skipped)} left alone`);
+  if (result.failed > 0) parts.push(`${n(result.failed)} failed`);
+  return `${parts.join(", ")}.${result.stopped ? ` ${result.stopped}` : ""}`;
+}
+
+/**
+ * Files the next products this update created under a store category. It
+ * changes the category of products in the store and nothing else of them.
+ */
+export async function fileSupplierProductsBatchAction(
+  _previous: SupplierCreateActionState,
+  formData: FormData,
+): Promise<SupplierCreateActionState> {
+  const user = await requirePermission(PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
+  const updateId = String(formData.get("updateId") ?? "");
+  // An unticked form is a mis-click, not a decision.
+  if (formData.get("confirm") !== "on") {
+    return { error: "Tick the box to confirm that this changes products in the store." };
+  }
+  const size = Number(formData.get("batchSize"));
+  try {
+    const result = await fileSupplierProductsBatch({
+      updateId,
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      batchSize: (FILING_BATCH_SIZES as readonly number[]).includes(size)
+        ? size
+        : FILING_BATCH_SIZES[0],
+    });
+    revalidatePath(`${BASE}/${updateId}`);
+    const message = describeFiling(result);
+    return result.failed > 0 ? { error: message } : { ok: message };
   } catch (error) {
     return actionError(error);
   }
