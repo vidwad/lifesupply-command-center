@@ -299,7 +299,11 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
 
       {project.product ? (
         <Suspense fallback={null}>
-          <StoreListingsCard projectId={project.id} productId={project.product.id} />
+          <StoreListingsCard
+            projectId={project.id}
+            productId={project.product.id}
+            mayPublish={mayPublish}
+          />
         </Suspense>
       ) : (
         <LinkProductPanel projectId={project.id} query={linkQuery} />

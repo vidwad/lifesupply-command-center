@@ -176,6 +176,35 @@ an enum value it does not know), so a project holding one would fail to open. Be
 past it, remove those rows (`DELETE FROM product_studio_assets WHERE kind = 'kept'`, a production
 write the owner decides) or roll forward instead.
 
+## 2.5.3 One project, the same product on several stores (product owner, 2026-12-29)
+
+A project keeps its own product as its **main listing**. The same SKU on another store can be
+**linked** to it from the Store listings card (any Studio user; linking writes nothing, and a twin
+whose name differs from the main listing's cannot be linked). For a linked listing the card shows
+what it would receive and what it already has:
+
+- each composition currently on the main listing (latest revision of a slot, approved and published
+  there);
+- each store photo kept for the product, except one that came from that listing itself;
+- the description last published to the main listing.
+
+**Publish to {store}** (Super Admin only) sends those to the linked listing: `publishToTwinListing`
+in `publish.ts`, the only module that changes a listing's images or description. It needs the three
+publish switches, the publish permission, the link, and an approval of the same content on that
+listing, recorded on the link (`product_studio_listings.approvedAt`) by ticking the box the first
+time. It reads the listing first (a 404 retires it, as for the main listing), refuses a listing that
+is not on another store, does not share the SKU, or whose live name does not agree with the main
+listing's, writes each log row (with that listing's `productId`) before its request, adds images
+after the store's own, replaces only its own earlier copy of a composition that a newer revision
+replaces, writes the description, and stops at the first failure. Prices, name, SKU, stock,
+visibility and the thumbnail are never changed, and the main listing's publish marks are untouched.
+An item already sent is not sent again; publishing a new revision to the main listing makes it due
+for the linked one.
+
+The main listing's description check and the restore now read only that listing's rows, and the
+restore takes a listing (`productId`), so `pnpm catalog:restore-studio-listing` can undo a linked
+listing's copy as well; restoring a linked listing leaves the main listing's marks alone.
+
 ## 2.6 A seller's image as the reference when there is no photograph (product owner, 2026-10-28)
 
 A product the store has no image of, and nobody has photographed, could not start: research is
