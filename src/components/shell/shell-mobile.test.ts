@@ -98,7 +98,7 @@ describe("the sidebar groups every destination and the header names the open one
       "Commerce",
       "Products",
       "Pricing",
-      "Fulfilment",
+      "Fulfillment",
       "Marketing & Analytics",
       "Finance & Growth",
       "Intelligence",
@@ -109,7 +109,7 @@ describe("the sidebar groups every destination and the header names the open one
     expect(navGroupForPath("/products/abc")?.label).toBe("Products");
     expect(navGroupForPath("/analytics")?.label).toBe("Marketing & Analytics");
     expect(navGroupForPath("/marketing/campaigns")?.label).toBe("Marketing & Analytics");
-    expect(navGroupForPath("/suppliers/x")?.label).toBe("Fulfilment");
+    expect(navGroupForPath("/suppliers/x")?.label).toBe("Fulfillment");
     expect(navItemForPath("/settings-that-do-not-exist")).toBeNull();
   });
 

@@ -224,8 +224,8 @@ export const NAV_ICONS = {
  * every group is not shown in the sidebar; the command palette still
  * lists all of `PRIMARY_NAV`.
  *
- * Sections as the owner set them on 2026-12-29: Products, Fulfilment and
- * Marketing & Analytics added. Suppliers sits under Fulfilment, where supplier
+ * Sections as the owner set them on 2026-12-29: Products, Fulfillment and
+ * Marketing & Analytics added. Suppliers sits under Fulfillment, where supplier
  * order automation will join it when it is built; a group with nothing the
  * reader may see is not shown.
  */
@@ -245,7 +245,7 @@ const GROUP_HREFS: ReadonlyArray<readonly [label: string, hrefs: readonly string
       "/products/pricing/operations",
     ],
   ],
-  ["Fulfilment", ["/suppliers"]],
+  ["Fulfillment", ["/suppliers"]],
   ["Marketing & Analytics", ["/marketing", "/analytics"]],
   ["Finance & Growth", ["/financials", "/investors", "/opportunities"]],
   ["Intelligence", ["/ai-analyst", "/reports"]],
