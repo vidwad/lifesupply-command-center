@@ -97,13 +97,26 @@ export default async function ProductStudioPage({
   const status = listing ? undefined : parseProjectStatusFilter(params.status);
   // Two tabs (product owner, 2026-12-29): the work still open, and what is
   // finished. A status or the removed view names its own tab.
-  const tab = projectTabFor({ tab: params.tab, status, listing });
-  const [projects, statusCounts] = await Promise.all([
-    listProductStudioProjects({ batchId, includeIds, status, listing, tab, sort, dir }),
-    countProductStudioProjectsByStatus({ batchId, includeIds }),
-  ]);
+  // A batch reads its counts first, so a batch with nothing open opens on
+  // Completed rather than an empty tab.
+  const statusCounts = await countProductStudioProjectsByStatus({ batchId, includeIds });
+  const tab = projectTabFor({
+    tab: params.tab,
+    status,
+    listing,
+    batchCounts: batchId ? statusCounts : undefined,
+  });
+  const projects = await listProductStudioProjects({
+    batchId,
+    includeIds,
+    status,
+    listing,
+    tab,
+    sort,
+    dir,
+  });
   const first = batchId ? projects[0] : null;
-  const carriedTab = tab === "completed" && !status && !listing ? "completed" : undefined;
+  const carriedTab = !status && !listing ? tab : undefined;
   const carried = { batch: batchId ?? undefined, view, status, listing, tab: carriedTab };
   // One link builder for the layout toggle, the status pills and the sort
   // choices: each changes one thing and keeps the rest.
@@ -125,7 +138,7 @@ export default async function ProductStudioPage({
     const nextStatus = nextListing ? undefined : "status" in next ? next.status : status;
     if (nextStatus) qs.set("status", nextStatus);
     const nextTab = "tab" in next ? next.tab : tab;
-    if (!nextStatus && !nextListing && nextTab === "completed") qs.set("tab", "completed");
+    if (!nextStatus && !nextListing && nextTab) qs.set("tab", nextTab);
     const nextSort = "sort" in next ? next.sort : sort;
     const nextDir = "sort" in next ? next.dir : params.dir;
     if (nextSort) qs.set("sort", nextSort);
@@ -227,7 +240,10 @@ export default async function ProductStudioPage({
          * The split (product owner, 2026-12-29): the products being worked
          * on come first; approved and removed ones are under their own tab.
          */}
-        <nav className="flex gap-1 border-b" aria-label="Projects in development or completed">
+        <nav
+          className="flex flex-wrap gap-1 border-b"
+          aria-label="Projects in development or completed"
+        >
           <TabLink
             href={href({ tab: "open", status: undefined })}
             label="In development"
@@ -259,7 +275,7 @@ export default async function ProductStudioPage({
             />
           ))}
           {/* Projects whose product the store no longer lists (2026-11-11):
-              out of every status view, found only here, to be archived. */}
+              out of every status pill, found here and in All completed. */}
           {tab === "completed" ? (
             <FilterPill
               href={href({ listing: "removed" })}
@@ -291,8 +307,14 @@ export default async function ProductStudioPage({
           ) : null}
         </div>
 
-        {projects.length > 0 ? (
-          <ReportBar total={projects.length} canAutopilot={canAutopilot} />
+        {/* Kept when the list empties, so "N deleted" still shows; keyed on
+            the view, so a selection never carries over to another tab. */}
+        {projects.length > 0 || statusCounts.all + statusCounts.removed > 0 ? (
+          <ReportBar
+            key={`${tab}:${status ?? ""}:${listing ?? ""}`}
+            total={projects.length}
+            canAutopilot={canAutopilot}
+          />
         ) : null}
 
         {projects.length === 0 ? (

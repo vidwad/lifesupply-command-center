@@ -63,7 +63,14 @@ export function ReportBar({
       .map((box) => box.value);
     setConfirming(false);
     startDelete(async () => {
-      setOutcome(await deleteProjectsAction(ids));
+      try {
+        setOutcome(await deleteProjectsAction(ids));
+      } catch {
+        setOutcome({
+          error:
+            "The deletion stopped on an unexpected error. Some projects may already be deleted; the list shows what is left.",
+        });
+      }
     });
   };
 
@@ -110,11 +117,18 @@ export function ReportBar({
         </Button>
       ) : null}
       {confirming ? (
-        <span className="flex flex-wrap items-center gap-2">
+        <span className="flex flex-wrap items-center gap-2" role="group" aria-live="polite">
           <span className="text-xs text-muted-foreground">
             Delete {count} project{count === 1 ? "" : "s"} and their images? This cannot be undone.
           </span>
-          <Button type="button" size="sm" variant="destructive" onClick={deleteSelected}>
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            onClick={deleteSelected}
+            aria-label={`Confirm deleting ${count} project${count === 1 ? "" : "s"}`}
+            autoFocus
+          >
             <Trash2 className="h-3.5 w-3.5" />
             Confirm
           </Button>

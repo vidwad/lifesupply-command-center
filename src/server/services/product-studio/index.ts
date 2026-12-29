@@ -188,11 +188,17 @@ const OPEN_STATUSES: readonly ProductStudioProjectStatus[] = OPEN_STATUS_FILTER_
 );
 const COMPLETED_STATUSES: readonly ProductStudioProjectStatus[] = ["approved", "archived"];
 
-/** The tab a request shows: a status or the removed view decides it, else the parameter. */
+/**
+ * The tab a request shows: a status or the removed view decides it, else the
+ * parameter. A batch opened without a tab (from the products list or a
+ * project's "Batch" link) shows Completed when it has nothing open, so it
+ * never lands on an empty tab under a "Batch of N" banner.
+ */
 export function projectTabFor(args: {
   tab: string | undefined;
   status: ProjectStatusFilter | undefined;
   listing: ListingFilter | undefined;
+  batchCounts?: { open: number; completed: number };
 }): ProjectTab {
   if (args.listing) return "completed";
   if (args.status) {
@@ -200,7 +206,12 @@ export function projectTabFor(args: {
       ? "completed"
       : "open";
   }
-  return args.tab === "completed" ? "completed" : "open";
+  if (args.tab === "completed") return "completed";
+  if (args.tab === "open") return "open";
+  if (args.batchCounts && args.batchCounts.open === 0 && args.batchCounts.completed > 0) {
+    return "completed";
+  }
+  return "open";
 }
 
 export const PROJECT_SORT_KEYS = ["updated", "created", "title", "status", "product"] as const;
@@ -240,9 +251,9 @@ function projectOrderBy(
 
 /**
  * Projects whose catalogue product the store no longer lists (product owner,
- * 2026-11-11) are kept out of every status view, including "All" and "Needs
- * review": there is nothing left to review or publish for them. They are
- * listed only under their own pill, so they can be found and archived.
+ * 2026-11-11) are kept out of every status view: there is nothing left to
+ * review or publish for them. They are listed under their own pill, and
+ * since 2026-12-29 also in "All completed", so they can be found and archived.
  */
 export type ListingFilter = "removed";
 
@@ -714,6 +725,13 @@ export async function deleteProductStudioProject(args: {
   });
 }
 
+/** Prisma's "record not found" (P2025), from findUniqueOrThrow or delete. */
+function isNotFound(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2025"
+  );
+}
+
 /** The most projects one bulk deletion takes: the list shows a hundred. */
 export const MAX_BULK_DELETE = 100;
 
@@ -722,7 +740,8 @@ export const MAX_BULK_DELETE = 100;
  * deleteProductStudioProject above, so each meets the same refusals and
  * leaves the same audit entry as a deletion from its own card. One project
  * that cannot be deleted does not stop the others: it is returned with the
- * reason. A project that is already gone is passed over.
+ * reason. A project that is already gone, before or during the loop (a
+ * second tab, another person), is passed over.
  */
 export async function deleteProductStudioProjects(args: {
   projectIds: readonly string[];
@@ -746,6 +765,7 @@ export async function deleteProductStudioProjects(args: {
       await deleteProductStudioProject({ projectId: project.id, actorUserId: args.actorUserId });
       deleted += 1;
     } catch (error) {
+      if (isNotFound(error)) continue;
       if (!(error instanceof ProductStudioInputError)) throw error;
       refused.push({ title: project.confirmedTitle ?? project.title, reason: error.message });
     }

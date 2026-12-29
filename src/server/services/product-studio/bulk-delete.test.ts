@@ -19,6 +19,8 @@ type Row = {
 const state = vi.hoisted(() => ({
   projects: [] as Row[],
   audits: [] as { action: string; entityId: string }[],
+  /** Ids another person deletes after the selection was read. */
+  vanish: new Set<string>(),
 }));
 
 vi.mock("@/server/db/client", () => ({
@@ -27,8 +29,10 @@ vi.mock("@/server/db/client", () => ({
       findMany: async ({ where }: { where: { id: { in: string[] } } }) =>
         state.projects.filter((p) => where.id.in.includes(p.id)),
       findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
-        const found = state.projects.find((p) => p.id === where.id);
-        if (!found) throw new Error("not found");
+        const found = state.vanish.has(where.id)
+          ? undefined
+          : state.projects.find((p) => p.id === where.id);
+        if (!found) throw Object.assign(new Error("No record was found"), { code: "P2025" });
         return {
           ...found,
           compositions: [],
@@ -71,6 +75,7 @@ const row = (id: string, status = "draft"): Row => ({
 beforeEach(() => {
   state.projects = [row("a"), row("b", "researching"), row("c", "approved")];
   state.audits = [];
+  state.vanish = new Set();
 });
 
 describe("deleting the selected projects", () => {
@@ -94,6 +99,13 @@ describe("deleting the selected projects", () => {
     expect(result.refused[0]?.title).toBe("Project b");
     expect(result.refused[0]?.reason).toMatch(/work in progress/);
     expect(state.projects.map((p) => p.id)).toEqual(["b"]);
+  });
+
+  it("a project deleted elsewhere during the run is passed over, not an error", async () => {
+    state.vanish.add("a");
+    const result = await deleteProductStudioProjects({ projectIds: ["a", "c"], actorUserId: "u" });
+    expect(result).toEqual({ deleted: 1, refused: [] });
+    expect(state.audits.map((a) => a.entityId)).toEqual(["c"]);
   });
 
   it("passes over ids that are gone or repeated, and refuses none or too many", async () => {
@@ -146,6 +158,19 @@ describe("the list's two tabs", () => {
     expect(projectTabFor({ tab: "completed", status: "failed", listing: undefined })).toBe("open");
     expect(projectTabFor({ tab: undefined, status: undefined, listing: "removed" })).toBe(
       "completed",
+    );
+  });
+
+  it("a batch with nothing open opens on Completed, unless a tab is asked for", () => {
+    const none = { status: undefined, listing: undefined };
+    const done = { open: 0, completed: 3 };
+    expect(projectTabFor({ tab: undefined, ...none, batchCounts: done })).toBe("completed");
+    expect(projectTabFor({ tab: "open", ...none, batchCounts: done })).toBe("open");
+    expect(projectTabFor({ tab: undefined, ...none, batchCounts: { open: 1, completed: 3 } })).toBe(
+      "open",
+    );
+    expect(projectTabFor({ tab: undefined, ...none, batchCounts: { open: 0, completed: 0 } })).toBe(
+      "open",
     );
   });
 

@@ -184,15 +184,15 @@ export async function deleteProjectsAction(projectIds: string[]): Promise<Delete
   const ids = Array.isArray(projectIds)
     ? projectIds.filter((id): id is string => typeof id === "string")
     : [];
-  let result: Awaited<ReturnType<typeof deleteProductStudioProjects>>;
   try {
-    result = await deleteProductStudioProjects({ projectIds: ids, actorUserId: user.id });
+    return await deleteProductStudioProjects({ projectIds: ids, actorUserId: user.id });
   } catch (error) {
     if (error instanceof ProductStudioInputError) return { error: error.message };
     throw error;
+  } finally {
+    // Also after an unexpected fault: some projects may already be gone.
+    revalidatePath("/products/studio");
   }
-  revalidatePath("/products/studio");
-  return result;
 }
 
 /**
