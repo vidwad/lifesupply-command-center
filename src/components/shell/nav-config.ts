@@ -223,12 +223,18 @@ export const NAV_ICONS = {
  * app): the primary items by the job they serve. An item missing from
  * every group is not shown in the sidebar; the command palette still
  * lists all of `PRIMARY_NAV`.
+ *
+ * Sections as the owner set them on 2026-12-29: Products, Fulfillment and
+ * Marketing & Analytics added. Suppliers sits under Fulfillment, where supplier
+ * order automation will join it when it is built; a group with nothing the
+ * reader may see is not shown.
  */
 export type NavGroup = { label: string; items: NavItem[] };
 
 const GROUP_HREFS: ReadonlyArray<readonly [label: string, hrefs: readonly string[]]> = [
   ["Overview", ["/dashboard", "/operations"]],
-  ["Commerce", ["/orders", "/customers", "/clinic", "/products", "/products/studio", "/suppliers"]],
+  ["Commerce", ["/orders", "/customers", "/clinic"]],
+  ["Products", ["/products", "/products/studio"]],
   [
     "Pricing",
     [
@@ -239,7 +245,9 @@ const GROUP_HREFS: ReadonlyArray<readonly [label: string, hrefs: readonly string
       "/products/pricing/operations",
     ],
   ],
-  ["Finance & growth", ["/financials", "/marketing", "/analytics", "/investors", "/opportunities"]],
+  ["Fulfillment", ["/suppliers"]],
+  ["Marketing & Analytics", ["/marketing", "/analytics"]],
+  ["Finance & Growth", ["/financials", "/investors", "/opportunities"]],
   ["Intelligence", ["/ai-analyst", "/reports"]],
   ["Workflow", ["/tasks", "/approvals"]],
   ["Administration", ["/automation", "/automation/product-studio", "/public-web", "/admin"]],
