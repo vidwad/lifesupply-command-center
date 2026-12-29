@@ -37,12 +37,20 @@ export async function publishFlagState(): Promise<{ enabled: boolean; disabledFl
  * The eligibility rules compare it with the current text to decide whether
  * an edited description needs publishing again (2026-10-26).
  */
-export async function lastPublishedDescriptionHtml(projectId: string): Promise<string | null> {
+export async function lastPublishedDescriptionHtml(
+  projectId: string,
+  /**
+   * The listing it was written to (2026-12-29): a project can also publish to
+   * linked listings on other stores, whose rows must not be taken for the
+   * main listing's. Callers pass the project's own product.
+   */
+  productId: string | null,
+): Promise<string | null> {
   // A restore (DAT-01n) writes description logs too; they are not publishes.
   // Ten rows is ample: a restore writes at most one description log, and a
   // second restore of the same listing has nothing left to write.
   const logs = await prisma.productStudioPublishLog.findMany({
-    where: { projectId, kind: "description", status: "succeeded" },
+    where: { projectId, productId, kind: "description", status: "succeeded" },
     orderBy: { writtenAt: "desc" },
     take: 10,
     select: { requestPayload: true },

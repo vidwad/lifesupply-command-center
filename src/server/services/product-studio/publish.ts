@@ -44,6 +44,15 @@
  * edited it since. Its only caller is scripts/catalog/restore-studio-listing.ts,
  * dry run by default.
  *
+ * publishToTwinListing (2026-12-29) sends the same approved content to a
+ * linked listing of the same product on another store: the compositions
+ * already on the main listing, the store photos kept for the product, and
+ * the description, each once. Same gates as publishing, plus a link to that
+ * listing and a Super Admin's approval of the same content there. It adds
+ * images and replaces the description, removes only its own earlier copy of
+ * a composition that a newer revision replaces, and never changes the
+ * thumbnail, name, price, SKU, stock or visibility.
+ *
  * READ-ONLY helpers live in publish-read.ts so a page render never loads this
  * module. Only the publish server actions, autopilot-publish.ts and that
  * restore script may import this file.
@@ -88,7 +97,9 @@ import {
   type RestorePlan,
   type RestoreSource,
 } from "./restore-plan";
+import { planTwinPublish } from "./twin-publish-plan";
 import { isWorkflowBusy } from "./workflow-progress";
+import { looseSkuKey } from "@/lib/sku-match";
 
 const json = (value: unknown) => JSON.parse(JSON.stringify(value ?? null)) as never;
 
@@ -296,7 +307,7 @@ export async function setDescriptionUploadMark(args: {
   }
   const project = await prisma.productStudioProject.findUnique({
     where: { id: args.projectId },
-    select: { id: true, longDescription: true, descriptionPublishedAt: true },
+    select: { id: true, productId: true, longDescription: true, descriptionPublishedAt: true },
   });
   if (!project) throw new ProductStudioInputError("Project not found.");
   const text = stripListingLinks(project.longDescription ?? "");
@@ -314,7 +325,7 @@ export async function setDescriptionUploadMark(args: {
     !descriptionNeedsPublish({
       text,
       descriptionPublishedAt: project.descriptionPublishedAt,
-      publishedDescriptionHtml: await lastPublishedDescriptionHtml(project.id),
+      publishedDescriptionHtml: await lastPublishedDescriptionHtml(project.id, project.productId),
     })
   ) {
     throw new ProductStudioInputError(
@@ -404,7 +415,7 @@ export async function publishProductStudioProject(args: {
     project: row,
     assets: row.assets,
     compositions: row.compositions,
-    publishedDescriptionHtml: await lastPublishedDescriptionHtml(row.id),
+    publishedDescriptionHtml: await lastPublishedDescriptionHtml(row.id, row.productId),
     mainImageAssetId: row.mainImageAssetId,
     store: {
       imageCount: storeImageCount(row.product?.metadata),
@@ -956,8 +967,15 @@ export async function restoreProductStudioListing(args: {
   actorPermissions: readonly string[];
   projectId: string;
   apply: boolean;
+  /**
+   * The listing to restore (2026-12-29): the project's own product by
+   * default, or a linked listing on another store that it published to.
+   */
+  productId?: string | null;
 }): Promise<RestoreResult> {
   const row = await loadProject(args.projectId);
+  const targetProductId = args.productId ?? row.productId;
+  const restoringMain = targetProductId === row.productId;
 
   if (!requirePublishPermission(args.actorPermissions)) {
     await auditRefusal({
@@ -1003,7 +1021,7 @@ export async function restoreProductStudioListing(args: {
   // logged too (marked `restore: true`) and are not themselves undone.
   const logs = (
     await prisma.productStudioPublishLog.findMany({
-      where: { projectId: row.id, status: "succeeded" },
+      where: { projectId: row.id, productId: targetProductId, status: "succeeded" },
       orderBy: { createdAt: "asc" },
       select: {
         kind: true,
@@ -1116,7 +1134,7 @@ export async function restoreProductStudioListing(args: {
     projectId: row.id,
     projectTitle: row.confirmedTitle ?? row.title,
     storeId,
-    productId: row.productId,
+    productId: targetProductId,
     sourceProductId,
     writtenById: args.actorUserId,
     beforeSnapshot,
@@ -1187,8 +1205,9 @@ export async function restoreProductStudioListing(args: {
   }
   result.applied = ok;
 
-  if (ok) {
-    // Nothing should send this content to the listing again.
+  if (ok && restoringMain) {
+    // Nothing should send this content to the listing again. A linked
+    // listing's restore leaves these marks alone: they are the main listing's.
     await prisma.productStudioAsset.updateMany({
       where: { projectId: row.id, bigCommerceImageId: { in: [...source.uploadedImageIds] } },
       data: {
@@ -1242,5 +1261,369 @@ function snapshotLive(snapshot: unknown): RestoreSource["original"] | null {
     sku: typeof record.sku === "string" ? record.sku : null,
     description: typeof record.description === "string" ? record.description : null,
     images: record.images as RestoreSource["original"]["images"],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Publishing to a linked listing on another store (2026-12-29).
+// ---------------------------------------------------------------------------
+
+export type TwinPublishResult = {
+  status: "succeeded" | "failed" | "nothing_to_send";
+  items: PublishItemResult[];
+  message: string;
+};
+
+/**
+ * Sends the project's approved content to a linked listing of the same
+ * product on another store. `approve` records the Super Admin's approval of
+ * the same content on that listing, once, before anything is sent; without a
+ * recorded approval nothing goes out. Images first, then the description;
+ * the run stops at the first failure.
+ */
+export async function publishToTwinListing(args: {
+  actorUserId: string;
+  actorPermissions: readonly string[];
+  projectId: string;
+  productId: string;
+  approve: boolean;
+}): Promise<TwinPublishResult> {
+  const row = await loadProject(args.projectId);
+  const refuse = async (reason: string, message: string): Promise<never> => {
+    await writeAudit({
+      actorUserId: args.actorUserId,
+      action: "product_studio.twin_publish_refused",
+      entityType: "ProductStudioProject",
+      entityId: row.id,
+      afterData: {
+        projectId: row.id,
+        twinProductId: args.productId,
+        refusedBecause: reason,
+        message,
+      },
+    });
+    throw new ProductStudioInputError(message);
+  };
+
+  if (!requirePublishPermission(args.actorPermissions)) {
+    return refuse(
+      "missing_permission",
+      "Publishing to another store's listing needs the same permission as publishing.",
+    );
+  }
+  const off = await flagsBlockingPublish();
+  if (off.length > 0) {
+    return refuse(
+      "feature_disabled",
+      "Publishing is disabled. These flags must all be on: " + off.join(", ") + ".",
+    );
+  }
+  const link = await prisma.productStudioListing.findUnique({
+    where: { projectId_productId: { projectId: row.id, productId: args.productId } },
+    select: { id: true, approvedAt: true },
+  });
+  if (!link) return refuse("not_linked", "Link that listing to this project first.");
+  if (!link.approvedAt && !args.approve) {
+    return refuse(
+      "not_approved",
+      "Tick the box to approve the same images and description on that listing.",
+    );
+  }
+  const main = row.product;
+  if (!main || main.deletedAt) {
+    return refuse("main_listing_missing", "The main listing is missing or removed from its store.");
+  }
+  const twin = await prisma.product.findUnique({
+    where: { id: args.productId },
+    select: {
+      id: true,
+      name: true,
+      sku: true,
+      storeId: true,
+      sourceSystem: true,
+      sourceId: true,
+      metadata: true,
+      deletedAt: true,
+      store: { select: { name: true } },
+    },
+  });
+  // The same product on another store: a different store, the same SKU, a
+  // name that agrees with the main listing's.
+  if (
+    !twin ||
+    twin.id === main.id ||
+    twin.storeId === main.storeId ||
+    !looseSkuKey(twin.sku) ||
+    looseSkuKey(twin.sku) !== looseSkuKey(main.sku) ||
+    !listingMatchesProject(twin.name, main.name).ok
+  ) {
+    return refuse(
+      "not_a_twin",
+      "That listing is not the same product on another store, so nothing was sent.",
+    );
+  }
+  const { target, reason: targetReason } = resolvePublishTarget(twin);
+  if (!target) return refuse("no_target", targetReason ?? "That listing cannot be published to.");
+  if (isWorkflowBusy({ status: row.status, compositions: row.compositions, assets: row.assets })) {
+    return refuse("busy", "Wait for the worker to finish with this project.");
+  }
+
+  const twinAssets = await prisma.productStudioAsset.findMany({
+    where: { projectId: row.id },
+    select: { ...ASSET_SELECT, origin: true, storeProductId: true, keepForListing: true },
+  });
+  const plan = planTwinPublish({
+    twinProductId: twin.id,
+    title: row.confirmedTitle ?? row.title,
+    assets: twinAssets,
+    compositions: row.compositions,
+    mainDescriptionHtml: await lastPublishedDescriptionHtml(row.id, main.id),
+    twinLogs: await prisma.productStudioPublishLog.findMany({
+      where: { projectId: row.id, productId: twin.id, status: "succeeded" },
+      orderBy: { createdAt: "asc" },
+      select: { kind: true, assetId: true, bigCommerceImageId: true, requestPayload: true },
+    }),
+  });
+
+  if (args.approve && !link.approvedAt) {
+    await prisma.productStudioListing.update({
+      where: { id: link.id },
+      data: { approvedAt: new Date(), approvedById: args.actorUserId },
+    });
+    await writeAudit({
+      actorUserId: args.actorUserId,
+      action: "product_studio.twin_content_approved",
+      entityType: "ProductStudioProject",
+      entityId: row.id,
+      afterData: { twinProductId: twin.id, storeId: target.storeId, storeName: target.storeName },
+    });
+  }
+  if (plan.images.length === 0 && !plan.descriptionHtml) {
+    return {
+      status: "nothing_to_send",
+      items: [],
+      message:
+        "That listing already has everything published to the main listing and every kept photo.",
+    };
+  }
+
+  const context = {
+    projectId: row.id,
+    twinProductId: twin.id,
+    storeId: target.storeId,
+    sku: target.sku,
+    bigCommerceProductId: target.sourceProductId,
+  };
+  await writeAudit({
+    actorUserId: args.actorUserId,
+    action: "product_studio.twin_publish_requested",
+    entityType: "ProductStudioProject",
+    entityId: row.id,
+    afterData: {
+      ...context,
+      images: plan.images.map((item) => ({ assetId: item.assetId, source: item.source })),
+      description: plan.descriptionHtml != null,
+    },
+  });
+
+  const credentialOutcome = await resolveStoreCredentials(target.storeId);
+  if (!credentialOutcome.ok) return refuse("missing_credentials", credentialOutcome.reason);
+  const credentials = credentialOutcome.credentials;
+
+  const before = await readBigCommerceProductContent({
+    credentials,
+    productId: target.sourceProductId,
+  });
+  if (!before.ok && before.status === 404) {
+    await retireProductsRemovedFromStore({
+      productIds: [twin.id],
+      noticedBy: "publish_read_404",
+      actorUserId: args.actorUserId,
+      evidence: { projectId: row.id, storeId: target.storeId, message: before.message },
+    });
+    return refuse(
+      "listing_removed",
+      "The store no longer lists that product, so nothing was sent; it is now marked removed here.",
+    );
+  }
+  if (!before.ok) {
+    return refuse(
+      "pre_write_read_failed",
+      "Could not read that listing, so there would be no record to restore from. " + before.message,
+    );
+  }
+  if (!listingMatchesProject(before.snapshot.name, main.name).ok) {
+    return refuse(
+      "listing_identity_mismatch",
+      "That listing is now named \u201c" +
+        (before.snapshot.name ?? "") +
+        "\u201d, which does not look like \u201c" +
+        main.name +
+        "\u201d, so nothing was sent.",
+    );
+  }
+  const beforeSnapshot = json({
+    capturedAt: new Date().toISOString(),
+    bigCommerceProductId: target.sourceProductId,
+    live: before.snapshot,
+  });
+  const existingImageCount = before.snapshot.images.length;
+  const common = {
+    projectId: row.id,
+    projectTitle: row.confirmedTitle ?? row.title,
+    storeId: target.storeId,
+    productId: twin.id,
+    sourceProductId: target.sourceProductId,
+    writtenById: args.actorUserId,
+  };
+  const results: PublishItemResult[] = [];
+  let failed = false;
+
+  for (const [index, item] of plan.images.entries()) {
+    // Only this project's own earlier copy on this listing, and only if the
+    // store still lists it, is replaced.
+    const replaced =
+      item.replacesImageId != null
+        ? (before.snapshot.images.find((image) => image.id === item.replacesImageId) ?? null)
+        : null;
+    const request = {
+      productId: target.sourceProductId,
+      fileName: item.fileName,
+      contentType: item.contentType,
+      contentHash: item.contentHash,
+      bytes: item.bytes,
+      altText: item.altText,
+      sortOrder: replaced?.sortOrder ?? existingImageCount + index,
+      isThumbnail: replaced?.isThumbnail === true,
+    };
+    const log = await prisma.productStudioPublishLog.create({
+      data: {
+        ...common,
+        assetId: item.assetId,
+        kind: "image",
+        status: "queued",
+        requestPayload: json({
+          ...buildImageRequestPayload(request),
+          twin: true,
+          source: item.source,
+          replaces: replaced ? { imageId: replaced.id } : null,
+        }),
+        beforeSnapshot,
+      },
+      select: { id: true },
+    });
+    const bytes = await prisma.productStudioAsset.findUnique({
+      where: { id: item.assetId },
+      select: { data: true },
+    });
+    const outcome = bytes
+      ? await uploadBigCommerceProductImage({ credentials, request, data: bytes.data })
+      : ({
+          ok: false,
+          status: "refused",
+          message: "Image bytes not found.",
+          response: null,
+        } as const);
+    if (!outcome.ok) {
+      await prisma.productStudioPublishLog.update({
+        where: { id: log.id },
+        data: {
+          status: "failed",
+          errorMessage: outcome.message,
+          responsePayload: json(outcome.response ?? null),
+        },
+      });
+      results.push({
+        kind: "image",
+        label: item.label,
+        status: "failed",
+        message: outcome.message,
+        logId: log.id,
+      });
+      failed = true;
+      break;
+    }
+    let removal: { ok: boolean; message: string | null } | null = null;
+    if (replaced?.id != null) {
+      const removed = await deleteBigCommerceProductImage({
+        credentials,
+        productId: target.sourceProductId,
+        imageId: replaced.id,
+      });
+      removal = removed.ok ? { ok: true, message: null } : { ok: false, message: removed.message };
+    }
+    await prisma.productStudioPublishLog.update({
+      where: { id: log.id },
+      data: {
+        status: "succeeded",
+        writtenAt: new Date(),
+        bigCommerceImageId: outcome.imageId,
+        responsePayload: json({ upload: outcome.response, removal }),
+        errorMessage:
+          removal && !removal.ok
+            ? "Uploaded, but the earlier copy #" +
+              String(replaced?.id) +
+              " could not be removed: " +
+              (removal.message ?? "unknown error")
+            : null,
+      },
+    });
+    results.push({
+      kind: "image",
+      label: item.label,
+      status: "succeeded",
+      message: "Added as image id " + String(outcome.imageId ?? "unknown") + ".",
+      logId: log.id,
+    });
+  }
+
+  if (!failed && plan.descriptionHtml) {
+    const request = { productId: target.sourceProductId, html: plan.descriptionHtml };
+    const log = await prisma.productStudioPublishLog.create({
+      data: {
+        ...common,
+        kind: "description",
+        status: "queued",
+        requestPayload: json({ ...buildDescriptionRequestPayload(request), twin: true }),
+        beforeSnapshot,
+      },
+      select: { id: true },
+    });
+    const outcome = await writeBigCommerceProductDescription({ credentials, ...request });
+    await prisma.productStudioPublishLog.update({
+      where: { id: log.id },
+      data: outcome.ok
+        ? { status: "succeeded", writtenAt: new Date(), responsePayload: json(outcome.response) }
+        : {
+            status: "failed",
+            errorMessage: outcome.message,
+            responsePayload: json(outcome.response ?? null),
+          },
+    });
+    results.push({
+      kind: "description",
+      label: "Description",
+      status: outcome.ok ? "succeeded" : "failed",
+      message: outcome.ok ? "Description written." : outcome.message,
+      logId: log.id,
+    });
+    failed = !outcome.ok;
+  }
+
+  await writeAudit({
+    actorUserId: args.actorUserId,
+    action: failed ? "product_studio.twin_publish_failed" : "product_studio.twin_publish_succeeded",
+    entityType: "ProductStudioProject",
+    entityId: row.id,
+    afterData: { ...context, items: results },
+  });
+  if (failed) logger.error({ ...context, items: results }, "product studio twin publish failed");
+  const sent = results.filter((item) => item.status === "succeeded").length;
+  return {
+    status: failed ? "failed" : "succeeded",
+    items: results,
+    message: failed
+      ? `Stopped at a failure after ${sent} item${sent === 1 ? "" : "s"}. Nothing after it was sent.`
+      : `Sent ${sent} item${sent === 1 ? "" : "s"} to ${target.storeName ?? "the store"}.`,
   };
 }

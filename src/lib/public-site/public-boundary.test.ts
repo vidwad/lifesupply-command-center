@@ -79,6 +79,7 @@ const COMMAND_CENTER_MIGRATIONS_SINCE_WEBSITE_STAGES = new Set([
   "20270101120000_supplier_product_category_filing",
   "20270102110000_publish_log_product_index",
   "20270102120000_product_studio_store_photos",
+  "20270103120000_product_studio_listings",
   // Product Studio publishing to BigCommerce (product owner, 2026-10-22).
   "20261022120000_product_studio_publish",
   // Product Studio batches from the products list (product owner, 2026-10-26).

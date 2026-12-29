@@ -150,7 +150,9 @@ async function main() {
         projectId: { not: null },
       },
       distinct: ["projectId"],
-      select: { projectId: true },
+      // The listing's own product row: a project may also have published to
+      // linked listings on other stores (2026-12-29); only this one is restored.
+      select: { projectId: true, productId: true },
     });
     if (projects.length !== 1) {
       console.log(
@@ -164,6 +166,7 @@ async function main() {
         actorUserId: actor.id,
         actorPermissions: actor.permissions,
         projectId: projects[0]!.projectId!,
+        productId: projects[0]!.productId,
         apply: parsed.apply,
       });
       const plan = result.plan;

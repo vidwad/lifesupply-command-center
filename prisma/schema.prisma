@@ -84,6 +84,8 @@ model User {
   productStudioDescriptionUploadsApproved ProductStudioProject[] @relation("ProductStudioDescriptionUploadApprover")
   productStudioAssetUploadsApproved ProductStudioAsset[]  @relation("ProductStudioAssetUploadApprover")
   productStudioPublishesWritten ProductStudioPublishLog[] @relation("ProductStudioPublishWriter")
+  productStudioListingsLinked   ProductStudioListing[]    @relation("ProductStudioListingLinker")
+  productStudioListingsApproved ProductStudioListing[]    @relation("ProductStudioListingApprover")
   productStudioRunsCreated    ProductStudioRun[]     @relation("ProductStudioRunCreator")
   productStudioRunsCancelled  ProductStudioRun[]     @relation("ProductStudioRunCanceller")
   productStudioImageSearches  ProductStudioImageSearch[] @relation("ProductStudioImageSearchRequester")
@@ -454,6 +456,7 @@ model Product {
   orderItems       OrderItem[]
   supplierProducts SupplierProduct[]
   studioProjects   ProductStudioProject[]
+  studioTwinLinks  ProductStudioListing[]
   pricingRules     PricingRule[]
   pricingRunItems  PricingRunItem[]
   supplierPriceUpdateItems SupplierPriceUpdateItem[]
@@ -542,6 +545,7 @@ model ProductStudioProject {
   researchSources   ProductStudioResearchSource[]
   priceObservations ProductStudioPriceObservation[]
   compositions      ProductStudioComposition[]
+  twinListings      ProductStudioListing[]
   publishLogs       ProductStudioPublishLog[]
   runItems          ProductStudioRunItem[]
   imageSearches     ProductStudioImageSearch[]
@@ -778,6 +782,32 @@ model ProductStudioPublishLog {
   /// What Studio has published to a listing, for the Store listings card (2026-12-29).
   @@index([productId, status])
   @@map("product_studio_publish_logs")
+}
+
+/// Another store's listing of the same product, linked to a Product Studio
+/// project (2026-12-29). The project's own product stays its main listing;
+/// a linked listing receives the project's published images, kept store
+/// photos and description only after a Super Admin approves using the same
+/// content there. Prices are never touched.
+model ProductStudioListing {
+  id           String    @id @default(cuid())
+  projectId    String
+  productId    String
+  linkedById   String?
+  /// Set when a Super Admin approved the same content for this listing.
+  approvedAt   DateTime?
+  approvedById String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  project    ProductStudioProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  product    Product              @relation(fields: [productId], references: [id], onDelete: Cascade)
+  linkedBy   User?                @relation("ProductStudioListingLinker", fields: [linkedById], references: [id], onDelete: SetNull)
+  approvedBy User?                @relation("ProductStudioListingApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@unique([projectId, productId])
+  @@index([productId])
+  @@map("product_studio_listings")
 }
 
 enum ProductStudioPublishKind {
