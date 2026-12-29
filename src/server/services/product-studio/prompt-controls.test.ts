@@ -52,8 +52,16 @@ describe("sizeForAspect", () => {
 
   it("scales to a 2048 long edge when arbitrary sizing is supported", () => {
     expect(sizeForAspect("square", true)).toBe("2048x2048");
-    expect(sizeForAspect("landscape", true)).toBe("2048x1365");
-    expect(sizeForAspect("portrait", true)).toBe("1365x2048");
+    expect(sizeForAspect("landscape", true)).toBe("2048x1360");
+    expect(sizeForAspect("portrait", true)).toBe("1360x2048");
+    // The image model refuses a size whose sides are not divisible by 16.
+    for (const aspect of ["square", "landscape", "portrait"] as const) {
+      for (const arbitrary of [true, false]) {
+        const [width, height] = sizeForAspect(aspect, arbitrary).split("x").map(Number);
+        expect(width! % 16, `${aspect} width`).toBe(0);
+        expect(height! % 16, `${aspect} height`).toBe(0);
+      }
+    }
   });
 
   it("keeps orientation consistent across both modes", () => {
