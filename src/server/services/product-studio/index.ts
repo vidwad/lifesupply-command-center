@@ -303,6 +303,13 @@ function projectWhere(filter: ListProjectsFilter): Prisma.ProductStudioProjectWh
   return where;
 }
 
+/** The list's where clause, for the storefront view of the Completed tab. */
+export function productStudioProjectWhere(
+  filter: ListProjectsFilter,
+): Prisma.ProductStudioProjectWhereInput {
+  return projectWhere(filter);
+}
+
 /**
  * How many projects each status filter would show under the current batch,
  * plus the total and the removed-listing count, for the filter pills.
@@ -459,6 +466,15 @@ export async function getProductStudioAsset(id: string) {
       status: true,
     },
   });
+}
+
+/** The stored small JPEG of an asset (640 px edge), for grids; null when none. */
+export async function getProductStudioAssetThumbnail(id: string) {
+  const asset = await prisma.productStudioAsset.findUnique({
+    where: { id },
+    select: { id: true, reportThumbnail: true, contentHash: true },
+  });
+  return asset?.reportThumbnail ? asset : null;
 }
 
 /**

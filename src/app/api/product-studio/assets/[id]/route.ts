@@ -1,10 +1,30 @@
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission } from "@/server/permissions";
-import { getProductStudioAsset } from "@/server/services/product-studio";
+import {
+  getProductStudioAsset,
+  getProductStudioAssetThumbnail,
+} from "@/server/services/product-studio";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   await requirePermission(PERMISSIONS.PRODUCTS_VIEW);
   const { id } = await params;
+  // ?size=thumb (2026-12-29): the stored small JPEG, for the storefront grid,
+  // so a page of tiles never loads the full files. Same permission.
+  if (new URL(request.url).searchParams.get("size") === "thumb") {
+    const thumb = await getProductStudioAssetThumbnail(id);
+    if (!thumb?.reportThumbnail) return Response.json({ error: "Not found" }, { status: 404 });
+    const body = new Uint8Array(thumb.reportThumbnail);
+    return new Response(body, {
+      headers: {
+        "Content-Type": "image/jpeg",
+        "Content-Length": String(body.byteLength),
+        "Content-Disposition": "inline",
+        "Cache-Control": "private, max-age=3600",
+        ETag: `"${thumb.contentHash}-thumb"`,
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }
   const asset = await getProductStudioAsset(id);
   if (!asset) return Response.json({ error: "Not found" }, { status: 404 });
 
