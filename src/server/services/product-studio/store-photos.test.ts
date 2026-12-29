@@ -6,6 +6,8 @@ import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as BulkModule from "./bulk";
+
 type Asset = {
   id: string;
   kind: string;
@@ -76,7 +78,7 @@ vi.mock("./store-listings", () => ({
 }));
 vi.mock("./report-thumbnails", () => ({ reportThumbnailFor: async () => new Uint8Array([1]) }));
 vi.mock("./bulk", async (original) => {
-  const real = await original<typeof import("./bulk")>();
+  const real = await original<typeof BulkModule>();
   return {
     ...real,
     fetchStoreImage: async (url: string) => {
