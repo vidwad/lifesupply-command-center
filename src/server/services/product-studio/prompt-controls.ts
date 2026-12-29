@@ -54,11 +54,16 @@ const ENUMERATED: Record<FrameAspect, string> = {
   portrait: "1024x1536",
 };
 
-/** Same aspect ratios, scaled so the long edge is 2048. */
+/**
+ * Same aspect ratios, scaled so the long edge is 2048. Both sides must be
+ * divisible by 16 or the image model refuses the request ("Invalid size
+ * '2048x1365'", 2026-12-29): the short side of 3:2 is 1360, the nearest such
+ * number to 1365.33, not 1365.
+ */
 const ARBITRARY: Record<FrameAspect, string> = {
   square: "2048x2048",
-  landscape: "2048x1365",
-  portrait: "1365x2048",
+  landscape: "2048x1360",
+  portrait: "1360x2048",
 };
 
 export function sizeForAspect(aspect: FrameAspect, supportsArbitrarySize: boolean): string {
