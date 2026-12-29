@@ -20,6 +20,8 @@ export type TwinPanelRow = {
   storeName: string | null;
   linked: boolean;
   approvedAt: Date | null;
+  /** No approval yet, or the content changed since the last one. */
+  needsApproval: boolean;
   /** Why it cannot be linked, when it cannot. */
   blockedBecause: string | null;
   plan: TwinPlan | null;
@@ -34,7 +36,7 @@ export async function getTwinPanel(projectId: string): Promise<TwinPanelRow[]> {
       title: true,
       confirmedTitle: true,
       productId: true,
-      twinListings: { select: { productId: true, approvedAt: true } },
+      twinListings: { select: { productId: true, approvedAt: true, approvedFingerprint: true } },
       assets: {
         select: {
           id: true,
@@ -80,28 +82,38 @@ export async function getTwinPanel(projectId: string): Promise<TwinPanelRow[]> {
       : Promise.resolve([]),
   ]);
   const title = project.confirmedTitle ?? project.title;
+  // Kept photos are sent only from the main listing or a same-named twin.
+  const trustedPhotoSources = new Set(
+    listings.filter((listing) => listing.sameName).map((listing) => listing.productId),
+  );
   return twins.map((twin) => {
     const link = project.twinListings.find((l) => l.productId === twin.productId);
+    const plan = link
+      ? planTwinPublish({
+          twinProductId: twin.productId,
+          title,
+          assets: project.assets,
+          compositions: project.compositions,
+          mainDescriptionHtml,
+          twinLogs: logs.filter((log) => log.productId === twin.productId),
+          trustedPhotoSources,
+        })
+      : null;
     return {
       productId: twin.productId,
       storeName: twin.storeName,
       linked: Boolean(link),
       approvedAt: link?.approvedAt ?? null,
+      needsApproval:
+        !link?.approvedAt || (plan != null && link.approvedFingerprint !== plan.contentFingerprint),
       blockedBecause: main.removed
         ? "The main listing has been removed from its store."
         : !twin.sameName
           ? "Its name differs from the main listing's, so it may not be the same product."
-          : null,
-      plan: link
-        ? planTwinPublish({
-            twinProductId: twin.productId,
-            title,
-            assets: project.assets,
-            compositions: project.compositions,
-            mainDescriptionHtml,
-            twinLogs: logs.filter((log) => log.productId === twin.productId),
-          })
-        : null,
+          : twin.otherProjectId
+            ? "It has a Studio project of its own. Finish one project and delete the other before using one for both."
+            : null,
+      plan,
     };
   });
 }

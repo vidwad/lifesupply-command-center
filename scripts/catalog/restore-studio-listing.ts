@@ -154,6 +154,13 @@ async function main() {
       // linked listings on other stores (2026-12-29); only this one is restored.
       select: { projectId: true, productId: true },
     });
+    if (projects.length === 1 && !projects[0]!.productId) {
+      // Without the listing's own row the restore would fall back to the
+      // project's main listing, which may not be the one asked for.
+      console.log(`  ${id}: SKIPPED, the publish log does not record this listing's product.`);
+      failures += 1;
+      continue;
+    }
     if (projects.length !== 1) {
       console.log(
         `  ${id}: SKIPPED, ${projects.length} projects published to it; restore by hand from the publish log.`,

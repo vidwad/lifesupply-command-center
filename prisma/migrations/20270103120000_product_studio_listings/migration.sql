@@ -8,6 +8,7 @@
 -- and description there. What was actually sent to each listing is in
 -- product_studio_publish_logs, keyed by its productId, as for the main one.
 
+
 -- CreateTable
 CREATE TABLE "product_studio_listings" (
     "id" TEXT NOT NULL,
@@ -16,6 +17,8 @@ CREATE TABLE "product_studio_listings" (
     "linkedById" TEXT,
     "approvedAt" TIMESTAMP(3),
     "approvedById" TEXT,
+    "approvedFingerprint" TEXT,
+    "publishingUntil" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 

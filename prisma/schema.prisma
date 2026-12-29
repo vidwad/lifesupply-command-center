@@ -797,6 +797,11 @@ model ProductStudioListing {
   /// Set when a Super Admin approved the same content for this listing.
   approvedAt   DateTime?
   approvedById String?
+  /// The content that approval covered (images and description); new content
+  /// asks for the approval again.
+  approvedFingerprint String?
+  /// Held while a publish to this listing runs, so a second press waits.
+  publishingUntil     DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 

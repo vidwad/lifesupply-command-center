@@ -72,14 +72,22 @@ describe("linking a twin listing", () => {
     expect(db.links).toEqual([{ projectId: "p", productId: "wm", linkedById: "u" }]);
     const [row] = await getTwinPanel("p");
     expect(row).toMatchObject({ productId: "wm", linked: true, blockedBecause: null });
-    expect(row?.plan).toEqual({
+    expect(row?.plan).toMatchObject({
       images: [],
       descriptionHtml: null,
       alreadyThere: { images: 0, description: false },
     });
+    expect(row?.needsApproval).toBe(true);
     await unlinkTwinListing({ projectId: "p", productId: "wm", actorUserId: "u" });
     expect(db.links).toEqual([]);
     expect(db.audits).toEqual(["product_studio.twin_linked", "product_studio.twin_unlinked"]);
+  });
+
+  it("a twin with a Studio project of its own cannot be linked", async () => {
+    db.listings = [listing("ls"), listing("wm", { otherProjectId: "q" })];
+    await expect(
+      linkTwinListing({ projectId: "p", productId: "wm", actorUserId: "u" }),
+    ).rejects.toThrow(/project of its own/);
   });
 
   it("refuses a listing that is not a twin, or one whose name differs", async () => {

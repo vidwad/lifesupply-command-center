@@ -25,46 +25,38 @@ const asset = (over: Partial<TwinAsset>): TwinAsset => ({
   keepForListing: false,
   ...over,
 });
+const kept = (id: string, storeProductId: string) =>
+  asset({
+    id,
+    kind: "kept",
+    compositionSlot: null,
+    origin: "store",
+    storeProductId,
+    keepForListing: true,
+  });
 const compositions = [
   { slot: 1, name: "Hero" },
   { slot: 2, name: "Angle" },
 ];
+const trusted = new Set(["ls"]);
 
 describe("what a linked listing would receive", () => {
-  it("published compositions, kept photos from elsewhere, and the main description", () => {
+  it("published compositions, kept photos from trusted listings, and the main description", () => {
     const plan = planTwinPublish({
       twinProductId: "wm",
       title: "Swabsticks",
       assets: [
         asset({ id: "c1" }),
         asset({ id: "c2", compositionSlot: 2, publishedAt: null }), // not on the main listing
-        asset({
-          id: "k1",
-          kind: "kept",
-          compositionSlot: null,
-          origin: "store",
-          storeProductId: "ls",
-          keepForListing: true,
-        }),
-        asset({
-          id: "k2",
-          kind: "kept",
-          compositionSlot: null,
-          origin: "store",
-          storeProductId: "wm",
-          keepForListing: true,
-        }), // its own photo
-        asset({
-          id: "s1",
-          kind: "source",
-          compositionSlot: null,
-          origin: null,
-          keepForListing: false,
-        }),
+        kept("k1", "ls"),
+        kept("k2", "wm"), // the listing's own photo
+        kept("k9", "us"), // from a listing that may be another product
+        asset({ id: "s1", kind: "source", compositionSlot: null }),
       ],
       compositions,
       mainDescriptionHtml: "<p>Box of 250</p>",
       twinLogs: [],
+      trustedPhotoSources: trusted,
     });
     expect(plan.images.map((i) => [i.assetId, i.source])).toEqual([
       ["c1", "composition"],
@@ -90,6 +82,7 @@ describe("what a linked listing would receive", () => {
           requestPayload: { body: { description: "<p>x</p>" } },
         },
       ],
+      trustedPhotoSources: trusted,
     });
     expect(plan.images).toHaveLength(1);
     expect(plan.images[0]).toMatchObject({ assetId: "c1r2", replacesImageId: 555 });
@@ -108,26 +101,66 @@ describe("what a linked listing would receive", () => {
         { kind: "image", assetId: "c1", bigCommerceImageId: 9, requestPayload: {} },
         { kind: "image", assetId: null, bigCommerceImageId: 9, requestPayload: { restore: true } },
       ],
+      trustedPhotoSources: trusted,
     });
     expect(plan.images.map((i) => i.assetId)).toEqual(["c1"]);
+  });
+
+  it("the fingerprint covers all the content, sent or not, and changes when content changes", () => {
+    const base = { twinProductId: "wm", title: "T", compositions, trustedPhotoSources: trusted };
+    const one = planTwinPublish({
+      ...base,
+      mainDescriptionHtml: "<p>x</p>",
+      assets: [asset({ id: "c1" })],
+      twinLogs: [],
+    });
+    const sent = planTwinPublish({
+      ...base,
+      mainDescriptionHtml: "<p>x</p>",
+      assets: [asset({ id: "c1" })],
+      twinLogs: [{ kind: "image", assetId: "c1", bigCommerceImageId: 1, requestPayload: {} }],
+    });
+    const more = planTwinPublish({
+      ...base,
+      mainDescriptionHtml: "<p>x</p>",
+      assets: [asset({ id: "c1" }), asset({ id: "c2", compositionSlot: 2 })],
+      twinLogs: [],
+    });
+    const edited = planTwinPublish({
+      ...base,
+      mainDescriptionHtml: "<p>y</p>",
+      assets: [asset({ id: "c1" })],
+      twinLogs: [],
+    });
+    expect(sent.contentFingerprint).toBe(one.contentFingerprint);
+    expect(more.contentFingerprint).not.toBe(one.contentFingerprint);
+    expect(edited.contentFingerprint).not.toBe(one.contentFingerprint);
   });
 });
 
 // ---- The publish service, with every outside call mocked -----------------
 
+type Link = { id: string; approvedAt: Date | null; approvedFingerprint: string | null };
+
 const db = vi.hoisted(() => ({
-  link: { id: "L", approvedAt: null as Date | null } as {
-    id: string;
-    approvedAt: Date | null;
-  } | null,
+  link: null as Link | null,
+  held: false,
+  rivals: 0,
   twin: null as Record<string, unknown> | null,
+  twinLogs: [] as Record<string, unknown>[],
   logs: [] as Record<string, unknown>[],
-  linkUpdates: [] as unknown[],
+  linkUpdates: [] as { data: Record<string, unknown> }[],
   assetUpdates: [] as unknown[],
   uploads: [] as { sortOrder: number; isThumbnail: boolean }[],
+  deletes: [] as number[],
   descriptions: [] as string[],
   flagsOff: [] as string[],
+  credentialStores: [] as string[],
+  readStatus: 200,
   liveName: "Dynarex oral swabsticks box of 250",
+  liveSku: "DYN1218" as string | null,
+  failUploadAt: 0,
+  retired: [] as unknown[],
   audits: [] as string[],
 }));
 
@@ -156,30 +189,39 @@ vi.mock("@/server/db/client", () => ({
         assets: [],
         compositions: [{ slot: 1, name: "Hero", status: "generated" }],
       }),
+      count: async () => db.rivals,
     },
     productStudioListing: {
       findUnique: async () => db.link,
-      update: async (args: unknown) => db.linkUpdates.push(args),
+      update: async (args: { data: Record<string, unknown> }) => {
+        db.linkUpdates.push(args);
+      },
+      updateMany: async ({ data }: { data: { publishingUntil: Date | null } }) => {
+        if (data.publishingUntil === null) {
+          db.held = false;
+          return { count: 1 };
+        }
+        if (db.held) return { count: 0 };
+        db.held = true;
+        return { count: 1 };
+      },
     },
-    product: { findUnique: async () => db.twin },
+    product: {
+      findUnique: async () => db.twin,
+      findMany: async () => [{ id: "us", name: "Walker wheel kit", sku: "ZZ-1" }],
+    },
     productStudioAsset: {
       findMany: async () => [
-        asset({ id: "c1" }),
-        asset({
-          id: "k1",
-          kind: "kept",
-          compositionSlot: null,
-          origin: "store",
-          storeProductId: "ls",
-          keepForListing: true,
-        }),
+        { ...asset({ id: "c1r2", revision: 2 }) },
+        kept("k1", "ls"),
+        kept("k9", "us"),
       ],
       findUnique: async () => ({ data: new Uint8Array([1, 2, 3]) }),
       update: async (args: unknown) => db.assetUpdates.push(args),
       updateMany: async (args: unknown) => db.assetUpdates.push(args),
     },
     productStudioPublishLog: {
-      findMany: async () => [],
+      findMany: async () => db.twinLogs,
       create: async ({ data }: { data: Record<string, unknown> }) => {
         db.logs.push({ ...data, id: `log${db.logs.length}` });
         return { id: `log${db.logs.length - 1}` };
@@ -204,10 +246,13 @@ vi.mock("./publish-read", () => ({
   lastPublishedDescriptionHtml: async () => "<p>Box of 250 swabsticks</p>",
 }));
 vi.mock("@/server/integrations/bigcommerce/store-credentials", () => ({
-  resolveStoreCredentials: async () => ({ ok: true, credentials: { storeHash: "x" } }),
+  resolveStoreCredentials: async (storeId: string) => {
+    db.credentialStores.push(storeId);
+    return { ok: true, credentials: { storeHash: "x" } };
+  },
 }));
 vi.mock("@/server/services/products/store-removal", () => ({
-  retireProductsRemovedFromStore: vi.fn(),
+  retireProductsRemovedFromStore: async (args: unknown) => db.retired.push(args),
 }));
 vi.mock("@/server/integrations/bigcommerce/catalog-publish", () => ({
   MAX_IMAGE_ALT_LENGTH: 255,
@@ -218,23 +263,35 @@ vi.mock("@/server/integrations/bigcommerce/catalog-publish", () => ({
   buildImageDeleteRequestPayload: () => ({ method: "DELETE" }),
   buildImageRequestPayload: (r: unknown) => ({ method: "POST", request: r }),
   buildImageUpdateRequestPayload: () => ({ method: "PUT" }),
-  deleteBigCommerceProductImage: vi.fn(async () => ({ ok: true, response: null })),
   updateBigCommerceProductImage: vi.fn(),
-  readBigCommerceProductContent: async () => ({
-    ok: true,
-    snapshot: {
-      name: db.liveName,
-      sku: "DYN1218",
-      description: "<p>old</p>",
-      images: [{ id: 1, isThumbnail: true, sortOrder: 0 }],
-    },
-  }),
+  deleteBigCommerceProductImage: async ({ imageId }: { imageId: number }) => {
+    db.deletes.push(imageId);
+    return { ok: true, response: null };
+  },
+  readBigCommerceProductContent: async () =>
+    db.readStatus !== 200
+      ? { ok: false, status: db.readStatus, message: "HTTP " + String(db.readStatus) }
+      : {
+          ok: true,
+          snapshot: {
+            name: db.liveName,
+            sku: db.liveSku,
+            description: "<p>old</p>",
+            images: [
+              { id: 1, isThumbnail: true, sortOrder: 0 },
+              { id: 555, isThumbnail: false, sortOrder: 1 },
+            ],
+          },
+        },
   uploadBigCommerceProductImage: async ({
     request,
   }: {
     request: { sortOrder: number; isThumbnail: boolean };
   }) => {
     db.uploads.push({ sortOrder: request.sortOrder, isThumbnail: request.isThumbnail });
+    if (db.failUploadAt === db.uploads.length) {
+      return { ok: false, status: 500, message: "store said no", response: null };
+    }
     return { ok: true, imageId: 900 + db.uploads.length, response: {} };
   },
   writeBigCommerceProductDescription: async ({ html }: { html: string }) => {
@@ -245,9 +302,20 @@ vi.mock("@/server/integrations/bigcommerce/catalog-publish", () => ({
 
 const { publishToTwinListing } = await import("./publish");
 const SUPER = ["products.approve_bigcommerce_update"];
+const run = (over: Partial<Parameters<typeof publishToTwinListing>[0]> = {}) =>
+  publishToTwinListing({
+    actorUserId: "u",
+    actorPermissions: SUPER,
+    projectId: "p",
+    productId: "wm",
+    approve: true,
+    ...over,
+  });
 
 beforeEach(() => {
-  db.link = { id: "L", approvedAt: null };
+  db.link = { id: "L", approvedAt: null, approvedFingerprint: null };
+  db.held = false;
+  db.rivals = 0;
   db.twin = {
     id: "wm",
     name: "Dynarex oral swabsticks - box of 250",
@@ -259,30 +327,34 @@ beforeEach(() => {
     deletedAt: null,
     store: { name: "WellmartMedical.com" },
   };
+  db.twinLogs = [];
   db.logs = [];
   db.linkUpdates = [];
   db.assetUpdates = [];
   db.uploads = [];
+  db.deletes = [];
   db.descriptions = [];
   db.flagsOff = [];
+  db.credentialStores = [];
+  db.readStatus = 200;
   db.liveName = "Dynarex oral swabsticks box of 250";
+  db.liveSku = "DYN1218";
+  db.failUploadAt = 0;
+  db.retired = [];
   db.audits = [];
 });
 
 describe("publishing to a linked listing", () => {
-  it("records the approval, logs before each write, adds the images after the store's own, and writes the description", async () => {
-    const result = await publishToTwinListing({
-      actorUserId: "u",
-      actorPermissions: SUPER,
-      projectId: "p",
-      productId: "wm",
-      approve: true,
-    });
+  it("uses the linked listing's store, records the approval with its fingerprint, and writes after the store's own images", async () => {
+    const result = await run();
     expect(result.status).toBe("succeeded");
+    expect(db.credentialStores).toEqual(["s2"]);
     expect(db.linkUpdates).toHaveLength(1);
+    expect(db.linkUpdates[0]?.data.approvedFingerprint).toEqual(expect.any(String));
+    // c1r2 and the photo kept from the main listing; never the untrusted one.
     expect(db.uploads).toEqual([
-      { sortOrder: 1, isThumbnail: false },
       { sortOrder: 2, isThumbnail: false },
+      { sortOrder: 3, isThumbnail: false },
     ]);
     expect(db.descriptions).toEqual(["<p>Box of 250 swabsticks</p>"]);
     expect(db.logs.map((l) => [l.productId, l.kind, l.status])).toEqual([
@@ -290,92 +362,90 @@ describe("publishing to a linked listing", () => {
       ["wm", "image", "succeeded"],
       ["wm", "description", "succeeded"],
     ]);
-    // The main listing's publish marks are never touched.
     expect(db.assetUpdates).toEqual([]);
-    expect(db.audits).toContain("product_studio.twin_content_approved");
+    expect(db.held).toBe(false);
+  });
+
+  it("replaces only its own earlier copy, after the upload, keeping its place", async () => {
+    db.twinLogs = [{ kind: "image", assetId: "c1r1", bigCommerceImageId: 555, requestPayload: {} }];
+    // c1r1 is an earlier revision of slot 1 in the project's assets.
+    const assets = (await import("@/server/db/client")).prisma.productStudioAsset as unknown as {
+      findMany: () => Promise<unknown[]>;
+    };
+    const original = assets.findMany;
+    assets.findMany = async () => [asset({ id: "c1r1" }), asset({ id: "c1r2", revision: 2 })];
+    try {
+      await run();
+    } finally {
+      assets.findMany = original;
+    }
+    expect(db.uploads[0]).toEqual({ sortOrder: 1, isThumbnail: false });
+    expect(db.deletes).toEqual([555]);
+  });
+
+  it("stops at the first failure: nothing after it is sent, and the hold is released", async () => {
+    db.failUploadAt = 1;
+    const result = await run();
+    expect(result.status).toBe("failed");
+    expect(db.uploads).toHaveLength(1);
+    expect(db.descriptions).toEqual([]);
+    expect(db.logs.map((l) => l.status)).toEqual(["failed"]);
+    expect(db.held).toBe(false);
+  });
+
+  it("a removed listing (404) is retired and nothing is sent", async () => {
+    db.readStatus = 404;
+    await expect(run()).rejects.toThrow(/no longer lists/);
+    expect(db.retired).toHaveLength(1);
+    expect(db.uploads).toEqual([]);
+    expect(db.linkUpdates).toEqual([]);
+    expect(db.held).toBe(false);
+  });
+
+  it("a second press while one runs is refused", async () => {
+    db.held = true;
+    await expect(run()).rejects.toThrow(/already running/);
+    expect(db.uploads).toEqual([]);
+  });
+
+  it("an approval covers the content it was given for; new content asks again", async () => {
+    db.link = { id: "L", approvedAt: new Date(), approvedFingerprint: "stale" };
+    await expect(run({ approve: false })).rejects.toThrow(/changed since it was approved/);
+    expect(db.uploads).toEqual([]);
   });
 
   it("refuses without the permission, with a switch off, unlinked, or unapproved; nothing is sent", async () => {
-    await expect(
-      publishToTwinListing({
-        actorUserId: "u",
-        actorPermissions: [],
-        projectId: "p",
-        productId: "wm",
-        approve: true,
-      }),
-    ).rejects.toThrow(/permission/);
+    await expect(run({ actorPermissions: [] })).rejects.toThrow(/permission/);
     db.flagsOff = ["external.writebacks"];
-    await expect(
-      publishToTwinListing({
-        actorUserId: "u",
-        actorPermissions: SUPER,
-        projectId: "p",
-        productId: "wm",
-        approve: true,
-      }),
-    ).rejects.toThrow(/disabled/);
+    await expect(run()).rejects.toThrow(/disabled/);
     db.flagsOff = [];
     db.link = null;
-    await expect(
-      publishToTwinListing({
-        actorUserId: "u",
-        actorPermissions: SUPER,
-        projectId: "p",
-        productId: "wm",
-        approve: true,
-      }),
-    ).rejects.toThrow(/Link that listing/);
-    db.link = { id: "L", approvedAt: null };
-    await expect(
-      publishToTwinListing({
-        actorUserId: "u",
-        actorPermissions: SUPER,
-        projectId: "p",
-        productId: "wm",
-        approve: false,
-      }),
-    ).rejects.toThrow(/approve/);
+    await expect(run()).rejects.toThrow(/Link that listing/);
+    db.link = { id: "L", approvedAt: null, approvedFingerprint: null };
+    await expect(run({ approve: false })).rejects.toThrow(/approve/);
     expect(db.uploads).toEqual([]);
     expect(db.logs).toEqual([]);
   });
 
-  it("refuses a listing that is not the same product on another store", async () => {
+  it("refuses a listing that is not the same product on another store, or has its own project", async () => {
     db.twin = { ...db.twin!, storeId: "s1" };
-    await expect(
-      publishToTwinListing({
-        actorUserId: "u",
-        actorPermissions: SUPER,
-        projectId: "p",
-        productId: "wm",
-        approve: true,
-      }),
-    ).rejects.toThrow(/not the same product/);
+    await expect(run()).rejects.toThrow(/not the same product/);
     db.twin = { ...db.twin!, storeId: "s2", sku: "OTHER-1" };
-    await expect(
-      publishToTwinListing({
-        actorUserId: "u",
-        actorPermissions: SUPER,
-        projectId: "p",
-        productId: "wm",
-        approve: true,
-      }),
-    ).rejects.toThrow(/not the same product/);
+    await expect(run()).rejects.toThrow(/not the same product/);
+    db.twin = { ...db.twin!, sku: "DYN1218" };
+    db.rivals = 1;
+    await expect(run()).rejects.toThrow(/project of its own/);
     expect(db.uploads).toEqual([]);
   });
 
-  it("refuses when the live listing no longer looks like the product", async () => {
+  it("refuses when the live listing's name or SKU no longer matches, recording no approval", async () => {
     db.liveName = "Walker wheel replacement kit";
-    await expect(
-      publishToTwinListing({
-        actorUserId: "u",
-        actorPermissions: SUPER,
-        projectId: "p",
-        productId: "wm",
-        approve: true,
-      }),
-    ).rejects.toThrow(/does not look like/);
+    await expect(run()).rejects.toThrow(/does not look like/);
+    db.liveName = "Dynarex oral swabsticks box of 250";
+    db.liveSku = "OTHER-9";
+    await expect(run()).rejects.toThrow(/SKU is now/);
     expect(db.uploads).toEqual([]);
     expect(db.logs).toEqual([]);
+    expect(db.linkUpdates).toEqual([]);
   });
 });

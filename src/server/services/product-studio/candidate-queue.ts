@@ -429,7 +429,13 @@ export async function loadCandidateQueue(
             status: true,
             updatedAt: true,
             descriptionPublishedAt: true,
-            _count: { select: { publishLogs: { where: { status: "succeeded" } } } },
+            // Writes to this store's listings only: a project's copies on a
+            // linked listing elsewhere (2026-12-29) do not make it published here.
+            _count: {
+              select: {
+                publishLogs: { where: { status: "succeeded", productId: { in: productIds } } },
+              },
+            },
           },
         });
   const projects: ProjectRow[] = rawProjects.map((row) => ({

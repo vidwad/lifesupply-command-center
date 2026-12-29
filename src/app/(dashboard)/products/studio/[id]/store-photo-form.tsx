@@ -44,7 +44,7 @@ export function PendingButton({
   variant = "outline",
 }: {
   children: React.ReactNode;
-  variant?: "outline" | "ghost";
+  variant?: "outline" | "ghost" | "destructive";
 }): React.JSX.Element {
   const { pending } = useFormStatus();
   return (

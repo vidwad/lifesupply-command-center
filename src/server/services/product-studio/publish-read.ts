@@ -64,26 +64,39 @@ export async function lastPublishedDescriptionHtml(
 
 /** Publish history for one project, newest first, for the project page; restore steps flagged. */
 export async function listPublishLogs(projectId: string) {
-  const rows = await prisma.productStudioPublishLog.findMany({
-    where: { projectId },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      kind: true,
-      status: true,
-      assetId: true,
-      bigCommerceImageId: true,
-      errorMessage: true,
-      writtenAt: true,
-      createdAt: true,
-      writtenBy: { select: { id: true, name: true, email: true } },
-      asset: { select: { compositionSlot: true, revision: true, fileName: true } },
-      requestPayload: true,
-    },
-  });
-  return rows.map(({ requestPayload, ...row }) => ({
+  const [project, rows] = await Promise.all([
+    prisma.productStudioProject.findUnique({
+      where: { id: projectId },
+      select: { productId: true },
+    }),
+    prisma.productStudioPublishLog.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        kind: true,
+        status: true,
+        assetId: true,
+        bigCommerceImageId: true,
+        errorMessage: true,
+        writtenAt: true,
+        createdAt: true,
+        writtenBy: { select: { id: true, name: true, email: true } },
+        asset: { select: { compositionSlot: true, revision: true, fileName: true, kind: true } },
+        requestPayload: true,
+        productId: true,
+        store: { select: { name: true } },
+      },
+    }),
+  ]);
+  return rows.map(({ requestPayload, productId, store, ...row }) => ({
     ...row,
     restoreStep: restoreStepOf(requestPayload),
+    // A row written to a linked listing on another store (2026-12-29).
+    otherListingStore:
+      productId && project?.productId && productId !== project.productId
+        ? (store?.name ?? "another store")
+        : null,
   }));
 }
 

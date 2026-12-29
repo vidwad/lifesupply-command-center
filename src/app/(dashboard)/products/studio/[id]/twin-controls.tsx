@@ -70,12 +70,28 @@ export async function TwinControls({
                   Only images that are published to the main listing, and store photos kept for the
                   product, are sent. Prices, name, SKU, stock and visibility are not changed.
                 </p>
+                {plan && plan.images.length > 0 ? (
+                  <ul className="flex flex-wrap gap-1.5" aria-label="Images that would be sent">
+                    {plan.images.map((image) => (
+                      <li key={image.assetId}>
+                        {/* eslint-disable-next-line @next/next/no-img-element -- an authenticated API route */}
+                        <img
+                          src={`/api/product-studio/assets/${image.assetId}`}
+                          alt={image.label}
+                          title={image.label}
+                          loading="lazy"
+                          className="h-14 w-14 rounded border bg-white object-contain"
+                        />
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
                 <div className="flex flex-wrap items-start gap-3">
                   {mayPublish && !nothing ? (
                     <StorePhotoForm action={publishToTwinAction} className="space-y-2">
                       <input type="hidden" name="projectId" value={projectId} />
                       <input type="hidden" name="productId" value={row.productId} />
-                      {row.approvedAt ? null : (
+                      {!row.needsApproval ? null : (
                         <label className="flex items-start gap-2">
                           <input
                             type="checkbox"
@@ -84,12 +100,15 @@ export async function TwinControls({
                             className="mt-0.5 h-3.5 w-3.5 accent-primary"
                           />
                           <span>
-                            I approve the same images and description on{" "}
+                            {row.approvedAt
+                              ? "The content has changed since it was approved. "
+                              : ""}
+                            I approve the images shown and the description on{" "}
                             {row.storeName ?? "that store"}&rsquo;s listing.
                           </span>
                         </label>
                       )}
-                      <PendingButton>
+                      <PendingButton variant="destructive">
                         <Send className="h-3.5 w-3.5" /> Publish to {row.storeName ?? "that store"}
                       </PendingButton>
                       <p className="text-muted-foreground">

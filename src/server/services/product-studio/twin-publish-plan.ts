@@ -7,8 +7,10 @@
  *
  * - each composition currently on the main listing (the latest revision of a
  *   slot, approved and published there);
- * - each store photo kept for the product, except one that came from this
- *   very listing (it is already there);
+ * - each store photo kept for the product that came from the main listing or
+ *   from a twin that passes the name check, except one from this very
+ *   listing (it is already there); a photo kept from a listing that may be
+ *   another product is never sent;
  * - the description last published to the main listing.
  *
  * An item the listing already received is not sent again. A newer revision
@@ -16,6 +18,8 @@
  * main listing. Names, prices, SKUs, stock and visibility are never part of
  * it. Nothing here reads a database or a store.
  */
+import { createHash } from "node:crypto";
+
 import { isRestorePayload } from "./restore-plan";
 import {
   buildImageAltText,
@@ -56,6 +60,13 @@ export type TwinPlan = {
   descriptionHtml: string | null;
   /** Items the listing already has from this project. */
   alreadyThere: { images: number; description: boolean };
+  /**
+   * A fingerprint of all the content the listing should carry, sent or not:
+   * the images and the description. An approval covers one fingerprint; new
+   * content (a revision, a kept photo, an edited description) changes it and
+   * asks for the approval again.
+   */
+  contentFingerprint: string;
 };
 
 function descriptionOf(payload: unknown): string | null {
@@ -73,6 +84,11 @@ export function planTwinPublish(args: {
   mainDescriptionHtml: string | null;
   /** The linked listing's succeeded publish rows from this project, oldest first. */
   twinLogs: readonly TwinLogRow[];
+  /**
+   * Listings a kept photo may have come from to be sent: the main listing
+   * and twins whose name agrees with it.
+   */
+  trustedPhotoSources: ReadonlySet<string>;
 }): TwinPlan {
   // What the listing has from this project now: a restore clears what came
   // before it, as in the Store listings card.
@@ -90,9 +106,11 @@ export function planTwinPublish(args: {
   const slotOf = new Map(args.assets.map((asset) => [asset.id, asset.compositionSlot] as const));
 
   const images: TwinImageItem[] = [];
+  const content: string[] = [];
   let already = 0;
   for (const asset of latestGeneratedBySlot(args.assets)) {
     if (asset.status !== "approved" || !asset.publishedAt) continue;
+    content.push("image:" + asset.id);
     if (onTwin.has(asset.id)) {
       already += 1;
       continue;
@@ -123,7 +141,9 @@ export function planTwinPublish(args: {
   for (const asset of args.assets) {
     if (!asset.keepForListing || asset.origin !== "store") continue;
     if (asset.storeProductId === args.twinProductId) continue;
+    if (!asset.storeProductId || !args.trustedPhotoSources.has(asset.storeProductId)) continue;
     if (asset.kind !== "kept" && asset.kind !== "source") continue;
+    content.push("image:" + asset.id);
     if (onTwin.has(asset.id)) {
       already += 1;
       continue;
@@ -144,9 +164,15 @@ export function planTwinPublish(args: {
     args.mainDescriptionHtml && args.mainDescriptionHtml !== twinDescription
       ? args.mainDescriptionHtml
       : null;
+  if (args.mainDescriptionHtml) {
+    content.push(
+      "description:" + createHash("sha256").update(args.mainDescriptionHtml).digest("hex"),
+    );
+  }
   return {
     images,
     descriptionHtml,
+    contentFingerprint: createHash("sha256").update(content.sort().join("\n")).digest("hex"),
     alreadyThere: {
       images: already,
       description: args.mainDescriptionHtml != null && args.mainDescriptionHtml === twinDescription,

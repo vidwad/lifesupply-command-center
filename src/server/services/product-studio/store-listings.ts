@@ -11,6 +11,8 @@
  *
  * Reads only, from what the store sync and Product Studio already hold.
  */
+import { cache } from "react";
+
 import { prisma } from "@/server/db/client";
 import { looseSkuKey } from "@/lib/sku-match";
 
@@ -121,7 +123,23 @@ const LISTING_SELECT = {
  * when the project is not linked, or the listing has no SKU (then only the
  * linked listing is returned).
  */
-export async function getStoreListings(args: {
+// React's cache matches arguments by identity, so it is keyed on the two ids.
+const cachedStoreListings = cache((projectId: string, productId: string | null) =>
+  readStoreListings({ projectId, productId }),
+);
+
+export function getStoreListings(args: {
+  projectId: string;
+  productId: string | null;
+}): Promise<ListingRow[]> {
+  return cachedStoreListings(args.projectId, args.productId);
+}
+
+/**
+ * Read once per request: the Store listings card, the twin controls and the
+ * store photos panel all ask for the same rows on one page view.
+ */
+async function readStoreListings(args: {
   projectId: string;
   productId: string | null;
 }): Promise<ListingRow[]> {
