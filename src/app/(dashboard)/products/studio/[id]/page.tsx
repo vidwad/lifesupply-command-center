@@ -61,6 +61,7 @@ import {
   approvedSlotCount,
   buildWorkflowSteps,
   isWorkflowBusy,
+  releaseStaleCompositions,
 } from "@/server/services/product-studio/workflow-progress";
 
 import {
@@ -141,21 +142,22 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
         (candidate) => candidate.compositionSlot === asset.compositionSlot,
       ) === index,
   );
-  const nextComposition = project.compositions.find((item) =>
-    ["planned", "failed"].includes(item.status),
-  );
+  // A generation lock with no job behind it for 20 minutes is released
+  // (2026-12-29), so a stuck image can be reviewed or regenerated again.
+  const compositions = releaseStaleCompositions(project.compositions);
+  const nextComposition = compositions.find((item) => ["planned", "failed"].includes(item.status));
   // Busyness must include the research phase, which runs before any
   // composition row exists. Deriving it from compositions alone left the
   // whole research stage rendering as idle with no button and no progress.
   const progressInput = {
     status: project.status,
-    compositions: project.compositions,
+    compositions,
     assets: project.assets,
   };
   const busy = isWorkflowBusy(progressInput);
   const workflowSteps = buildWorkflowSteps(progressInput);
   const approvedCount = approvedSlotCount(progressInput);
-  const remainingSlots = project.compositions.filter((item) =>
+  const remainingSlots = compositions.filter((item) =>
     ["planned", "failed"].includes(item.status),
   ).length;
   // Research is grounded in the photographs, so a project created in bulk
@@ -563,7 +565,7 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                   </div>
                 ) : (
                   <div className="grid gap-4 lg:grid-cols-2">
-                    {project.compositions.map((composition) => {
+                    {compositions.map((composition) => {
                       const asset = generatedAssets.find(
                         (item) => item.compositionSlot === composition.slot,
                       );
@@ -573,6 +575,9 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                       );
                       const attributes = asRecord(composition.attributes);
                       const qa = asRecord(asset?.qaResult);
+                      // While this image is generating, the draft shown is the
+                      // previous one: no review or regenerate until the new one arrives.
+                      const slotBusy = ["queued", "generating"].includes(composition.status);
                       return (
                         <article key={composition.id} className="overflow-hidden rounded-lg border">
                           {asset ? (
@@ -669,7 +674,17 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                                 ) : null}
                               </div>
                             ) : null}
-                            {asset ? (
+                            {asset && slotBusy ? (
+                              <p
+                                role="status"
+                                className="flex items-center gap-2 rounded-md border bg-muted/50 p-3 text-xs text-muted-foreground"
+                              >
+                                <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                Generating revision {asset.revision + 1}. The draft shown is
+                                revision {asset.revision}; review the new one when it arrives.
+                              </p>
+                            ) : null}
+                            {asset && !slotBusy ? (
                               <div className="flex flex-wrap gap-2">
                                 <StudioActionForm action={reviewAssetAction}>
                                   <input type="hidden" name="projectId" value={project.id} />
@@ -731,6 +746,50 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                                       <RefreshCw /> Regenerate
                                     </Button>
                                   </StudioActionForm>
+                                ) : null}
+                                {asset.status === "needs_review" && canUseGeneration && !busy ? (
+                                  /*
+                                   * Guidance for a draft still under review (2026-12-29):
+                                   * the draft is rejected on the record and the next
+                                   * revision is generated with the guidance, in one step.
+                                   */
+                                  <details className="w-full rounded-md border">
+                                    <summary className="cursor-pointer px-3 py-2 text-xs font-medium">
+                                      Reject and regenerate with guidance (revision{" "}
+                                      {asset.revision + 1})
+                                    </summary>
+                                    <StudioActionForm
+                                      action={queueGenerationAction}
+                                      className="space-y-2 border-t p-3"
+                                    >
+                                      <input type="hidden" name="projectId" value={project.id} />
+                                      <input type="hidden" name="slot" value={composition.slot} />
+                                      <input type="hidden" name="rejectAssetId" value={asset.id} />
+                                      <label
+                                        className="block text-xs font-medium"
+                                        htmlFor={`reject-regen-${composition.slot}`}
+                                      >
+                                        What should change
+                                      </label>
+                                      <textarea
+                                        id={`reject-regen-${composition.slot}`}
+                                        name="operatorInstructions"
+                                        rows={2}
+                                        maxLength={MAX_OPERATOR_INSTRUCTIONS}
+                                        placeholder="e.g. Keep the product in proportion to the box."
+                                        className="w-full rounded-md border bg-background p-2 text-xs"
+                                      />
+                                      <p className="text-xs text-muted-foreground">
+                                        This draft is marked rejected and kept in the revision
+                                        history. Changes staging and framing only; product identity
+                                        and visible condition stay locked to your source
+                                        photographs.
+                                      </p>
+                                      <Button type="submit" size="sm" variant="outline">
+                                        <RefreshCw /> Reject and regenerate
+                                      </Button>
+                                    </StudioActionForm>
+                                  </details>
                                 ) : null}
                                 {asset.status === "approved" && canUseGeneration && !busy ? (
                                   /*

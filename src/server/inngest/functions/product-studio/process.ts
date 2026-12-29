@@ -11,7 +11,10 @@ import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { prisma } from "@/server/db/client";
 import { inngest } from "@/server/inngest/client";
 import { requireFeature } from "@/server/services/feature-flags";
-import { queueProductStudioGeneration } from "@/server/services/product-studio";
+import {
+  ProductStudioInputError,
+  queueProductStudioGeneration,
+} from "@/server/services/product-studio";
 import { runCompetitorImageSearch } from "@/server/services/product-studio/competitor-images";
 import {
   decideNextChainedSlot,
@@ -111,12 +114,24 @@ export const generateProductStudioImage = inngest.createFunction(
       pendingSlots: pending.map((item) => item.slot),
     });
     if (chain.continue) {
-      await queueProductStudioGeneration({
-        projectId: data.projectId,
-        slot: chain.slot,
-        actorUserId: data.actorUserId,
-        autoContinue: true,
-      });
+      try {
+        await queueProductStudioGeneration({
+          projectId: data.projectId,
+          slot: chain.slot,
+          actorUserId: data.actorUserId,
+          autoContinue: true,
+        });
+      } catch (error) {
+        // A slot the queue refuses (one awaiting review, say) ends the chain;
+        // it must not fail this job, whose image is already saved.
+        if (!(error instanceof ProductStudioInputError)) throw error;
+        return {
+          assetId: result.assetId,
+          status: result.status,
+          reused: false,
+          chainStopped: error.message,
+        };
+      }
     }
     return { assetId: result.assetId, status: result.status, reused: false };
   },

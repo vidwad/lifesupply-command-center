@@ -53,7 +53,17 @@ Admin step in §5.5; the review workflow itself still publishes nothing.
    approval. A human must still approve or reject every result.
 9. A rejected image can be regenerated as a new revision from the project page. Prior revisions,
    their prompts, models, QA results, and timestamps are never overwritten and stay visible in the
-   revision history.
+   revision history. A draft still under review can be sent back with guidance in one step,
+   "Reject and regenerate with guidance", which records the rejection and queues the next revision
+   (2026-12-29). While an image is generating, its previous draft cannot be approved or rejected,
+   only the newest draft of an image can be reviewed, and a request the worker would not act on
+   is refused when it is made rather than dropped later. These close a fault seen on December 29,
+   2026: a rejection made mid-generation freed the one-at-a-time lock, and a second guided request
+   was accepted and then silently discarded. If the worker ever skips a request, it puts the
+   image's status back and writes `product_studio.image_request_skipped`. A generating image whose
+   status has not changed for 20 minutes has no job behind it (a failed dispatch, a worker that
+   died twice, the generation switch turned off mid-wait), so its lock is released and it can be
+   reviewed or regenerated again; a dispatch that fails undoes the queued mark at once.
 10. After four drafts are approved, the project status becomes `approved`. This means approved inside
     Command Center only. Sending anything to the store is the separate Super Admin step in §5.5.
 11. When `product_studio.enabled` is off, intake, research, generation, and review actions all fail

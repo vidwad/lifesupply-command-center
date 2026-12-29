@@ -108,3 +108,34 @@ export function approvedSlotCount(input: WorkflowProgressInput): number {
   return COMPOSITION_SLOTS.filter((slot) => latestAssetForSlot(input, slot)?.status === "approved")
     .length;
 }
+
+/**
+ * A generation slot left "queued" or "generating" with no job behind it (a
+ * dispatch that failed, a worker that died twice, the generation switch turned
+ * off mid-wait) would otherwise lock its image for good, since review and
+ * regeneration wait for a generating image (2026-12-29). A generation takes a
+ * few minutes; after this long without a status change the lock is released.
+ */
+export const GENERATION_STALE_AFTER_MS = 20 * 60_000;
+
+export function isCompositionLocked(
+  composition: { status: string; updatedAt: Date },
+  now: Date = new Date(),
+): boolean {
+  return (
+    COMPOSITION_RUNNING.has(composition.status) &&
+    now.getTime() - composition.updatedAt.getTime() < GENERATION_STALE_AFTER_MS
+  );
+}
+
+/** The compositions as the page should treat them: a stale lock reads as failed. */
+export function releaseStaleCompositions<T extends { status: string; updatedAt: Date }>(
+  compositions: readonly T[],
+  now: Date = new Date(),
+): T[] {
+  return compositions.map((composition) =>
+    COMPOSITION_RUNNING.has(composition.status) && !isCompositionLocked(composition, now)
+      ? { ...composition, status: "failed" }
+      : composition,
+  );
+}
