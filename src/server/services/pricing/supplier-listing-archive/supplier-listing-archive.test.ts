@@ -1475,10 +1475,14 @@ describe("the archive's write path stays narrow", () => {
   });
 
   it("only the archive service names the writer; only the actions name the service", () => {
+    // Product Studio may show a listing it has published to (docs/27 §5.5.2):
+    // it can ask only for "visible and available", never to hide. Its own
+    // guards are in product-studio/make-visible.test.ts.
+    const STUDIO_SHOW = "src/server/services/product-studio/make-visible.ts";
     expect(naming(/writeBigCommerceListingState|buildListingStateRequestPayload/)).toEqual(
-      [WRITER, SERVICE].sort(),
+      [WRITER, SERVICE, STUDIO_SHOW].sort(),
     );
-    expect(naming(/listing-visibility-write/)).toEqual([SERVICE]);
+    expect(naming(/listing-visibility-write/)).toEqual([SERVICE, STUDIO_SHOW].sort());
     expect(naming(/archiveSupplierListingsBatch\b|restoreSupplierListingsBatch\b/)).toEqual(
       [SERVICE, ACTIONS].sort(),
     );

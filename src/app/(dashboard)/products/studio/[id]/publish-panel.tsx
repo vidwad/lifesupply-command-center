@@ -16,12 +16,13 @@
  *     action, and it renders disabled whenever a gate is closed.
  */
 import { useActionState } from "react";
-import { CheckCircle2, Loader2, Upload, Undo2 } from "lucide-react";
+import { CheckCircle2, Eye, Loader2, Upload, Undo2 } from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
+import { makeListingVisibleAction } from "../visibility-actions";
 import {
   publishProjectAction,
   setAssetUploadMarkAction,
@@ -179,6 +180,50 @@ function PublishedBadge({ at, imageId }: { at: string; imageId?: number | null }
   );
 }
 
+/**
+ * Shows a published listing to shoppers. It changes whether the listing is
+ * visible and can be bought, and nothing else of it.
+ */
+function MakeVisibleForm({
+  projectId,
+  storeName,
+  state,
+  disabled,
+}: {
+  projectId: string;
+  storeName: string;
+  state: string;
+  disabled: boolean;
+}): React.JSX.Element {
+  const [result, action, pending] = useActionState(makeListingVisibleAction, undefined);
+  return (
+    <form action={action} className="space-y-2 border-t pt-3">
+      <input type="hidden" name="projectId" value={projectId} />
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+        Visibility
+      </p>
+      <p className="text-xs text-muted-foreground">
+        At the last product sync this listing was {state} on {storeName}. Making it visible shows it
+        to shoppers and lets them buy it. Nothing else about the listing is changed.
+      </p>
+      <label className="flex items-start gap-2 text-xs">
+        <input type="checkbox" name="confirm" className="mt-0.5" />
+        <span>I understand this shows the product to shoppers on {storeName}.</span>
+      </label>
+      {result?.error ? (
+        <p role="alert" className="text-xs text-destructive">
+          {result.error}
+        </p>
+      ) : null}
+      {result?.ok ? <p className="text-xs text-muted-foreground">{result.ok}</p> : null}
+      <Button type="submit" variant="outline" className="w-full" disabled={pending || disabled}>
+        {pending ? <Loader2 className="animate-spin" /> : <Eye />}
+        Make visible and purchasable
+      </Button>
+    </form>
+  );
+}
+
 export function PublishPanel({
   projectId,
   target,
@@ -190,6 +235,7 @@ export function PublishPanel({
   pendingCount,
   mainImageAssetId,
   store,
+  visibility,
   logs,
 }: {
   projectId: string;
@@ -217,9 +263,17 @@ export function PublishPanel({
   mainImageAssetId: string | null;
   /** The listing's images per the last sync. */
   store: { imageCount: number; thumbnailImageId: number | null };
+  /**
+   * How the listing stood at the last product sync; null when not known.
+   * With something published and the listing hidden, the panel offers to
+   * make it visible.
+   */
+  visibility: { hidden: boolean; state: string } | null;
   logs: PublishPanelLog[];
 }): React.JSX.Element {
   const [state, publishAction, pending] = useActionState(publishProjectAction, undefined);
+  const anythingPublished =
+    description.publishedAt != null || images.some((image) => image.publishedAt != null);
   const blockedByFlags = disabledFlags.length > 0;
   const noTarget = target == null;
   const canPublishNow = !blockedByFlags && !noTarget && !busy && pendingCount > 0;
@@ -420,6 +474,15 @@ export function PublishPanel({
               : "Nothing marked for upload"}
           </Button>
         </form>
+
+        {visibility?.hidden && anythingPublished && target ? (
+          <MakeVisibleForm
+            projectId={projectId}
+            storeName={target.storeName ?? "the store"}
+            state={visibility.state}
+            disabled={blockedByFlags || busy}
+          />
+        ) : null}
 
         {logs.length > 0 ? (
           <div className="space-y-1 border-t pt-3">

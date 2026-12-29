@@ -55,6 +55,7 @@ import {
   listPublishLogs,
   publishFlagState,
 } from "@/server/services/product-studio/publish-read";
+import { getListingVisibility } from "@/server/services/product-studio/visibility-read";
 import { publishLogLabel } from "@/server/services/product-studio/publish-log-label";
 import {
   approvedSlotCount,
@@ -185,6 +186,9 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
   // the publish service applies, so the card can never promise what the
   // service would refuse.
   const publishTarget = mayPublish ? resolvePublishTarget(project.product) : null;
+  const listingVisibility = publishTarget?.target
+    ? await getListingVisibility(publishTarget.target.productId)
+    : null;
   const publishImages = mayPublish
     ? latestGeneratedBySlot(project.assets).map((asset) => ({
         assetId: asset.id,
@@ -937,6 +941,7 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                 pendingCount={publishPending}
                 mainImageAssetId={project.mainImageAssetId}
                 store={storeImages}
+                visibility={listingVisibility}
                 logs={publishLogs.map((log) => ({
                   id: log.id,
                   label: publishLogLabel(log),
