@@ -465,6 +465,9 @@ export default async function ProductStudioPage({
                         {project.product.sku ? (
                           <span className="font-mono text-xs"> · {project.product.sku}</span>
                         ) : null}
+                        {project.product.store?.name ? (
+                          <span className="text-xs"> · {project.product.store.name}</span>
+                        ) : null}
                         {project.product.deletedAt ? (
                           <Badge variant="destructive" className="ml-2">
                             Removed from store
@@ -520,6 +523,7 @@ export default async function ProductStudioPage({
                           <p className="mt-1 text-xs text-muted-foreground">
                             Catalog: {project.product.name}{" "}
                             {project.product.sku ? `· ${project.product.sku}` : ""}
+                            {project.product.store?.name ? ` · ${project.product.store.name}` : ""}
                           </p>
                         ) : null}
                       </div>

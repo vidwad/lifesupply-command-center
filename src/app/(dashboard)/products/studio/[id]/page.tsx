@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
@@ -75,6 +76,7 @@ import {
 } from "../actions";
 import { StudioActionForm } from "../studio-action-form";
 import { LinkProductPanel } from "./link-product-panel";
+import { StoreListingsCard } from "./store-listings-card";
 import { PublishPanel } from "./publish-panel";
 import { SellerImagePanel } from "./seller-image-panel";
 import { WorkflowProgress } from "./workflow-progress";
@@ -291,7 +293,13 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
         </div>
       ) : null}
 
-      {project.product ? null : <LinkProductPanel projectId={project.id} query={linkQuery} />}
+      {project.product ? (
+        <Suspense fallback={null}>
+          <StoreListingsCard projectId={project.id} productId={project.product.id} />
+        </Suspense>
+      ) : (
+        <LinkProductPanel projectId={project.id} query={linkQuery} />
+      )}
 
       {project.batchId && batchIndex >= 0 ? (
         <div className="px-4 pt-4 md:px-6 md:pt-6">
