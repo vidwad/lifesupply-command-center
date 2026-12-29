@@ -20,7 +20,7 @@ export async function register(): Promise<void> {
     // The figures every reader shares are loaded now, so the first visit to
     // a page after a deploy does not wait for them; each warm-up logs its
     // own failure and never throws. They run one after another, cheapest and
-    // most visited first, because the production database has a tenth of a
+    // most visited first, because the production database has half a
     // CPU and concurrent scans only slow each other and the first visitors.
     // The product sales figures go last: they read the whole order history
     // (about ten seconds).

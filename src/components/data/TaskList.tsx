@@ -6,6 +6,8 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
+import { CARD_SCROLL_BODY, CARD_SCROLL_CAP, CARD_SCROLL_REGION } from "./card-scroll";
+
 type Task = {
   id: string;
   title: string;
@@ -36,13 +38,17 @@ const STATUS_LABEL: Record<string, string> = {
 
 export function TaskList({ tasks, title = "Priority tasks" }: Props) {
   return (
-    <Card className="flex h-full flex-col">
+    <Card className={cn("flex h-full flex-col", CARD_SCROLL_CAP)}>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
           <ClipboardList className="h-4 w-4" /> {title}
         </CardTitle>
       </CardHeader>
-      <CardContent className="flex-1 pt-0">
+      <CardContent
+        className={cn("flex-1 pt-0", CARD_SCROLL_BODY)}
+        {...CARD_SCROLL_REGION}
+        aria-label={title}
+      >
         {tasks.length === 0 ? (
           <EmptyState
             icon={ClipboardList}

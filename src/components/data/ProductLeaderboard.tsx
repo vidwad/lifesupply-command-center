@@ -3,6 +3,9 @@ import { Boxes, type LucideIcon } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/feedback/EmptyState";
 import { formatCurrency, formatPercent } from "@/lib/format";
+import { cn } from "@/lib/utils";
+
+import { CARD_SCROLL_BODY, CARD_SCROLL_CAP, CARD_SCROLL_REGION } from "./card-scroll";
 
 type ProductRow =
   | { id: string; name: string; sku: string | null; revenue: number; quantity: number }
@@ -25,14 +28,18 @@ export function ProductLeaderboard({
   secondaryMetric,
 }: Props) {
   return (
-    <Card className="flex h-full flex-col">
+    <Card className={cn("flex h-full flex-col", CARD_SCROLL_CAP)}>
       <CardHeader className="pb-3">
         <CardTitle className="flex items-center gap-2 text-base">
           <Icon className="h-4 w-4" /> {title}
         </CardTitle>
         {description && <CardDescription className="text-xs">{description}</CardDescription>}
       </CardHeader>
-      <CardContent className="flex-1 pt-0">
+      <CardContent
+        className={cn("flex-1 pt-0", CARD_SCROLL_BODY)}
+        {...CARD_SCROLL_REGION}
+        aria-label={title}
+      >
         {products.length === 0 ? (
           <EmptyState
             icon={Icon}
