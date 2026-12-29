@@ -55,7 +55,7 @@ import {
   FILING_QUEUED,
   FILING_SKIPPED,
   FILING_TIME_BUDGET_MS,
-  filingWaitingWhere,
+  createdProductsWhere,
   MAX_CONSECUTIVE_FILING_FAILURES,
   MAX_FILING_BATCH,
 } from "./file-read";
@@ -145,6 +145,18 @@ async function openBatch(args: FilingBatchArgs): Promise<Opened> {
   const resolved = await resolveStoreCredentials(update.storeId);
   if (!resolved.ok) return refuse("no_store_connection", resolved.reason);
 
+  // Read before the lease is taken, so a failure here leaves none held.
+  const categories = await prisma.category.findMany({
+    where: { storeId: update.storeId, sourceSystem: "bigcommerce" },
+    select: {
+      sourceSystem: true,
+      sourceId: true,
+      name: true,
+      isActive: true,
+      parentCategoryId: true,
+    },
+  });
+
   const now = new Date();
   const until = new Date(now.getTime() + SEND_LEASE_MS);
   const leased = await prisma.supplierPriceUpdate.updateMany({
@@ -161,16 +173,6 @@ async function openBatch(args: FilingBatchArgs): Promise<Opened> {
       "Another batch for this update is still running. Wait for it to finish, then look at the counts again.",
     );
   }
-  const categories = await prisma.category.findMany({
-    where: { storeId: update.storeId, sourceSystem: "bigcommerce" },
-    select: {
-      sourceSystem: true,
-      sourceId: true,
-      name: true,
-      isActive: true,
-      parentCategoryId: true,
-    },
-  });
   return {
     storeId: update.storeId,
     credentials: resolved.credentials,
@@ -226,18 +228,32 @@ export async function fileSupplierProductsBatch(args: FilingBatchArgs): Promise<
   };
 
   try {
-    const logs = await prisma.supplierProductCreateLog.findMany({
-      where: filingWaitingWhere(args.updateId),
+    const select = {
+      id: true,
+      sku: true,
+      binPickingNumber: true,
+      bigcommerceProductId: true,
+      item: { select: { sheetDetails: true } },
+    } as const;
+    // A product whose answer was not heard comes first: it is read again
+    // before anything new is asked for. Then those never looked at, then
+    // those that failed, least recently tried first.
+    const unsettled = await prisma.supplierProductCreateLog.findMany({
+      where: { ...createdProductsWhere(args.updateId), categoryState: FILING_QUEUED },
       orderBy: [{ categoryTriedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
       take: size,
-      select: {
-        id: true,
-        sku: true,
-        binPickingNumber: true,
-        bigcommerceProductId: true,
-        item: { select: { sheetDetails: true } },
-      },
+      select,
     });
+    const rest = await prisma.supplierProductCreateLog.findMany({
+      where: {
+        ...createdProductsWhere(args.updateId),
+        OR: [{ categoryState: null }, { categoryState: FILING_FAILED }],
+      },
+      orderBy: [{ categoryTriedAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
+      take: Math.max(0, size - unsettled.length),
+      select,
+    });
+    const logs = [...unsettled, ...rest];
 
     let failures = 0;
     const seen = new Set<string>();
@@ -277,8 +293,8 @@ export async function fileSupplierProductsBatch(args: FilingBatchArgs): Promise<
       // Two records of one product (an attempt found later to have landed):
       // the product is dealt with once, and the second record follows it.
       if (seen.has(productId)) {
-        await settle(FILING_ALREADY, null);
-        result.alreadyFiled += 1;
+        await settle(FILING_SKIPPED, "duplicate_record");
+        result.skipped += 1;
         continue;
       }
       seen.add(productId);
@@ -288,6 +304,7 @@ export async function fileSupplierProductsBatch(args: FilingBatchArgs): Promise<
         if (read.status === 404) {
           await settle(FILING_SKIPPED, "gone");
           result.skipped += 1;
+          failures = 0;
           continue;
         }
         if (read.status === 429) {
@@ -323,12 +340,14 @@ export async function fileSupplierProductsBatch(args: FilingBatchArgs): Promise<
       if (!log.item) {
         await settle(FILING_SKIPPED, "no_line");
         result.skipped += 1;
+        failures = 0;
         continue;
       }
       const choice = chooseCategory(supplierCategoryOf(log.item.sheetDetails), opened.categories);
       if (!choice) {
         await settle(FILING_SKIPPED, "no_category");
         result.skipped += 1;
+        failures = 0;
         continue;
       }
 
@@ -371,6 +390,11 @@ export async function fileSupplierProductsBatch(args: FilingBatchArgs): Promise<
         result.failed += 1;
         stop("store", "The store refused access. Nothing further was changed.");
         break;
+      }
+      if (wrote.status === 404) {
+        await settle(FILING_SKIPPED, "gone");
+        result.skipped += 1;
+        continue;
       }
       if (typeof wrote.status === "number" && wrote.status >= 400 && wrote.status < 500) {
         // The store refused the category: every other product of that

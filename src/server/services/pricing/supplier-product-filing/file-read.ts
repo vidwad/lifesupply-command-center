@@ -37,6 +37,7 @@ export const FILING_NOTE_LABELS: Record<string, string> = {
   no_category:
     "The store has no category that fits and no \u201cUnassigned\u201d category; nothing was sent",
   no_line: "The reviewed line for this product is gone, so its category is not known",
+  duplicate_record: "A second record of a product dealt with under its first",
   read_failed: "The store could not be read for this product",
   store_rejected: "The store refused the category; see what it said",
   store_busy: "The store asked for fewer requests",

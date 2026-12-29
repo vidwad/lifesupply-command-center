@@ -376,7 +376,9 @@ beforeEach(() => {
   db.categories = [
     category("store1", "2676", "Mobility"),
     category("store1", "1261", "Unassigned", false),
-    category("store2", "9999", "Mobility"),
+    // Another store's categories, with ids that would win if they were read.
+    category("store2", "11", "Mobility"),
+    category("store2", "12", "Unassigned", false),
   ];
 });
 
@@ -394,6 +396,9 @@ describe("filing a batch", () => {
       created("B", "502", { item: { sheetDetails: [["CATEGORY", "Veterinary Supplies"]] } }),
       // Not a created product, or settled already: no part of the batch.
       created("F", "509", { status: "failed", bigcommerceProductId: null }),
+      // A product only thought to be ours, on a record still open.
+      created("Q", "510", { status: "queued" }),
+      created("R", "511", { status: "failed" }),
       created("D", "508", { categoryState: "filed" }),
       created("Z", "507", { supplierPriceUpdateId: "u2" }),
     ];
@@ -473,13 +478,65 @@ describe("filing a batch", () => {
     expect(first).toMatchObject({ filed: 0, failed: 1, stopKind: "store" });
     expect(puts(calls)).toHaveLength(1);
     expect(logOf("A")).toMatchObject({ categoryState: "queued", categoryNote: "not_confirmed" });
-    // The next press takes the untried product first, then reads A again and
-    // finds it filed: no second request for it.
+    // The next press reads A again first and finds it filed: no second
+    // request for it. Then it goes on to the product not yet looked at.
+    db.events = [];
     calls = liveStore(listings);
     const second = await fileSupplierProductsBatch(batch);
     expect(second).toMatchObject({ filed: 1, alreadyFiled: 1, failed: 0 });
+    expect(db.events[0]).toBe("GET 501");
     expect(puts(calls).map((call) => call.url.split("/").pop())).toEqual(["502"]);
     expect(logOf("A")).toMatchObject({ categoryState: "already_filed" });
+  });
+
+  it("takes the store's answer for filed only when it names that category and no other", async () => {
+    const { fileSupplierProductsBatch } = await import("./file");
+    for (const answer of [
+      { id: 501 },
+      { id: 501, categories: [] },
+      { id: 501, categories: [2676, 5] },
+      { id: 501, categories: [5] },
+    ]) {
+      db.update = approvedUpdate();
+      db.logs = [created("A", "501"), created("B", "502")];
+      const calls = liveStore({ 501: draft("A"), 502: draft("B") }, () =>
+        jsonResponse({ data: answer }),
+      );
+      const result = await fileSupplierProductsBatch(batch);
+      expect(result, JSON.stringify(answer)).toMatchObject({
+        filed: 0,
+        failed: 1,
+        stopKind: "store",
+      });
+      expect(puts(calls)).toHaveLength(1);
+      expect(logOf("A")).toMatchObject({ categoryState: "queued", categoryNote: "not_confirmed" });
+      expect(logOf("A").categoryFiledAt).toBeNull();
+    }
+  });
+
+  it("is refused beside a live background price run, and deals with one product once", async () => {
+    const { fileSupplierProductsBatch } = await import("./file");
+    db.logs = [created("A", "501"), created("A2", "501", { sku: "A" })];
+    db.runs = [
+      {
+        id: "r1",
+        supplierPriceUpdateId: "u1",
+        status: "running",
+        startedAt: new Date(),
+        heartbeatAt: new Date(),
+      },
+    ];
+    const calls = liveStore({ 501: draft("A") });
+    await expect(fileSupplierProductsBatch(batch)).rejects.toThrow(/background price run/);
+    expect(calls).toHaveLength(0);
+    db.runs = [{ ...db.runs[0], supplierPriceUpdateId: "u2" }];
+    const result = await fileSupplierProductsBatch(batch);
+    expect(result).toMatchObject({ filed: 1, skipped: 1 });
+    expect(puts(calls)).toHaveLength(1);
+    expect(logOf("A2")).toMatchObject({
+      categoryState: "skipped",
+      categoryNote: "duplicate_record",
+    });
   });
 
   it("stops at a refused category, a busy store, and three unreadable products running", async () => {
