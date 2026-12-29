@@ -55,8 +55,10 @@ import {
 import {
   buildDraft,
   attemptMayHaveLanded,
+  chooseCategory,
   confirmedHidden,
   CREATE_ACCESS_REFUSED,
+  CREATE_CATEGORY_REFUSED,
   CREATE_LANDED_REASON,
   CREATE_MAYBE_OURS,
   CREATE_NOT_CONFIRMED_HIDDEN,
@@ -67,8 +69,11 @@ import {
   CREATE_UNKNOWN_REASON,
   isOurDraft,
   mayBeOurDraft,
+  storeMessage,
   MAX_CONSECUTIVE_CREATE_FAILURES,
   MAX_CREATE_BATCH,
+  supplierCategoryOf,
+  type StoreCategory,
 } from "./rules";
 
 export type CreateBatchArgs = {
@@ -105,7 +110,13 @@ const emptyResult = (): CreateBatchResult => ({
 });
 
 type Lease = { until: Date };
-type Opened = { storeId: string; credentials: StoreCredentials; lease: Lease; marker: string };
+type Opened = {
+  storeId: string;
+  credentials: StoreCredentials;
+  lease: Lease;
+  marker: string;
+  categories: StoreCategory[];
+};
 
 async function openBatch(args: CreateBatchArgs): Promise<Opened> {
   const refuse = async (reason: string, message: string): Promise<never> => {
@@ -187,7 +198,25 @@ async function openBatch(args: CreateBatchArgs): Promise<Opened> {
       "Another batch for this update is still running. Wait for it to finish, then look at the counts again.",
     );
   }
-  return { storeId: update.storeId, credentials: resolved.credentials, lease: { until }, marker };
+  // The store's categories as the catalogue sync last read them: a new
+  // product is filed under one of these, by the store's own id for it.
+  const categories = await prisma.category.findMany({
+    where: { storeId: update.storeId, sourceSystem: "bigcommerce" },
+    select: {
+      sourceSystem: true,
+      sourceId: true,
+      name: true,
+      isActive: true,
+      parentCategoryId: true,
+    },
+  });
+  return {
+    storeId: update.storeId,
+    credentials: resolved.credentials,
+    lease: { until },
+    marker,
+    categories,
+  };
 }
 
 /** Read before every write: the flags, the update's status, and the lease. */
@@ -242,6 +271,7 @@ const LINE_SELECT = {
   heavyFee: true,
   upc: true,
   manufacturer: true,
+  sheetDetails: true,
   sendStatus: true,
 } as const;
 
@@ -469,6 +499,8 @@ export async function createSupplierProductsBatch(
           heavyFee: amount(line.heavyFee),
           upc: line.upc,
           manufacturer: line.manufacturer,
+          categoryId:
+            chooseCategory(supplierCategoryOf(line.sheetDetails), opened.categories)?.id ?? null,
         },
         opened.marker,
       );
@@ -612,6 +644,28 @@ export async function createSupplierProductsBatch(
             );
             break;
           }
+        }
+        if (draft.categoryId !== null && /categor/i.test(storeMessage(wrote.response))) {
+          // The store refused the category it was given: one it has removed
+          // since the last catalogue sync, most likely. Nothing is wrong with
+          // the line, and every other line of that category would be refused
+          // the same way, so the batch stops here and the line is tried again.
+          await prisma.supplierProductCreateLog.update({
+            where: { id: log.id },
+            data: {
+              status: "failed",
+              reason: CREATE_CATEGORY_REFUSED,
+              completedAt: new Date(),
+              ...answered,
+            },
+          });
+          await mark("failed", CREATE_CATEGORY_REFUSED);
+          result.failed += 1;
+          stop(
+            "store",
+            "The store refused the category a product was to be filed under. Nothing further was tried. Run a catalogue sync so the store's categories are up to date, then press again.",
+          );
+          break;
         }
         await prisma.supplierProductCreateLog.update({
           where: { id: log.id },

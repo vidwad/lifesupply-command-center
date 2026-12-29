@@ -141,7 +141,7 @@ export async function requestCreateApproval(args: {
         ...mine(update.id),
         requestedById: args.actorUserId,
         status: "pending",
-        requestSummary: `Approve creating ${products.toLocaleString("en-CA")} new product${products === 1 ? "" : "s"} on ${update.store.name} from the supplier price update "${update.fileName}". Approving this allows those products to be created in the store, hidden from shoppers and not purchasable, a batch at a time, by a person holding the permission to write to the store. Each carries its name, SKU, price, supplier marker, cost, barcode and the supplier's own description, and no image, category or weight. Nothing here can show one to shoppers, and nothing is deleted.`,
+        requestSummary: `Approve creating ${products.toLocaleString("en-CA")} new product${products === 1 ? "" : "s"} on ${update.store.name} from the supplier price update "${update.fileName}". Approving this allows those products to be created in the store, hidden from shoppers and not purchasable, a batch at a time, by a person holding the permission to write to the store. Each carries its name, SKU, price, supplier marker, cost, barcode and the supplier's own description, is filed under the store category that best matches the supplier's (the store's "Unassigned" category when none does), and has no image or weight. Nothing here can show one to shoppers, and nothing is deleted.`,
       },
       select: { id: true },
     });

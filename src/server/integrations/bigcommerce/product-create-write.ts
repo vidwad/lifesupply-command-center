@@ -12,10 +12,11 @@
  * What a new product carries is fixed here (docs/46 §5.5): its name, SKU,
  * regular price, the supplier's marker, the supplier's own description as
  * escaped paragraphs (owner decision, 2026-12-28), and the supplier's cost
- * and barcode when the sheet gave them. It is always created hidden and not
- * purchasable, as a physical product with no weight, no category and no
- * image: those are a person's, or Product Studio's, to add before it is
- * shown. No caller can pass a field through, none can pass markup, and none
+ * and barcode when the sheet gave them, and at most one category, by the
+ * store's own id for it (owner decision, 2026-12-28: a store may refuse a
+ * product without one). It is always created hidden and not purchasable, as
+ * a physical product with no weight and no image: those are a person's, or
+ * Product Studio's, to add before it is shown. No caller can pass a field through, none can pass markup, and none
  * can ask for a visible product.
  */
 import { descriptionHtmlOf, isSendableDraft, type NewProductDraft } from "@/lib/new-product-draft";
@@ -54,6 +55,7 @@ const bodyOf = (draft: NewProductDraft) => ({
   description: descriptionHtmlOf(draft.descriptionLines),
   ...(draft.costPrice === null ? {} : { cost_price: draft.costPrice }),
   ...(draft.upc === null ? {} : { upc: draft.upc }),
+  ...(draft.categoryId === null ? {} : { categories: [draft.categoryId] }),
 });
 
 /** The exact request sent, recorded on the log before the call. */

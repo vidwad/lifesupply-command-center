@@ -10,6 +10,7 @@ import { requirePermission, userHasPermission } from "@/server/permissions";
 import { getCreateApproval } from "@/server/services/pricing/supplier-product-create/approval";
 import {
   flagsBlockingSupplierProductCreate,
+  getSupplierProductCategoryPlan,
   getSupplierProductCreateSummary,
   listSupplierProductCreateLogs,
   listSupplierProductCreateProblems,
@@ -51,6 +52,10 @@ export default async function SupplierProductCreatePage({
   if (!detail) notFound();
   const update = detail.update;
   const summary = await getSupplierProductCreateSummary(id);
+  const categoryPlan = await getSupplierProductCategoryPlan({
+    id: update.id,
+    storeId: update.storeId,
+  });
   const flagsOff = await flagsBlockingSupplierProductCreate();
   const approval = await getCreateApproval(id);
   const createApproved = approval?.status === "approved";
@@ -185,6 +190,54 @@ export default async function SupplierProductCreatePage({
                 />
               </>
             ) : null}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {categoryPlan.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Where each product is filed</CardTitle>
+            <CardDescription>
+              For the products still to be created: the supplier&apos;s category on each line, and
+              the {update.store.name} category the product would be created under. A category with
+              no match in the store goes to &quot;Unassigned&quot;, to be filed properly in Product
+              Studio.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[32rem] text-sm">
+                <thead>
+                  <tr className="border-b text-left text-xs text-muted-foreground">
+                    <th className="py-2 pr-3 font-medium">Supplier&apos;s category</th>
+                    <th className="py-2 pr-3 text-right font-medium">Products</th>
+                    <th className="py-2 pr-3 font-medium">Store category</th>
+                    <th className="py-2 font-medium">Match</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {categoryPlan.map((row) => (
+                    <tr key={row.supplierCategory ?? ""} className="border-b last:border-0">
+                      <td className="py-2 pr-3">{row.supplierCategory ?? "None on the sheet"}</td>
+                      <td className="py-2 pr-3 text-right tabular-nums">
+                        {row.products.toLocaleString("en-CA")}
+                      </td>
+                      <td className="py-2 pr-3">{row.choice?.name ?? "None sent"}</td>
+                      <td className="py-2 text-muted-foreground">
+                        {row.choice == null
+                          ? "The store has no \u201cUnassigned\u201d category"
+                          : row.choice.how === "exact"
+                            ? "Same name"
+                            : row.choice.how === "close"
+                              ? "Closest name"
+                              : "No match"}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </CardContent>
         </Card>
       ) : null}

@@ -33,6 +33,13 @@ export type NewProductDraft = {
    * writer turns it into escaped paragraphs; no markup passes through.
    */
   descriptionLines: string[];
+  /**
+   * The store's own id for the one category the product is filed under, or
+   * null to send none. Chosen from the store's categories by the supplier's
+   * category name, with the store's "Unassigned" category when nothing
+   * matches (owner decision, 2026-12-28).
+   */
+  categoryId: number | null;
 };
 
 const HTML_ESCAPES: Record<string, string> = {
@@ -71,6 +78,10 @@ export function isSendableDraft(draft: NewProductDraft): boolean {
     Array.isArray(draft.descriptionLines) &&
     draft.descriptionLines.length >= 1 &&
     draft.descriptionLines.length <= MAX_DESCRIPTION_LINES &&
-    draft.descriptionLines.every((line) => text(line, MAX_DESCRIPTION_LINE))
+    draft.descriptionLines.every((line) => text(line, MAX_DESCRIPTION_LINE)) &&
+    (draft.categoryId === null ||
+      (typeof draft.categoryId === "number" &&
+        Number.isSafeInteger(draft.categoryId) &&
+        draft.categoryId > 0))
   );
 }
