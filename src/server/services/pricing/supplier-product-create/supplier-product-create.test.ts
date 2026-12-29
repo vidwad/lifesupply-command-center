@@ -37,8 +37,11 @@ import {
   MAX_CREATE_BATCH,
   REQUIRED_CREATE_FLAGS,
   storedMarkers,
+  chooseCategory,
   storeMessage,
+  supplierCategoryOf,
   type CreateLine,
+  type StoreCategory,
 } from "./rules";
 
 // ---------------------------------------------------------------- rules ----
@@ -65,8 +68,107 @@ describe("what a new product is created with", () => {
         costPrice: 100,
         upc: "0123456789012",
         descriptionLines: ["Folding Walker", "Manufacturer: Acme Mobility"],
+        categoryId: null,
       },
     });
+    expect(buildDraft({ ...line, categoryId: 2676 }, "BBM01")).toMatchObject({
+      draft: { categoryId: 2676 },
+    });
+  });
+
+  it("reads the supplier's category from the line's kept details", () => {
+    expect(
+      supplierCategoryOf([
+        ["ITEMNO", "A-1"],
+        [" Category ", "  Mobility "],
+        ["CATEGORY", "Second"],
+      ]),
+    ).toBe("Mobility");
+    expect(supplierCategoryOf([["CATEGORIES", "Gloves"]])).toBe("Gloves");
+    for (const none of [
+      null,
+      undefined,
+      "Mobility",
+      {},
+      [],
+      [["CATEGORY", "  "]],
+      [["ITEM", "x"]],
+      [["CATEGORY", 5]],
+      ["CATEGORY", "x"],
+    ]) {
+      expect(supplierCategoryOf(none)).toBeNull();
+    }
+  });
+
+  it("files a product under the store's best match, and under Unassigned when nothing fits (2026-12-28)", () => {
+    const cat = (
+      sourceId: string,
+      name: string,
+      overrides: Partial<StoreCategory> = {},
+    ): StoreCategory => ({
+      sourceSystem: "bigcommerce",
+      sourceId,
+      name,
+      isActive: true,
+      parentCategoryId: null,
+      ...overrides,
+    });
+    const store = [
+      cat("2632", "Enteral Feeding"),
+      cat("3166", "Enteral Feeding", { parentCategoryId: "p" }),
+      cat("3690", "Mobility", { isActive: false }),
+      cat("2676", "Mobility Aids"),
+      cat("ls-mobility", "Mobility & Aids", { sourceSystem: "seed" }),
+      cat("2634", "Bracing & Protection"),
+      cat("3689", "Needles and Syringes", { isActive: false }),
+      cat("3126", "Needles & Syringes"),
+      cat("3693", "Ostomy Accessories", { isActive: false }),
+      cat("3232", "Ostomy Accessories", { parentCategoryId: "p" }),
+      cat("3691", "Ostomy", { isActive: false }),
+      cat("2987", "Ostomy Supplies"),
+      cat("3694", "Bath Safety", { isActive: false }),
+      cat("2944", "Bath Safety Rails", { parentCategoryId: "p" }),
+      cat("2755", "Veterinary & Pet Supplies"),
+      cat("2976", "Incontinence Care"),
+      cat("2999", "Incontinence Liners"),
+      cat("3687", "Unassigned", { isActive: false }),
+    ];
+    const chosen = (name: string | null) => {
+      const choice = chooseCategory(name, store);
+      return choice && `${choice.id} ${choice.how}`;
+    };
+    // The same name: top-level before nested, and never one switched off.
+    expect(chosen("Enteral Feeding")).toBe("2632 exact");
+    expect(chosen("  enteral   FEEDING ")).toBe("2632 exact");
+    expect(chosen("Needles and Syringes")).toBe("3126 exact");
+    expect(chosen("Ostomy Accessories")).toBe("3232 exact");
+    // The one active top-level category the name begins.
+    expect(chosen("Mobility")).toBe("2676 close");
+    expect(chosen("Bracing")).toBe("2634 close");
+    expect(chosen("Ostomy")).toBe("2987 close");
+    // Two could be meant, a nested one, a different name: Unassigned.
+    expect(chosen("Incontinence")).toBe("3687 unassigned");
+    expect(chosen("Bath Safety")).toBe("3687 unassigned");
+    expect(chosen("Veterinary Supplies")).toBe("3687 unassigned");
+    expect(chosen("Mob")).toBe("3687 unassigned");
+    expect(chosen(null)).toBe("3687 unassigned");
+    expect(chosen("Unassigned")).toBe("3687 unassigned");
+    // The same whatever order the rows arrive in.
+    expect(chooseCategory("Enteral Feeding", [...store].reverse())?.id).toBe(2632);
+    // A store without the holding category: no category is sent.
+    const bare = store.filter((row) => row.name !== "Unassigned");
+    expect(chooseCategory("Bath Safety", bare)).toBeNull();
+    expect(chooseCategory("Mobility", bare)?.id).toBe(2676);
+    // Only the store's own numeric ids are ever sent.
+    expect(
+      chooseCategory("Gloves", [
+        cat("ls-gloves", "Gloves", { sourceSystem: "seed" }),
+        cat("abc", "Gloves"),
+        cat("0", "Gloves"),
+        cat("-4", "Gloves"),
+        cat("1.5", "Gloves"),
+      ]),
+    ).toBeNull();
   });
 
   it("describes a product in the supplier's words only, without the maker when none is given", () => {
@@ -319,6 +421,7 @@ const draft: NewProductDraft = {
   costPrice: 100,
   upc: "0123456789012",
   descriptionLines: ["Folding Walker", "Manufacturer: Acme <Mobility>"],
+  categoryId: null,
 };
 
 describe("asking the store what it holds under a SKU", () => {
@@ -544,6 +647,15 @@ describe("creating a product in the store", () => {
     });
   });
 
+  it("sends the one category it was given, by the store's id, and no other", async () => {
+    const calls = installFetch(() => jsonResponse({ data: { id: 1 } }));
+    await createBigCommerceDraftProduct({
+      credentials,
+      draft: { ...draft, categoryId: 2676, categories: [1, 2] } as never,
+    });
+    expect((JSON.parse(String(calls[0]!.init?.body)) as Row).categories).toEqual([2676]);
+  });
+
   it("refuses a draft that does not fit, without a request", async () => {
     const calls = installFetch(() => jsonResponse({}));
     for (const bad of [
@@ -570,6 +682,12 @@ describe("creating a product in the store", () => {
       { descriptionLines: ["D".repeat(501)] },
       { descriptionLines: ["a", "b", "c", "d", "e"] },
       { descriptionLines: ["ok", 5] },
+      { categoryId: 0 },
+      { categoryId: -3 },
+      { categoryId: 1.5 },
+      { categoryId: "2676" },
+      { categoryId: [2676] },
+      { categoryId: undefined },
     ]) {
       const candidate = { ...draft, ...bad } as NewProductDraft;
       expect(isSendableDraft(candidate), JSON.stringify(bad)).toBe(false);
@@ -623,6 +741,7 @@ const db = vi.hoisted(() => ({
   approvals: [] as Row[],
   runs: [] as Row[],
   tags: [] as Row[],
+  categories: [] as Row[],
   credentialsOk: true,
 }));
 
@@ -751,6 +870,7 @@ vi.mock("@/server/db/client", () => {
           .map((row) => ({ supplierTag: row.supplierTag, _count: { _all: row.count } })),
       ),
     },
+    category: table(() => db.categories, "category"),
     approval: {
       ...table(() => db.approvals, "approval"),
       create: vi.fn(async (args: { data: Row }) => {
@@ -941,6 +1061,7 @@ beforeEach(() => {
   db.audits = [];
   db.approvals = [createApproval()];
   db.runs = [];
+  db.categories = [];
   db.tags = [
     { storeId: "store1", deletedAt: null, supplierTag: "BBM01", count: 40 },
     { storeId: "store1", deletedAt: null, supplierTag: "BBM01-No Image", count: 90 },
@@ -1134,6 +1255,87 @@ describe("creating a batch", () => {
     expect(lineOf("B")).toMatchObject({ sendStatus: "refused", sendNote: "no_price" });
     expect(lineOf("C")).toMatchObject({ sendStatus: "refused", sendNote: "name_too_long" });
     expect(db.logs).toHaveLength(1);
+  });
+
+  it("files each product under the store category its sheet line names, from this store's own", async () => {
+    const { createSupplierProductsBatch } = await import("./create");
+    const { getSupplierProductCategoryPlan } = await import("./create-read");
+    const cat = (storeId: string, sourceId: string, name: string, overrides: Row = {}): Row => ({
+      storeId,
+      sourceSystem: "bigcommerce",
+      sourceId,
+      name,
+      isActive: true,
+      parentCategoryId: null,
+      ...overrides,
+    });
+    db.categories = [
+      cat("store1", "2676", "Mobility Aids"),
+      cat("store1", "2637", "Gloves"),
+      cat("store1", "3687", "Unassigned", { isActive: false }),
+      // Another store's category of the same name is never used.
+      cat("store2", "1193", "Mobility Aids"),
+      cat("store2", "9001", "Veterinary Supplies"),
+      cat("store1", "ls-gloves", "Gloves", { sourceSystem: "seed" }),
+    ];
+    db.lines = [
+      toAdd("A", { sheetDetails: [["CATEGORY", "Mobility"]] }),
+      toAdd("B", {
+        sheetDetails: [
+          ["ITEM", "x"],
+          ["CATEGORY", "Gloves"],
+        ],
+      }),
+      toAdd("C", { sheetDetails: [["CATEGORY", "Veterinary Supplies"]] }),
+      toAdd("D", { sheetDetails: null }),
+      // Not marked to add: no part of the plan.
+      toAdd("E", { status: "needs_review", sheetDetails: [["CATEGORY", "Gloves"]] }),
+    ];
+    expect(await getSupplierProductCategoryPlan({ id: "u1", storeId: "store1" })).toEqual([
+      {
+        supplierCategory: null,
+        products: 1,
+        choice: { id: 3687, name: "Unassigned", how: "unassigned" },
+      },
+      {
+        supplierCategory: "Gloves",
+        products: 1,
+        choice: { id: 2637, name: "Gloves", how: "exact" },
+      },
+      {
+        supplierCategory: "Mobility",
+        products: 1,
+        choice: { id: 2676, name: "Mobility Aids", how: "close" },
+      },
+      {
+        supplierCategory: "Veterinary Supplies",
+        products: 1,
+        choice: { id: 3687, name: "Unassigned", how: "unassigned" },
+      },
+    ]);
+    const calls = liveStore([]);
+    expect(await createSupplierProductsBatch(batch)).toMatchObject({ created: 4 });
+    const sent = Object.fromEntries(
+      posts(calls).map((call) => {
+        const body = JSON.parse(String(call.init?.body)) as Row;
+        return [body.sku, body.categories];
+      }),
+    );
+    expect(sent).toEqual({ A: [2676], B: [2637], C: [3687], D: [3687] });
+    // What was asked for is on record before the request, the category included.
+    expect(db.logs.map((log) => ((log.requestPayload as Row).body as Row).categories)).toEqual([
+      [2676],
+      [2637],
+      [3687],
+      [3687],
+    ]);
+
+    // A store with no category that fits and no "Unassigned": none is sent.
+    db.categories = [];
+    db.lines = [toAdd("F", { sheetDetails: [["CATEGORY", "Mobility"]] })];
+    const bare = liveStore([]);
+    await createSupplierProductsBatch(batch);
+    expect("categories" in (JSON.parse(String(posts(bare)[0]!.init?.body)) as Row)).toBe(false);
   });
 
   it("takes at most the batch size, untried lines by SKU, and never more than the maximum", async () => {
@@ -1772,7 +1974,7 @@ describe("approval to create", () => {
     );
     // An approver is told what the request carries, the description included.
     expect(String(db.approvals[0]!.requestSummary)).toContain(
-      "barcode and the supplier's own description, and no image, category or weight",
+      "is filed under the store category that best matches the supplier's",
     );
     expect(await approvedCreateApprovalId("u1")).toBeNull();
     expect(await getCreateApproval("u1")).toMatchObject({ status: "pending" });
@@ -2058,6 +2260,7 @@ describe("the create path stays narrow", () => {
       [
         "availability",
         "bin_picking_number",
+        "categories",
         "cost_price",
         "description",
         "draft",
@@ -2072,9 +2275,13 @@ describe("the create path stays narrow", () => {
     );
     // The description is built here from plain lines, escaped: never passed in whole.
     expect(flat).toContain("description: descriptionHtmlOf(draft.descriptionLines),");
+    // One category, the id it was given, and nothing a caller could widen.
+    expect(flat.match(/categories/g)).toHaveLength(1);
+    expect(flat).toContain(
+      "...(draft.categoryId === null ? {} : { categories: [draft.categoryId] }),",
+    );
     for (const forbidden of [
       "images",
-      "categories",
       "custom_url",
       "custom_fields",
       "inventory",

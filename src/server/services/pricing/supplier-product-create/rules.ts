@@ -83,7 +83,97 @@ export type CreateLine = {
   heavyFee: number | null;
   upc: string | null;
   manufacturer: string | null;
+  /** The store category chosen for the line, or null to send none. */
+  categoryId?: number | null;
 };
+
+/** A store's category as the catalogue sync holds it. */
+export type StoreCategory = {
+  sourceSystem: string | null;
+  sourceId: string | null;
+  name: string;
+  isActive: boolean;
+  parentCategoryId: string | null;
+};
+
+export type CategoryChoice = {
+  id: number;
+  name: string;
+  /** exact: the same name; close: the one category the name begins; unassigned. */
+  how: "exact" | "close" | "unassigned";
+};
+
+/** The store's holding category for a product nothing else fits. */
+export const UNASSIGNED_CATEGORY = "unassigned";
+
+/** A name as it is compared: "Needles & Syringes" and "needles and syringes" are one. */
+const categoryKey = (name: string | null | undefined): string =>
+  (name ?? "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+
+/**
+ * The supplier's category on a new product's line: the cell under the
+ * sheet's "Category" heading, as kept in the line's details.
+ */
+export function supplierCategoryOf(details: unknown): string | null {
+  if (!Array.isArray(details)) return null;
+  for (const pair of details) {
+    if (!Array.isArray(pair) || typeof pair[0] !== "string" || typeof pair[1] !== "string") {
+      continue;
+    }
+    const heading = pair[0].trim().toLowerCase();
+    if (heading !== "category" && heading !== "categories") continue;
+    const value = pair[1].trim();
+    if (value) return value.slice(0, 200);
+  }
+  return null;
+}
+
+/**
+ * The store category a new product is filed under (owner decision,
+ * 2026-12-28: match as well as can be, and use "Unassigned" for the rest,
+ * which Product Studio then handles).
+ *
+ * Only the store's own BigCommerce categories are candidates, by their own
+ * ids. In order: an active category of the same name; else the single active
+ * top-level category whose name begins with the supplier's ("Mobility" gives
+ * "Mobility Aids"), and none when two could be meant; else the store's
+ * "Unassigned" category, shown or not. Null when the store has none of
+ * these: the product is then sent without a category and the store decides.
+ * A category switched off in the store is never chosen for its name: it was
+ * switched off by someone.
+ */
+export function chooseCategory(
+  supplierCategory: string | null,
+  categories: readonly StoreCategory[],
+): CategoryChoice | null {
+  const usable = categories
+    .filter(
+      (row) => row.sourceSystem === "bigcommerce" && /^[1-9]\d{0,14}$/.test(row.sourceId ?? ""),
+    )
+    .map((row) => ({
+      id: Number(row.sourceId),
+      name: row.name,
+      key: categoryKey(row.name),
+      active: row.isActive,
+      top: row.parentCategoryId == null,
+    }))
+    // Top-level before nested, then the store's older category first: the
+    // same choice every time, whatever order the rows arrive in.
+    .sort((a, b) => Number(b.top) - Number(a.top) || a.id - b.id);
+  const wanted = categoryKey(supplierCategory);
+  if (wanted && wanted !== UNASSIGNED_CATEGORY) {
+    const exact = usable.find((row) => row.active && row.key === wanted);
+    if (exact) return { id: exact.id, name: exact.name, how: "exact" };
+    const close = usable.filter((row) => row.active && row.top && row.key.startsWith(wanted + " "));
+    if (close.length === 1) return { id: close[0]!.id, name: close[0]!.name, how: "close" };
+  }
+  const holding = usable.find((row) => row.key === UNASSIGNED_CATEGORY);
+  return holding ? { id: holding.id, name: holding.name, how: "unassigned" } : null;
+}
 
 /**
  * The description a new product is created with (owner decision,
@@ -150,6 +240,7 @@ export function buildDraft(
     costPrice: costPrice != null && costPrice <= MAX_NEW_PRODUCT_PRICE ? costPrice : null,
     upc: upc && upc.length <= MAX_PRODUCT_UPC ? upc : null,
     descriptionLines: sheetDescriptionLines(name, line.manufacturer),
+    categoryId: line.categoryId ?? null,
   };
   return isSendableDraft(draft) ? { ok: true, draft } : { ok: false, reason: "not_sendable" };
 }

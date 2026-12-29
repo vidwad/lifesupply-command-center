@@ -13,7 +13,14 @@ import { isFeatureOn } from "@/server/services/feature-flags";
 
 import type { Prisma } from "@prisma/client";
 
-import { chooseMarker, REQUIRED_CREATE_FLAGS, storedMarkers } from "./rules";
+import {
+  chooseCategory,
+  chooseMarker,
+  REQUIRED_CREATE_FLAGS,
+  storedMarkers,
+  supplierCategoryOf,
+  type CategoryChoice,
+} from "./rules";
 
 export async function flagsBlockingSupplierProductCreate(): Promise<string[]> {
   const off: string[] = [];
@@ -81,6 +88,55 @@ export async function getSupplierProductCreateSummary(
   }
   const total = untried + STATES.reduce((sum, state) => sum + counts[state], 0);
   return { total, waiting: untried + counts.queued + counts.failed, counts };
+}
+
+export type CategoryPlanRow = {
+  /** The supplier's category as the sheet wrote it; null when a line has none. */
+  supplierCategory: string | null;
+  products: number;
+  choice: CategoryChoice | null;
+};
+
+/**
+ * Where an update's new products would be filed in its store: each category
+ * the supplier's sheet names among the lines marked to add, how many lines
+ * carry it, and the store category chosen for it. Reads only, and from this
+ * database only: the lines' own details and the store's synced categories.
+ */
+export async function getSupplierProductCategoryPlan(update: {
+  id: string;
+  storeId: string;
+}): Promise<CategoryPlanRow[]> {
+  const lines = await prisma.supplierPriceUpdateItem.findMany({
+    where: createLinesWhere(update.id),
+    select: { sheetDetails: true },
+  });
+  const categories = await prisma.category.findMany({
+    where: { storeId: update.storeId, sourceSystem: "bigcommerce" },
+    select: {
+      sourceSystem: true,
+      sourceId: true,
+      name: true,
+      isActive: true,
+      parentCategoryId: true,
+    },
+  });
+  const counts = new Map<string | null, number>();
+  for (const line of lines) {
+    const name = supplierCategoryOf(line.sheetDetails);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return [...counts]
+    .map(([supplierCategory, products]) => ({
+      supplierCategory,
+      products,
+      choice: chooseCategory(supplierCategory, categories),
+    }))
+    .sort(
+      (a, b) =>
+        b.products - a.products ||
+        (a.supplierCategory ?? "").localeCompare(b.supplierCategory ?? ""),
+    );
 }
 
 /** Lines a batch refused, failed on or left unsettled: for a person. */
