@@ -296,6 +296,14 @@ export async function archiveSupplierListingsBatch(
         stop("time_limit", "This batch ran out of time. Press again to carry on.");
         break;
       }
+      // Held on every line, not only before a write: a batch may now run for
+      // minutes, and a long stretch of lines that end without a write would
+      // otherwise let the lease lapse and a second batch start beside it.
+      const lost = await stillAllowed(args, "archive", opened.lease);
+      if (lost) {
+        stop("store", lost);
+        break;
+      }
       result.attempted += 1;
       const mark = (
         sendStatus: "refused" | "failed" | "skipped" | "queued" | "sent",
@@ -609,6 +617,14 @@ export async function restoreSupplierListingsBatch(
     for (const row of [...untried, ...again]) {
       if (now() - began > ARCHIVE_TIME_BUDGET_MS) {
         stop("time_limit", "This batch ran out of time. Press again to carry on.");
+        break;
+      }
+      // Held on every line, not only before a write: a batch may now run for
+      // minutes, and a long stretch of lines that end without a write would
+      // otherwise let the lease lapse and a second batch start beside it.
+      const lost = await stillAllowed(args, "restore", opened.lease);
+      if (lost) {
+        stop("store", lost);
         break;
       }
       result.attempted += 1;

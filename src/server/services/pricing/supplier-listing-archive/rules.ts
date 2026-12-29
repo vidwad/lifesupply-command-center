@@ -26,11 +26,19 @@ export const REQUIRED_ARCHIVE_FLAGS = [
 
 export const ARCHIVE_PERMISSION = "pricing.writeback_bigcommerce";
 
-/** Listings one press may attempt, and the choices offered. */
-export const ARCHIVE_BATCH_SIZES = [10, 50] as const;
-export const MAX_ARCHIVE_BATCH = 50;
-/** A batch stops taking new listings after this long, whatever its size. */
-export const ARCHIVE_TIME_BUDGET_MS = 60_000;
+/**
+ * Listings one press may attempt, and the choices offered. Up to 500 by the
+ * owner's instruction of December 28, 2026, as for creating new products.
+ */
+export const ARCHIVE_BATCH_SIZES = [10, 50, 200, 500] as const;
+export const MAX_ARCHIVE_BATCH = 500;
+/**
+ * A batch stops taking new listings after this long, whatever its size. A
+ * listing is a read and then a request, so five hundred need several
+ * minutes; a batch that runs out of time stops cleanly and the next press
+ * carries on.
+ */
+export const ARCHIVE_TIME_BUDGET_MS = 12 * 60_000;
 
 /** Answers that mean the store refused this listing and changed nothing. */
 export const ARCHIVE_REJECTION_STATUSES: readonly number[] = [400, 404, 409, 422];

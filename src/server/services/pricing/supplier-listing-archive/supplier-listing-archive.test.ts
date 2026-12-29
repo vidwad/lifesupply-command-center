@@ -122,8 +122,9 @@ describe("whether a hidden listing may be put back", () => {
   });
 
   it("offers small batches and needs its own flag", () => {
-    expect([...ARCHIVE_BATCH_SIZES]).toEqual([10, 50]);
-    expect(MAX_ARCHIVE_BATCH).toBe(50);
+    expect([...ARCHIVE_BATCH_SIZES]).toEqual([10, 50, 200, 500]);
+    expect(MAX_ARCHIVE_BATCH).toBe(500);
+    expect(ARCHIVE_TIME_BUDGET_MS).toBe(12 * 60_000);
     expect([...REQUIRED_ARCHIVE_FLAGS]).toEqual([
       "pricing.intelligence",
       "pricing.supplier_listing_archive",
@@ -1026,6 +1027,24 @@ describe("hiding a batch", () => {
     expect(db.lines[0]).toMatchObject({ sendStatus: "failed", sendNote: "read_failed" });
     expect(puts(calls)).toHaveLength(0);
 
+    // A batch whose lease was taken from it stops before its next line: the
+    // lease is renewed on every line, not only before a write.
+    db.lines = five();
+    db.logs = [];
+    calls = liveStore(Object.fromEntries([1, 2, 3, 4, 5].map((id) => [id, visible(`L${id}`)])));
+    let asked = 0;
+    result = await archiveSupplierListingsBatch({
+      ...batch,
+      now: () => {
+        asked += 1;
+        if (asked === 4 && db.update) db.update.sendLeaseUntil = new Date(Date.now() + 999_999);
+        return 0;
+      },
+    });
+    expect(result.stopped).toMatch(/another batch took it over/);
+    expect(puts(calls).length).toBeLessThan(5);
+    db.update = approvedUpdate();
+
     // Out of time: what is left waits for the next press.
     db.lines = five();
     db.logs = [];
@@ -1072,8 +1091,8 @@ describe("hiding a batch", () => {
     expect(puts(calls).map((call) => call.url.split("/").pop())).toEqual(["5", "4", "3", "2", "1"]);
 
     // A size above the largest offered is cut to it; a size that is no number is refused.
-    db.lines = Array.from({ length: 60 }, (_, i) =>
-      offList(`L${String(i).padStart(2, "0")}`, String(i + 100)),
+    db.lines = Array.from({ length: 520 }, (_, i) =>
+      offList(`L${String(i).padStart(3, "0")}`, String(i + 100)),
     );
     db.logs = [];
     const many = liveStore(
@@ -1084,8 +1103,9 @@ describe("hiding a batch", () => {
         ]),
       ),
     );
-    const result = await archiveSupplierListingsBatch({ ...batch, batchSize: 500 });
+    const result = await archiveSupplierListingsBatch({ ...batch, batchSize: 5000 });
     expect(result.written).toBe(MAX_ARCHIVE_BATCH);
+    expect(db.lines.filter((line) => line.sendStatus == null)).toHaveLength(20);
     expect(puts(many)).toHaveLength(MAX_ARCHIVE_BATCH);
     for (const batchSize of [0, -1, 2.5, Number.NaN]) {
       await expect(archiveSupplierListingsBatch({ ...batch, batchSize })).rejects.toThrow(
@@ -1133,6 +1153,52 @@ describe("putting a batch back", () => {
     expect(db.audits.at(-1)).toMatchObject({ action: "pricing.supplier_listing_restore_batch" });
     // Nothing is left to put back.
     expect(await restoreSupplierListingsBatch(batch)).toMatchObject({ attempted: 0 });
+  });
+
+  it("renews the lease on every line, in hiding and in putting back, when no line ends in a write", async () => {
+    const { archiveSupplierListingsBatch, restoreSupplierListingsBatch } =
+      await import("./archive");
+    const { prisma } = await import("@/server/db/client");
+    const renew = vi.mocked(prisma.supplierPriceUpdate.updateMany);
+    const hidden = { is_visible: false, availability: "disabled" } as const;
+
+    // Four listings the store already hides: each ends without a request.
+    db.lines = [1, 2, 3, 4].map((id) => offList(`L${id}`, String(id)));
+    db.logs = [];
+    let calls = liveStore(
+      Object.fromEntries([1, 2, 3, 4].map((id) => [id, visible(`L${id}`, hidden)])),
+    );
+    renew.mockClear();
+    const hid = await archiveSupplierListingsBatch(batch);
+    expect(hid).toMatchObject({ attempted: 4, written: 0 });
+    expect(puts(calls)).toHaveLength(0);
+    // Taken once, renewed once a line, released once.
+    expect(renew.mock.calls.length).toBeGreaterThanOrEqual(6);
+
+    // Four listings already back in the store: the same for putting back.
+    db.logs = [1, 2, 3, 4].map((id) => hiddenLog(`h${id}`, String(id), { sku: `L${id}` }));
+    calls = liveStore(Object.fromEntries([1, 2, 3, 4].map((id) => [id, visible(`L${id}`)])));
+    renew.mockClear();
+    const back = await restoreSupplierListingsBatch(batch);
+    expect(back).toMatchObject({ attempted: 4, written: 0, alreadyThere: 4 });
+    expect(puts(calls)).toHaveLength(0);
+    expect(renew.mock.calls.length).toBeGreaterThanOrEqual(6);
+
+    // Taken over between two such lines: putting back stops before the next.
+    db.logs = [1, 2, 3, 4].map((id) => hiddenLog(`h${id}`, String(id), { sku: `L${id}` }));
+    calls = liveStore(Object.fromEntries([1, 2, 3, 4].map((id) => [id, visible(`L${id}`)])));
+    let asked = 0;
+    const taken = await restoreSupplierListingsBatch({
+      ...batch,
+      now: () => {
+        asked += 1;
+        if (asked === 3 && db.update) db.update.sendLeaseUntil = new Date(Date.now() + 999_999);
+        return 0;
+      },
+    });
+    expect(taken.stopped).toMatch(/another batch took it over/);
+    expect(taken.attempted).toBeLessThan(4);
+    db.update = approvedUpdate();
   });
 
   it("leaves a listing changed since, one already back, one renamed and one gone, each with its reason", async () => {
@@ -1376,7 +1442,9 @@ describe("the archive's write path stays narrow", () => {
     }
     // The service asks before every write, and writes its row before the request.
     const service = stripComments(read(SERVICE));
-    expect(service.match(/await stillAllowed\(/g)).toHaveLength(2);
+    // In hiding and in putting back: once at the top of every line, to keep
+    // the lease, and once more just before the request.
+    expect(service.match(/await stillAllowed\(/g)).toHaveLength(4);
     expect(service.match(/writeBigCommerceListingState\(/g)).toHaveLength(2);
     expect(service).not.toMatch(/\.delete\(|deleteMany|regular-price-write|price-writeback/);
     expect(service.indexOf("supplierListingArchiveLog.create")).toBeLessThan(

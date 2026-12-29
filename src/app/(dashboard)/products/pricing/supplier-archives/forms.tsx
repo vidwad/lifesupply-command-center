@@ -59,6 +59,11 @@ function BatchFields({
           ))}
         </select>
       </div>
+      <p className="text-sm text-muted-foreground">
+        A listing takes about a third of a second, so 500 take two to three minutes. Closing this
+        page does not stop a batch. To stop one, cancel the update; do not turn the switch off,
+        because putting listings back needs it.
+      </p>
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" name="confirm" className="mt-1" />
         <span>{confirmLabel}</span>
