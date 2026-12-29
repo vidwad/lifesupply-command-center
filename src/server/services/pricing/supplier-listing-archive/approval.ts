@@ -107,31 +107,46 @@ export async function requestArchiveApproval(args: {
       `This price update is ${update.status}. Approval to hide listings can be asked only for an approved update.`,
     );
   }
-  const listings = await prisma.supplierPriceUpdateItem.count({
-    where: archiveLinesWhere(update.id),
-  });
-  if (listings === 0) {
-    throw new PricingValidationError("This update has no listings marked to archive.");
-  }
-  const open = await prisma.approval.findFirst({
-    where: { ...mine(update.id), status: { in: ["pending", "approved"] } },
-    select: { status: true },
-  });
-  if (open) {
-    throw new PricingValidationError(
-      open.status === "approved"
-        ? "Hiding this update's listings has already been approved."
-        : "Approval to hide this update's listings has already been asked for and is waiting for a decision.",
-    );
-  }
-  const approval = await prisma.approval.create({
-    data: {
-      ...mine(update.id),
-      requestedById: args.actorUserId,
-      status: "pending",
-      requestSummary: `Approve hiding ${listings.toLocaleString("en-CA")} listing${listings === 1 ? "" : "s"} on ${update.store.name} that the supplier no longer lists, from the supplier price update "${update.fileName}". Approving this allows those listings to be hidden from shoppers and made not purchasable, a batch at a time, by a person holding the permission to write to the store. Nothing is deleted, and each can be put back.`,
-    },
-    select: { id: true },
+  // Under the update's row lock, which a late decision on its lines also
+  // takes: the lines counted here are the lines this request covers, and
+  // none can be marked between the count and the request.
+  const { approval, listings } = await prisma.$transaction(async (tx) => {
+    const locked = await tx.supplierPriceUpdate.updateMany({
+      where: { id: update.id, status: "approved" },
+      data: { updatedAt: new Date() },
+    });
+    if (locked.count !== 1) {
+      throw new PricingValidationError(
+        "This price update is no longer approved, so approval cannot be asked for.",
+      );
+    }
+    const listings = await tx.supplierPriceUpdateItem.count({
+      where: archiveLinesWhere(update.id),
+    });
+    if (listings === 0) {
+      throw new PricingValidationError("This update has no listings marked to archive.");
+    }
+    const open = await tx.approval.findFirst({
+      where: { ...mine(update.id), status: { in: ["pending", "approved"] } },
+      select: { status: true },
+    });
+    if (open) {
+      throw new PricingValidationError(
+        open.status === "approved"
+          ? "Hiding this update's listings has already been approved."
+          : "Approval to hide this update's listings has already been asked for and is waiting for a decision.",
+      );
+    }
+    const approval = await tx.approval.create({
+      data: {
+        ...mine(update.id),
+        requestedById: args.actorUserId,
+        status: "pending",
+        requestSummary: `Approve hiding ${listings.toLocaleString("en-CA")} listing${listings === 1 ? "" : "s"} on ${update.store.name} that the supplier no longer lists, from the supplier price update "${update.fileName}". Approving this allows those listings to be hidden from shoppers and made not purchasable, a batch at a time, by a person holding the permission to write to the store. Nothing is deleted, and each can be put back.`,
+      },
+      select: { id: true },
+    });
+    return { approval, listings };
   });
   await writeAudit({
     actorUserId: args.actorUserId,

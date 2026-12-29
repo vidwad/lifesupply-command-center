@@ -167,10 +167,27 @@ export default async function SupplierListingArchivePage({
             {approval == null ||
             approval.status === "rejected" ||
             approval.status === "withdrawn" ? (
-              <RequestArchiveApprovalForm
-                updateId={id}
-                disabled={!canWrite || flagsOff.length > 0 || summary.total === 0}
-              />
+              <>
+                {detail.byKind.not_on_list.needs_review > 0 ? (
+                  <p className="rounded-md border border-warning/40 bg-warning/10 p-2">
+                    {detail.byKind.not_on_list.needs_review.toLocaleString("en-CA")} listing
+                    {detail.byKind.not_on_list.needs_review === 1 ? " is" : "s are"} still to decide
+                    on this update. Asking for approval covers only those already marked, and once
+                    it is approved the rest can no longer be decided here.{" "}
+                    <Link
+                      href={`/products/pricing/supplier-updates/${id}?kind=not_on_list`}
+                      className="underline"
+                    >
+                      Decide them on the No longer on the list tab
+                    </Link>{" "}
+                    first.
+                  </p>
+                ) : null}
+                <RequestArchiveApprovalForm
+                  updateId={id}
+                  disabled={!canWrite || flagsOff.length > 0 || summary.total === 0}
+                />
+              </>
             ) : null}
           </CardContent>
         </Card>

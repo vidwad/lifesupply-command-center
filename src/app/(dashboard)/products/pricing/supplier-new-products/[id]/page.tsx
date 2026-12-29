@@ -163,10 +163,27 @@ export default async function SupplierProductCreatePage({
             {approval == null ||
             approval.status === "rejected" ||
             approval.status === "withdrawn" ? (
-              <RequestCreateApprovalForm
-                updateId={id}
-                disabled={!canWrite || flagsOff.length > 0 || summary.total === 0}
-              />
+              <>
+                {detail.byKind.new_product.needs_review > 0 ? (
+                  <p className="rounded-md border border-warning/40 bg-warning/10 p-2">
+                    {detail.byKind.new_product.needs_review.toLocaleString("en-CA")} new product
+                    {detail.byKind.new_product.needs_review === 1 ? " is" : "s are"} still to decide
+                    on this update. Asking for approval covers only those already marked, and once
+                    it is approved the rest can no longer be decided here.{" "}
+                    <Link
+                      href={`/products/pricing/supplier-updates/${id}?kind=new_product`}
+                      className="underline"
+                    >
+                      Decide them on the New products tab
+                    </Link>{" "}
+                    first.
+                  </p>
+                ) : null}
+                <RequestCreateApprovalForm
+                  updateId={id}
+                  disabled={!canWrite || flagsOff.length > 0 || summary.total === 0}
+                />
+              </>
             ) : null}
           </CardContent>
         </Card>

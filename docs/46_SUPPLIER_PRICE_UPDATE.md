@@ -493,6 +493,16 @@ A heavy-item fee that is written but cannot be read as an amount (`5,00`, `yes`,
 
 Approval covers every ready line across the three tabs, and the approval panel says how many of each. It records the decisions and changes nothing in a store.
 
+### 7.5.1 Deciding after approval (December 28, 2026)
+
+Both of the first live updates were approved with every new product and every off-list listing still "to decide", and an approved update showed no way to decide them: the sheet would have had to be uploaded again. Lines of those two kinds that are still "to decide" can now be decided on an approved update, with the same three ways of deciding.
+
+- **What stays fixed:** every price line, and every line already decided. A decision cannot be taken back after approval.
+- **Why this adds nothing to what was approved:** creating products and hiding listings each need their own `Approval` row (§5.4, §5.5), asked for after the lines are marked. A late decision only settles what that later request will cover.
+- **When it closes:** once approval to create the products (or to hide the listings) has been asked for or given, lines of that kind can no longer be decided. A refused or withdrawn request reopens them. The decision and the request take the update's row lock, so a request always covers exactly the lines marked when it was made.
+- **Who:** a person holding both the review and the approve permission.
+- **Code:** `decideApprovedSupplierPriceUpdateItems` in the stage 1 service, which still writes only its own two tables and reads the approvals table.
+
 ### 7.6 Photos
 
 A matched listing with no image, or whose marker says it has none, is flagged. A new-product line is not flagged: it has no listing and so no photos by definition, and its images belong to the stage that creates it. For the flagged listings the draft has a "Listings without photos" filter and a column in the export. Sending those to Product Studio as projects is not wired: it would start image work that costs money, so it waits for the owner's word.

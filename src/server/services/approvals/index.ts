@@ -324,6 +324,31 @@ export class ApprovalPermissionError extends Error {
   }
 }
 
+/**
+ * Settles an approval only if it is still waiting. The status was read a
+ * moment ago, and a decision and a withdrawal can arrive together: written
+ * without this condition, the later one would overwrite the earlier, and an
+ * approval that had been withdrawn could end up approved.
+ */
+async function settlePending(
+  approvalId: string,
+  data: {
+    status: "approved" | "rejected" | "withdrawn";
+    decidedAt: Date;
+    decisionNotes?: string | null;
+    approverId?: string;
+  },
+) {
+  const settled = await prisma.approval.updateMany({
+    where: { id: approvalId, status: "pending" },
+    data,
+  });
+  if (settled.count !== 1) {
+    throw new Error("This approval was settled a moment ago and cannot be changed.");
+  }
+  return prisma.approval.findUniqueOrThrow({ where: { id: approvalId } });
+}
+
 async function decide(args: {
   approvalId: string;
   decision: "approved" | "rejected";
@@ -383,14 +408,11 @@ async function decide(args: {
   }
   const updated = isClinicDraft
     ? await prisma.approval.findUniqueOrThrow({ where: { id: args.approvalId } })
-    : await prisma.approval.update({
-        where: { id: args.approvalId },
-        data: {
-          status: args.decision,
-          decisionNotes: trimmedNotes || null,
-          approverId: args.actor.id,
-          decidedAt: new Date(),
-        },
+    : await settlePending(args.approvalId, {
+        status: args.decision,
+        decisionNotes: trimmedNotes || null,
+        approverId: args.actor.id,
+        decidedAt: new Date(),
       });
 
   // Side-effects on linked entities: when a financial-summary approval is
@@ -606,10 +628,7 @@ export async function withdraw(args: { approvalId: string; actorUserId: string }
   }
   const updated = isClinicDraft
     ? await prisma.approval.findUniqueOrThrow({ where: { id: args.approvalId } })
-    : await prisma.approval.update({
-        where: { id: args.approvalId },
-        data: { status: "withdrawn", decidedAt: new Date() },
-      });
+    : await settlePending(args.approvalId, { status: "withdrawn", decidedAt: new Date() });
 
   await writeAudit({
     actorUserId: args.actorUserId,

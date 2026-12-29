@@ -106,31 +106,46 @@ export async function requestCreateApproval(args: {
       `This price update is ${update.status}. Approval to create products can be asked only for an approved update.`,
     );
   }
-  const products = await prisma.supplierPriceUpdateItem.count({
-    where: createLinesWhere(update.id),
-  });
-  if (products === 0) {
-    throw new PricingValidationError("This update has no new products marked to add.");
-  }
-  const open = await prisma.approval.findFirst({
-    where: { ...mine(update.id), status: { in: ["pending", "approved"] } },
-    select: { status: true },
-  });
-  if (open) {
-    throw new PricingValidationError(
-      open.status === "approved"
-        ? "Creating this update's new products has already been approved."
-        : "Approval to create this update's new products has already been asked for and is waiting for a decision.",
-    );
-  }
-  const approval = await prisma.approval.create({
-    data: {
-      ...mine(update.id),
-      requestedById: args.actorUserId,
-      status: "pending",
-      requestSummary: `Approve creating ${products.toLocaleString("en-CA")} new product${products === 1 ? "" : "s"} on ${update.store.name} from the supplier price update "${update.fileName}". Approving this allows those products to be created in the store, hidden from shoppers and not purchasable, a batch at a time, by a person holding the permission to write to the store. Each carries its name, SKU, price, supplier marker, cost, barcode and the supplier's own description, and no image, category or weight. Nothing here can show one to shoppers, and nothing is deleted.`,
-    },
-    select: { id: true },
+  // Under the update's row lock, which a late decision on its lines also
+  // takes: the lines counted here are the lines this request covers, and
+  // none can be marked between the count and the request.
+  const { approval, products } = await prisma.$transaction(async (tx) => {
+    const locked = await tx.supplierPriceUpdate.updateMany({
+      where: { id: update.id, status: "approved" },
+      data: { updatedAt: new Date() },
+    });
+    if (locked.count !== 1) {
+      throw new PricingValidationError(
+        "This price update is no longer approved, so approval cannot be asked for.",
+      );
+    }
+    const products = await tx.supplierPriceUpdateItem.count({
+      where: createLinesWhere(update.id),
+    });
+    if (products === 0) {
+      throw new PricingValidationError("This update has no new products marked to add.");
+    }
+    const open = await tx.approval.findFirst({
+      where: { ...mine(update.id), status: { in: ["pending", "approved"] } },
+      select: { status: true },
+    });
+    if (open) {
+      throw new PricingValidationError(
+        open.status === "approved"
+          ? "Creating this update's new products has already been approved."
+          : "Approval to create this update's new products has already been asked for and is waiting for a decision.",
+      );
+    }
+    const approval = await tx.approval.create({
+      data: {
+        ...mine(update.id),
+        requestedById: args.actorUserId,
+        status: "pending",
+        requestSummary: `Approve creating ${products.toLocaleString("en-CA")} new product${products === 1 ? "" : "s"} on ${update.store.name} from the supplier price update "${update.fileName}". Approving this allows those products to be created in the store, hidden from shoppers and not purchasable, a batch at a time, by a person holding the permission to write to the store. Each carries its name, SKU, price, supplier marker, cost, barcode and the supplier's own description, and no image, category or weight. Nothing here can show one to shoppers, and nothing is deleted.`,
+      },
+      select: { id: true },
+    });
+    return { approval, products };
   });
   await writeAudit({
     actorUserId: args.actorUserId,

@@ -632,6 +632,9 @@ vi.mock("@/server/audit", () => ({
 }));
 vi.mock("@/server/services/feature-flags", () => ({
   isFeatureOn: vi.fn(async (flag: string) => !db.flagsOff.includes(flag)),
+  requireFeature: vi.fn(async (flag: string) => {
+    if (db.flagsOff.includes(flag)) throw new Error(`${flag} is off`);
+  }),
 }));
 vi.mock("@/server/integrations/bigcommerce/store-credentials", () => ({
   BC_BASE: "https://api.bigcommerce.com",
@@ -718,60 +721,62 @@ vi.mock("@/server/db/client", () => {
       async (args: { where?: Row }) => rows().filter((row) => matches(row, args.where)).length,
     ),
   });
-  return {
-    prisma: {
-      supplierPriceUpdate: {
-        findUnique: vi.fn(async () => db.update),
-        updateMany: vi.fn(async (args: { where: Row; data: Row }) => {
-          if (!db.update || !matches(db.update, args.where)) return { count: 0 };
-          Object.assign(db.update, args.data);
-          return { count: 1 };
-        }),
-      },
-      supplierPriceUpdateItem: {
-        ...table(() => db.lines, "item"),
-        groupBy: vi.fn(async (args: { where?: Row }) => {
-          const counts = new Map<unknown, number>();
-          for (const row of db.lines.filter((candidate) => matches(candidate, args.where))) {
-            counts.set(row.sendStatus ?? null, (counts.get(row.sendStatus ?? null) ?? 0) + 1);
-          }
-          return [...counts].map(([sendStatus, n]) => ({ sendStatus, _count: { _all: n } }));
-        }),
-      },
-      supplierPriceSendRun: table(() => db.runs, "run"),
-      product: {
-        groupBy: vi.fn(async (args: { where?: Row }) =>
-          db.tags
-            .filter((row) => matches(row, args.where))
-            .map((row) => ({ supplierTag: row.supplierTag, _count: { _all: row.count } })),
-        ),
-      },
-      approval: {
-        ...table(() => db.approvals, "approval"),
-        create: vi.fn(async (args: { data: Row }) => {
-          const row: Row = { id: `approval${db.approvals.length + 1}`, ...args.data };
-          db.approvals.push(row);
-          return row;
-        }),
-      },
-      supplierProductCreateLog: {
-        ...table(() => db.logs, "log"),
-        create: vi.fn(async (args: { data: Row }) => {
-          const row: Row = {
-            id: `log${db.logs.length + 1}`,
-            reason: null,
-            bigcommerceProductId: null,
-            completedAt: null,
-            createdAt: new Date(Date.now() + db.logs.length),
-            ...args.data,
-          };
-          db.logs.push(row);
-          db.events.push(`log created ${String(row.status)} ${String(row.sku)}`);
-          return row;
-        }),
-      },
+  // A transaction runs its callback against the same tables: the mock has
+  // one connection, so what matters is that the calls inside are evaluated.
+  const prisma: Record<string, unknown> = {
+    supplierPriceUpdate: {
+      findUnique: vi.fn(async () => db.update),
+      updateMany: vi.fn(async (args: { where: Row; data: Row }) => {
+        if (!db.update || !matches(db.update, args.where)) return { count: 0 };
+        Object.assign(db.update, args.data);
+        return { count: 1 };
+      }),
+    },
+    supplierPriceUpdateItem: {
+      ...table(() => db.lines, "item"),
+      groupBy: vi.fn(async (args: { where?: Row }) => {
+        const counts = new Map<unknown, number>();
+        for (const row of db.lines.filter((candidate) => matches(candidate, args.where))) {
+          counts.set(row.sendStatus ?? null, (counts.get(row.sendStatus ?? null) ?? 0) + 1);
+        }
+        return [...counts].map(([sendStatus, n]) => ({ sendStatus, _count: { _all: n } }));
+      }),
+    },
+    supplierPriceSendRun: table(() => db.runs, "run"),
+    product: {
+      groupBy: vi.fn(async (args: { where?: Row }) =>
+        db.tags
+          .filter((row) => matches(row, args.where))
+          .map((row) => ({ supplierTag: row.supplierTag, _count: { _all: row.count } })),
+      ),
+    },
+    approval: {
+      ...table(() => db.approvals, "approval"),
+      create: vi.fn(async (args: { data: Row }) => {
+        const row: Row = { id: `approval${db.approvals.length + 1}`, ...args.data };
+        db.approvals.push(row);
+        return row;
+      }),
+    },
+    supplierProductCreateLog: {
+      ...table(() => db.logs, "log"),
+      create: vi.fn(async (args: { data: Row }) => {
+        const row: Row = {
+          id: `log${db.logs.length + 1}`,
+          reason: null,
+          bigcommerceProductId: null,
+          completedAt: null,
+          createdAt: new Date(Date.now() + db.logs.length),
+          ...args.data,
+        };
+        db.logs.push(row);
+        db.events.push(`log created ${String(row.status)} ${String(row.sku)}`);
+        return row;
+      }),
     },
   };
+  prisma.$transaction = vi.fn(async (run: (tx: unknown) => unknown) => run(prisma));
+  return { prisma };
 });
 
 /** A new product a person marked "to add" in an approved update. */
@@ -1759,12 +1764,179 @@ describe("approval to create", () => {
     await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
       /only for an approved update/,
     );
+    // Cancelled between the read and the lock: nothing is asked for.
     db.update = approvedUpdate();
+    const { prisma } = await import("@/server/db/client");
+    vi.mocked(prisma.supplierPriceUpdate.updateMany).mockResolvedValueOnce({ count: 0 });
+    await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+      /no longer approved/,
+    );
     db.lines = [toAdd("A", { status: "needs_review" }), toAdd("P", { kind: "price_update" })];
     await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
       /no new products marked to add/,
     );
     expect(db.approvals).toHaveLength(0);
+  });
+});
+
+describe("deciding lines an approved update left undecided (2026-12-28)", () => {
+  const waiting = (id: string, overrides: Row = {}): Row =>
+    toAdd(id, { status: "needs_review", reason: "new_product", ...overrides });
+  const decide = async (input: Row) => {
+    const { decideApprovedSupplierPriceUpdateItems } =
+      await import("../supplier-price-update/service");
+    return decideApprovedSupplierPriceUpdateItems({
+      actorUserId: "user1",
+      updateId: "u1",
+      ...input,
+    } as Parameters<typeof decideApprovedSupplierPriceUpdateItems>[0]);
+  };
+
+  it("marks waiting new products to add or to ignore, by tick and by group, and nothing else", async () => {
+    db.approvals = [];
+    db.lines = [
+      waiting("A"),
+      waiting("B"),
+      waiting("C"),
+      waiting("D", { reason: "other" }),
+      toAdd("R"),
+      toAdd("E", { status: "excluded" }),
+      waiting("P", { kind: "price_update" }),
+      waiting("M", { kind: "not_on_list" }),
+      waiting("Z", { supplierPriceUpdateId: "u2" }),
+    ];
+    expect(await decide({ decision: "include", kind: "new_product", itemIds: ["A"] })).toBe(1);
+    expect(await decide({ decision: "exclude", kind: "new_product", itemIds: ["B"] })).toBe(1);
+    // Ids of a decided line, a price line, another kind and another update.
+    expect(
+      await decide({
+        decision: "include",
+        kind: "new_product",
+        itemIds: ["R", "E", "P", "M", "Z"],
+      }),
+    ).toBe(0);
+    expect(await decide({ decision: "include", kind: "new_product", reason: "new_product" })).toBe(
+      1,
+    );
+    const status = Object.fromEntries(db.lines.map((line) => [line.id, line.status]));
+    expect(status).toEqual({
+      A: "ready",
+      B: "excluded",
+      C: "ready",
+      D: "needs_review",
+      R: "ready",
+      E: "excluded",
+      P: "needs_review",
+      M: "needs_review",
+      Z: "needs_review",
+    });
+    expect(db.lines.find((line) => line.id === "A")).toMatchObject({ decidedById: "user1" });
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "pricing.supplier_update_lines_included",
+      afterData: { afterApproval: true, kind: "new_product", lines: 1 },
+    });
+    // What was marked is what a request to create then covers.
+    const { requestCreateApproval } = await import("./approval");
+    await requestCreateApproval({ updateId: "u1", actorUserId: "user1" });
+    expect(String(db.approvals[0]!.requestSummary)).toMatch(/creating 3 new products/);
+  });
+
+  it("never touches a price line, and never puts a decided line back", async () => {
+    db.approvals = [];
+    db.lines = [waiting("P", { kind: "price_update" }), toAdd("E", { status: "excluded" })];
+    await expect(
+      decide({ decision: "include", kind: "price_update", itemIds: ["P"] }),
+    ).rejects.toThrow(/price lines are fixed/);
+    await expect(decide({ decision: "include", kind: null, itemIds: ["P"] })).rejects.toThrow(
+      /price lines are fixed/,
+    );
+    await expect(
+      decide({ decision: "restore", kind: "new_product", itemIds: ["E"] }),
+    ).rejects.toThrow(/cannot be put back/);
+    await expect(decide({ decision: "include", kind: "new_product" })).rejects.toThrow(
+      /at least one line/,
+    );
+    expect(db.lines.map((line) => line.status)).toEqual(["needs_review", "excluded"]);
+    expect(db.audits).toHaveLength(0);
+  });
+
+  it("is closed once approval to create has been asked for or given, and for an update not approved", async () => {
+    db.lines = [waiting("A"), waiting("M", { kind: "not_on_list" })];
+    db.approvals = [createApproval({ status: "pending" })];
+    await expect(
+      decide({ decision: "include", kind: "new_product", itemIds: ["A"] }),
+    ).rejects.toThrow(/asked for and is waiting/);
+    db.approvals = [createApproval()];
+    await expect(
+      decide({ decision: "include", kind: "new_product", itemIds: ["A"] }),
+    ).rejects.toThrow(/has been given/);
+    // The approval to create closes new products only: listings stay open.
+    expect(await decide({ decision: "include", kind: "not_on_list", itemIds: ["M"] })).toBe(1);
+    const { lateDecisionKindsOpen } = await import("../supplier-price-update/service");
+    expect(await lateDecisionKindsOpen("u1")).toEqual(["not_on_list"]);
+    // A request to hide listings, waiting or approved, closes those too.
+    const archiveApproval = (status: string) =>
+      createApproval({ approvalType: "supplier_listing_archive", status });
+    db.lines.push(waiting("N", { kind: "not_on_list" }));
+    for (const state of ["pending", "approved"]) {
+      db.approvals = [archiveApproval(state)];
+      await expect(
+        decide({ decision: "include", kind: "not_on_list", itemIds: ["N"] }),
+      ).rejects.toThrow(/hide its listings/);
+      expect(await lateDecisionKindsOpen("u1")).toEqual(["new_product"]);
+    }
+    // A request that was refused or withdrawn closes nothing.
+    db.approvals = [createApproval({ status: "withdrawn" }), archiveApproval("withdrawn")];
+    expect(await lateDecisionKindsOpen("u1")).toEqual(["new_product", "not_on_list"]);
+    db.approvals = [createApproval({ status: "rejected" })];
+    expect(await lateDecisionKindsOpen("u1")).toEqual(["new_product", "not_on_list"]);
+    expect(await decide({ decision: "include", kind: "new_product", itemIds: ["A"] })).toBe(1);
+
+    db.lines = [waiting("A")];
+    db.approvals = [];
+    for (const state of ["draft", "cancelled"]) {
+      db.update = { ...approvedUpdate(), status: state };
+      await expect(
+        decide({ decision: "include", kind: "new_product", itemIds: ["A"] }),
+      ).rejects.toThrow(new RegExp(`is ${state}; .* only on an approved update`));
+    }
+    expect(db.lines[0]!.status).toBe("needs_review");
+  });
+
+  it("takes the update's row lock, as a request for approval does, before reading either", () => {
+    const strip = (code: string) => code.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
+    const service = strip(
+      readFileSync("src/server/services/pricing/supplier-price-update/service.ts", "utf8"),
+    );
+    const start = service.indexOf("export async function decideApprovedSupplierPriceUpdateItems(");
+    const body = service.slice(start, service.indexOf("\nexport ", start + 1));
+    const lock = body.indexOf('where: { id: args.updateId, status: "approved" }');
+    expect(lock).toBeGreaterThan(body.indexOf("prisma.$transaction("));
+    expect(lock).toBeLessThan(body.indexOf("tx.approval.findFirst("));
+    expect(body.indexOf("tx.approval.findFirst(")).toBeLessThan(
+      body.indexOf("tx.supplierPriceUpdateItem.updateMany("),
+    );
+    expect(body).not.toContain("prisma.supplierPriceUpdateItem.");
+    for (const file of [
+      "src/server/services/pricing/supplier-product-create/approval.ts",
+      "src/server/services/pricing/supplier-listing-archive/approval.ts",
+    ]) {
+      const code = strip(readFileSync(file, "utf8"));
+      const taken = code.indexOf('where: { id: update.id, status: "approved" }');
+      expect(taken, file).toBeGreaterThan(code.indexOf("prisma.$transaction("));
+      expect(taken, file).toBeLessThan(code.indexOf("tx.supplierPriceUpdateItem.count("));
+      expect(code.indexOf("tx.supplierPriceUpdateItem.count("), file).toBeLessThan(
+        code.indexOf("tx.approval.create("),
+      );
+    }
+    // The page offers these decisions only to a person who may also approve.
+    const action = readFileSync(
+      "src/app/(dashboard)/products/pricing/supplier-updates/actions.ts",
+      "utf8",
+    );
+    expect(action).toContain(
+      "late && !userHasPermission(user, PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS)",
+    );
   });
 });
 
