@@ -12,7 +12,7 @@ import { redirect } from "next/navigation";
 
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { PERMISSIONS } from "@/lib/permissions";
-import { requirePermission } from "@/server/permissions";
+import { requirePermission, userHasPermission } from "@/server/permissions";
 import { requireFeature } from "@/server/services/feature-flags";
 import { PricingValidationError } from "@/server/services/pricing/validation";
 import {
@@ -36,6 +36,7 @@ import {
   approveSupplierPriceUpdate,
   buildSupplierPriceUpdates,
   cancelSupplierPriceUpdate,
+  decideApprovedSupplierPriceUpdateItems,
   decideSupplierPriceUpdateItems,
   type ItemDecision,
   type StoreTarget,
@@ -163,14 +164,26 @@ export async function decideSupplierPriceUpdateItemsAction(
   const kind = text(formData, "kind");
   try {
     if (!DECISIONS.includes(decision)) throw new PricingValidationError("Unknown decision.");
-    const changed = await decideSupplierPriceUpdateItems({
+    const input = {
       actorUserId: user.id,
       updateId,
       decision,
       itemIds: formData.getAll("itemId").map(String),
       reason: text(formData, "reason") || null,
       kind: (ITEM_KINDS as readonly string[]).includes(kind) ? (kind as ItemKind) : null,
-    });
+    };
+    // After approval: deciding a line left undecided settles what a later
+    // request to create or hide will cover, so it takes the approver's
+    // permission as well as the reviewer's.
+    const late = text(formData, "late") === "1";
+    if (late && !userHasPermission(user, PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS)) {
+      throw new PricingValidationError(
+        "Deciding lines on an approved update needs the permission to approve price updates.",
+      );
+    }
+    const changed = late
+      ? await decideApprovedSupplierPriceUpdateItems(input)
+      : await decideSupplierPriceUpdateItems(input);
     revalidatePath(`${BASE}/${updateId}`);
     return {
       ok:

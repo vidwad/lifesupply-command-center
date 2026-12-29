@@ -20,6 +20,7 @@ import {
 import {
   getSupplierPriceUpdate,
   ITEM_STATUSES,
+  lateDecisionKindsOpen,
   listSupplierPriceUpdateItems,
 } from "@/server/services/pricing/supplier-price-update/service";
 
@@ -163,7 +164,15 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
   const counts = byKind[kind];
   const kindReasons = reasons.filter((row) => row.kind === kind);
   const isDraft = update.status === "draft";
-  const showDecisions = isDraft && canReview;
+  // An approved update's price lines are fixed. Its new products and off-list
+  // listings left "to decide" can still be decided, by a person who may also
+  // approve, until approval to create or hide them has been asked for.
+  const lateKinds =
+    update.status === "approved" && canReview && canApprove
+      ? await lateDecisionKindsOpen(update.id)
+      : [];
+  const late = lateKinds.includes(kind);
+  const showDecisions = (isDraft && canReview) || late;
   const meta = (update.metadata ?? {}) as {
     headerLine?: number;
     columns?: { sku?: string; cost?: string; heavyFee?: string | null };
@@ -453,6 +462,7 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                           decision="include"
                           reason={row.reason}
                           kind={kind}
+                          late={late}
                           label={`${copy.include} all ${count(row.count)}`}
                         />
                         <DecisionForm
@@ -460,6 +470,7 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                           decision="exclude"
                           reason={row.reason}
                           kind={kind}
+                          late={late}
                           label={`${copy.exclude} all`}
                           variant="ghost"
                         />
@@ -491,6 +502,7 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
             {showDecisions && listing.items.length > 0 ? (
               <BulkDecisionBar
                 updateId={update.id}
+                lateKind={late ? kind : undefined}
                 labels={{
                   include: `${copy.include} ticked`,
                   exclude: `${copy.exclude} ticked`,
@@ -541,10 +553,11 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                   </thead>
                   <tbody>
                     {listing.items.map((item) => {
-                      const decidable =
-                        item.status === "ready" ||
-                        item.status === "needs_review" ||
-                        item.status === "excluded";
+                      const decidable = late
+                        ? item.status === "needs_review"
+                        : item.status === "ready" ||
+                          item.status === "needs_review" ||
+                          item.status === "excluded";
                       return (
                         <tr key={item.id} className="border-b align-top last:border-0">
                           {showDecisions ? (
@@ -669,19 +682,24 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
                                     updateId={update.id}
                                     decision="include"
                                     itemId={item.id}
+                                    kind={kind}
+                                    late={late}
                                     label={copy.include}
                                   />
                                 ) : null}
-                                {item.status === "ready" || item.status === "needs_review" ? (
+                                {(item.status === "ready" && !late) ||
+                                item.status === "needs_review" ? (
                                   <DecisionForm
                                     updateId={update.id}
                                     decision="exclude"
                                     itemId={item.id}
+                                    kind={kind}
+                                    late={late}
                                     label={copy.exclude}
                                     variant="ghost"
                                   />
                                 ) : null}
-                                {item.status === "excluded" ? (
+                                {item.status === "excluded" && !late ? (
                                   <DecisionForm
                                     updateId={update.id}
                                     decision="restore"
@@ -733,7 +751,11 @@ export default async function SupplierPriceUpdatePage({ params, searchParams }: 
               <CardDescription>
                 {isDraft
                   ? `Approval covers every line that is ready when you press the button, across all tabs: ${count(byKind.price_update.ready)} price change${byKind.price_update.ready === 1 ? "" : "s"}, ${count(byKind.new_product.ready)} product${byKind.new_product.ready === 1 ? "" : "s"} to add and ${count(byKind.not_on_list.ready)} listing${byKind.not_on_list.ready === 1 ? "" : "s"} to archive. Lines still waiting, blocked or left out are not part of it. Approving does not change a price in the store, and adds or archives nothing.`
-                  : "This update is approved and its lines are fixed. Nothing has been changed in the store by this approval. Cancel it if it should not go further."}
+                  : `This update is approved and its price lines are fixed. Nothing has been changed in the store by this approval. ${
+                      lateKinds.length > 0
+                        ? "New products and listings no longer on the list that are still to decide can be decided on their tabs, until approval to create or hide them is asked for. "
+                        : ""
+                    }Cancel it if it should not go further.`}
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-wrap items-start gap-4">

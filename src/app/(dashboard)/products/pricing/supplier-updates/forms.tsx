@@ -207,6 +207,7 @@ export function DecisionForm({
   itemId,
   reason,
   kind,
+  late,
   variant = "outline",
 }: {
   updateId: string;
@@ -215,6 +216,8 @@ export function DecisionForm({
   itemId?: string;
   reason?: string;
   kind?: string;
+  /** Set on an approved update, where only undecided lines can be decided. */
+  late?: boolean;
   variant?: "outline" | "ghost" | "default";
 }): React.JSX.Element {
   const [state, action, pending] = useActionState(decideSupplierPriceUpdateItemsAction, undefined);
@@ -226,6 +229,7 @@ export function DecisionForm({
       {itemId ? <input type="hidden" name="itemId" value={itemId} /> : null}
       {reason ? <input type="hidden" name="reason" value={reason} /> : null}
       {kind ? <input type="hidden" name="kind" value={kind} /> : null}
+      {late ? <input type="hidden" name="late" value="1" /> : null}
       <Button type="submit" size="sm" variant={variant} disabled={pending}>
         {pending ? <Loader2 className="animate-spin" /> : <Icon />}
         {label}
@@ -243,9 +247,12 @@ export function DecisionForm({
 export function BulkDecisionBar({
   updateId,
   labels,
+  lateKind,
 }: {
   updateId: string;
   labels: { include: string; exclude: string; restore: string };
+  /** Set on an approved update: the kind of line still open to a decision. */
+  lateKind?: string;
 }): React.JSX.Element {
   const [state, action, pending] = useActionState(decideSupplierPriceUpdateItemsAction, undefined);
   const tickAll = (checked: boolean) => {
@@ -262,6 +269,12 @@ export function BulkDecisionBar({
       className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/40 p-2"
     >
       <input type="hidden" name="updateId" value={updateId} />
+      {lateKind ? (
+        <>
+          <input type="hidden" name="late" value="1" />
+          <input type="hidden" name="kind" value={lateKind} />
+        </>
+      ) : null}
       <label className="mr-2 flex items-center gap-2 text-sm">
         <input
           type="checkbox"
@@ -286,17 +299,19 @@ export function BulkDecisionBar({
         <X />
         {labels.exclude}
       </Button>
-      <Button
-        type="submit"
-        name="decision"
-        value="restore"
-        size="sm"
-        variant="ghost"
-        disabled={pending}
-      >
-        <RotateCcw />
-        {labels.restore}
-      </Button>
+      {lateKind ? null : (
+        <Button
+          type="submit"
+          name="decision"
+          value="restore"
+          size="sm"
+          variant="ghost"
+          disabled={pending}
+        >
+          <RotateCcw />
+          {labels.restore}
+        </Button>
+      )}
       <Feedback state={state} />
     </form>
   );

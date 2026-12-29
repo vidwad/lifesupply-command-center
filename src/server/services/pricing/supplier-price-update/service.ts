@@ -697,6 +697,143 @@ export async function decideSupplierPriceUpdateItems(args: {
 }
 
 /**
+ * The kinds of line that may still be decided once an update is approved,
+ * and the approval that closes each. A new product or an off-list listing
+ * left "to decide" at approval is not part of any approval yet: creating
+ * products and hiding listings each need an approval of their own, asked for
+ * after the lines are marked. So marking such a line late adds nothing to
+ * what was approved; it only settles what the later request will cover.
+ * A price line is never among them: the approval of the update is what a
+ * price send relies on, and its price lines stay as approved.
+ */
+export const LATE_DECISION_APPROVAL: Partial<Record<ItemKind, string>> = {
+  new_product: "supplier_product_create",
+  not_on_list: "supplier_listing_archive",
+};
+
+const lateApprovalWhere = (updateId: string, approvalType: string) => ({
+  approvalType,
+  relatedEntityType: "SupplierPriceUpdate",
+  relatedEntityId: updateId,
+  status: { in: ["pending", "approved"] as ("pending" | "approved")[] },
+});
+
+/**
+ * Which kinds of an approved update can still have their undecided lines
+ * decided: those with no request to create or hide waiting or approved.
+ */
+export async function lateDecisionKindsOpen(updateId: string): Promise<ItemKind[]> {
+  const open: ItemKind[] = [];
+  for (const [kind, approvalType] of Object.entries(LATE_DECISION_APPROVAL)) {
+    const taken = await prisma.approval.findFirst({
+      where: lateApprovalWhere(updateId, approvalType),
+      select: { id: true },
+    });
+    if (!taken) open.push(kind as ItemKind);
+  }
+  return open;
+}
+
+/**
+ * Decides lines an approved update left undecided: marks new products to add
+ * or to ignore, and off-list listings to archive or to keep. Only lines still
+ * waiting ("to decide") of those two kinds; a line already decided, and every
+ * price line, stays as it was approved. Refused once approval to create the
+ * products (or to hide the listings) has been asked for or given, so such a
+ * request always covers exactly the lines marked when it was made: the
+ * request takes the same row lock.
+ */
+export async function decideApprovedSupplierPriceUpdateItems(args: {
+  actorUserId: string;
+  updateId: string;
+  decision: ItemDecision;
+  kind: ItemKind | null;
+  itemIds?: readonly string[];
+  reason?: string | null;
+}): Promise<number> {
+  await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
+  const kind = args.kind;
+  const approvalType = kind ? LATE_DECISION_APPROVAL[kind] : undefined;
+  if (!kind || !approvalType) {
+    throw new PricingValidationError(
+      "This price update is approved and its price lines are fixed. Only new products and listings no longer on the list that are still to decide can be decided now.",
+    );
+  }
+  if (args.decision === "restore") {
+    throw new PricingValidationError(
+      "This price update is approved: a line already decided cannot be put back.",
+    );
+  }
+  const ids = [...new Set(args.itemIds ?? [])].filter(Boolean).slice(0, MAX_DECISION_IDS);
+  if (ids.length === 0 && !args.reason) {
+    throw new PricingValidationError("Choose at least one line.");
+  }
+  const scope: Prisma.SupplierPriceUpdateItemWhereInput = {
+    supplierPriceUpdateId: args.updateId,
+    kind,
+    status: "needs_review",
+    ...(ids.length ? { id: { in: ids } } : { reason: args.reason ?? undefined }),
+  };
+
+  const changed = await prisma.$transaction(async (tx) => {
+    const locked = await tx.supplierPriceUpdate.updateMany({
+      where: { id: args.updateId, status: "approved" },
+      data: { updatedAt: new Date() },
+    });
+    if (locked.count !== 1) {
+      const update = await tx.supplierPriceUpdate.findUnique({
+        where: { id: args.updateId },
+        select: { status: true },
+      });
+      if (!update) throw new PricingValidationError("That price update no longer exists.");
+      throw new PricingValidationError(
+        `This price update is ${update.status}; these lines can be decided this way only on an approved update.`,
+      );
+    }
+    const taken = await tx.approval.findFirst({
+      where: lateApprovalWhere(args.updateId, approvalType),
+      select: { status: true },
+    });
+    if (taken) {
+      const what = kind === "new_product" ? "create its new products" : "hide its listings";
+      throw new PricingValidationError(
+        taken.status === "approved"
+          ? `Approval to ${what} has been given, so these lines can no longer be decided.`
+          : `Approval to ${what} has been asked for and is waiting, so these lines cannot be decided until it is settled.`,
+      );
+    }
+    return (
+      await tx.supplierPriceUpdateItem.updateMany({
+        where: scope,
+        data: {
+          status: args.decision === "include" ? "ready" : "excluded",
+          decidedById: args.actorUserId,
+          decidedAt: new Date(),
+        },
+      })
+    ).count;
+  });
+
+  if (changed > 0) {
+    await writeAudit({
+      actorUserId: args.actorUserId,
+      action: "pricing.supplier_update_lines_" + args.decision + "d",
+      entityType: "SupplierPriceUpdate",
+      entityId: args.updateId,
+      afterData: {
+        decision: args.decision,
+        afterApproval: true,
+        lines: changed,
+        byReason: ids.length ? null : (args.reason ?? null),
+        kind,
+        itemIds: ids.length && ids.length <= 200 ? ids : null,
+      },
+    });
+  }
+  return changed;
+}
+
+/**
  * Records the approval of a draft. Covers the lines that are ready at that
  * moment; lines still waiting for review, blocked or excluded are not part of
  * it. Changes no price: there is nothing in this stage that could.

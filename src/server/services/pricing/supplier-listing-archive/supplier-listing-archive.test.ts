@@ -316,47 +316,49 @@ vi.mock("@/server/db/client", () => {
       async (args: { where?: Row }) => rows().filter((row) => matches(row, args.where)).length,
     ),
   });
-  return {
-    prisma: {
-      supplierPriceUpdate: {
-        findUnique: vi.fn(async () => db.update),
-        updateMany: vi.fn(async (args: { where: Row; data: Row }) => {
-          if (!db.update || !matches(db.update, args.where)) return { count: 0 };
-          Object.assign(db.update, args.data);
-          return { count: 1 };
-        }),
-      },
-      supplierPriceUpdateItem: table(() => db.lines, "item"),
-      supplierPriceSendRun: table(() => db.runs, "run"),
-      approval: {
-        ...table(() => db.approvals, "approval"),
-        create: vi.fn(async (args: { data: Row }) => {
-          const row: Row = { id: `approval${db.approvals.length + 1}`, ...args.data };
-          db.approvals.push(row);
-          return row;
-        }),
-      },
-      supplierListingArchiveLog: {
-        ...table(() => db.logs, "log"),
-        create: vi.fn(async (args: { data: Row }) => {
-          const row: Row = {
-            id: `log${db.logs.length + 1}`,
-            reason: null,
-            restoredAt: null,
-            restoreNote: null,
-            restoreTriedAt: null,
-            createdAt: new Date(Date.now() + db.logs.length),
-            ...args.data,
-          };
-          db.logs.push(row);
-          db.events.push(
-            `log created ${String(row.status)} old=${String(row.oldIsVisible)}/${String(row.oldAvailability)}`,
-          );
-          return row;
-        }),
-      },
+  // A transaction runs its callback against the same tables: the mock has
+  // one connection, so what matters is that the calls inside are evaluated.
+  const prisma: Record<string, unknown> = {
+    supplierPriceUpdate: {
+      findUnique: vi.fn(async () => db.update),
+      updateMany: vi.fn(async (args: { where: Row; data: Row }) => {
+        if (!db.update || !matches(db.update, args.where)) return { count: 0 };
+        Object.assign(db.update, args.data);
+        return { count: 1 };
+      }),
+    },
+    supplierPriceUpdateItem: table(() => db.lines, "item"),
+    supplierPriceSendRun: table(() => db.runs, "run"),
+    approval: {
+      ...table(() => db.approvals, "approval"),
+      create: vi.fn(async (args: { data: Row }) => {
+        const row: Row = { id: `approval${db.approvals.length + 1}`, ...args.data };
+        db.approvals.push(row);
+        return row;
+      }),
+    },
+    supplierListingArchiveLog: {
+      ...table(() => db.logs, "log"),
+      create: vi.fn(async (args: { data: Row }) => {
+        const row: Row = {
+          id: `log${db.logs.length + 1}`,
+          reason: null,
+          restoredAt: null,
+          restoreNote: null,
+          restoreTriedAt: null,
+          createdAt: new Date(Date.now() + db.logs.length),
+          ...args.data,
+        };
+        db.logs.push(row);
+        db.events.push(
+          `log created ${String(row.status)} old=${String(row.oldIsVisible)}/${String(row.oldAvailability)}`,
+        );
+        return row;
+      }),
     },
   };
+  prisma.$transaction = vi.fn(async (run: (tx: unknown) => unknown) => run(prisma));
+  return { prisma };
 });
 
 /** A listing a person marked "to archive" in an approved update. */
