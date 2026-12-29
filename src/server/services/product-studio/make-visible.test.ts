@@ -37,6 +37,8 @@ const db = vi.hoisted(() => ({
   audits: [] as Record<string, unknown>[],
   events: [] as string[],
   credentialsOk: true,
+  created: true,
+  createdAsked: [] as unknown[],
 }));
 
 vi.mock("@/server/audit", () => ({
@@ -63,6 +65,12 @@ vi.mock("@/server/db/client", () => ({
   prisma: {
     productStudioProject: { findUnique: vi.fn(async () => db.project) },
     product: { findUnique: vi.fn(async () => db.product) },
+    supplierProductCreateLog: {
+      findFirst: vi.fn(async (args: { where: unknown }) => {
+        db.createdAsked.push(args.where);
+        return db.created ? { id: "log1" } : null;
+      }),
+    },
   },
 }));
 vi.mock("./index", () => ({
@@ -73,6 +81,8 @@ const PUBLISH = "products.approve_bigcommerce_update";
 
 const project = (overrides: Row = {}): Row => ({
   id: "proj1",
+  title: "Folding Walker",
+  confirmedTitle: null,
   descriptionPublishedAt: new Date(),
   assets: [],
   product: {
@@ -125,6 +135,8 @@ beforeEach(() => {
   db.audits = [];
   db.events = [];
   db.credentialsOk = true;
+  db.created = true;
+  db.createdAsked = [];
 });
 
 describe("making a published listing visible", () => {
@@ -156,11 +168,52 @@ describe("making a published listing visible", () => {
     });
   });
 
+  it("is only for a listing created here from a supplier's sheet, never one set to pre-order or another product", async () => {
+    // A listing a person hid in the store: no record of creation here.
+    db.created = false;
+    let calls = store(hidden());
+    await expect(run()).rejects.toThrow(/not created here from a supplier's sheet/);
+    expect(calls).toHaveLength(0);
+    db.created = true;
+    await run();
+    // Asked for this store and this store product, and a created one.
+    expect(db.createdAsked.at(-1)).toEqual({
+      storeId: "store1",
+      bigcommerceProductId: "501",
+      status: "sent",
+    });
+    for (const preorder of [
+      { sku: "FW-1", is_visible: false, availability: "preorder" },
+      { sku: "FW-1", is_visible: true, availability: "preorder" },
+    ]) {
+      calls = store(preorder);
+      await expect(run()).rejects.toThrow(/set to pre-order/);
+      expect(puts(calls)).toHaveLength(0);
+    }
+    // The store's listing is another product by name, under the same SKU.
+    calls = installFetch(() =>
+      jsonResponse({ data: { id: 501, name: "Nitrile Exam Gloves Large", ...hidden() } }),
+    );
+    await expect(run()).rejects.toThrow(/does not look like this project's product/);
+    expect(puts(calls)).toHaveLength(0);
+    // The researched name counts as well as the typed title.
+    db.project = project({ title: "walker project", confirmedTitle: "Folding Walker Deluxe" });
+    expect((await (store(hidden()), run())).status).toBe("made_visible");
+    // A product with no SKU on record is still checked by name.
+    db.project = project({ product: { ...(project().product as Row), sku: null } });
+    expect((await (store(hidden("ANY")), run())).status).toBe("made_visible");
+    db.audits = [];
+    calls = installFetch(() =>
+      jsonResponse({ data: { id: 501, name: "Nitrile Exam Gloves Large", ...hidden("ANY") } }),
+    );
+    await expect(run()).rejects.toThrow(/does not look like/);
+    expect(db.audits).toHaveLength(0);
+  });
+
   it("shows a listing that is hidden only, or not purchasable only, and leaves one already shown", async () => {
     for (const partly of [
       { sku: "FW-1", is_visible: true, availability: "disabled" },
       { sku: "FW-1", is_visible: false, availability: "available" },
-      { sku: "FW-1", is_visible: true, availability: "preorder" },
     ]) {
       const calls = store(partly);
       expect((await run()).status).toBe("made_visible");
@@ -237,13 +290,27 @@ describe("making a published listing visible", () => {
 
   it("tells the page how the listing stood at the last sync", async () => {
     const { getListingVisibility } = await import("./visibility-read");
-    db.product = { status: "draft", deletedAt: null };
+    const row = (overrides: Row): Row => ({
+      deletedAt: null,
+      storeId: "store1",
+      sourceSystem: "bigcommerce",
+      sourceId: "501",
+      ...overrides,
+    });
+    db.product = row({ status: "draft" });
     expect(await getListingVisibility("p1")).toEqual({ hidden: true, state: "hidden" });
-    db.product = { status: "inactive", deletedAt: null };
+    db.product = row({ status: "inactive" });
     expect(await getListingVisibility("p1")).toEqual({ hidden: true, state: "not purchasable" });
-    db.product = { status: "active", deletedAt: null };
+    db.product = row({ status: "active" });
     expect(await getListingVisibility("p1")).toEqual({ hidden: false, state: "visible" });
-    db.product = { status: "draft", deletedAt: new Date() };
+    db.product = row({ status: "draft", deletedAt: new Date() });
+    expect(await getListingVisibility("p1")).toBeNull();
+    // Not offered for a listing this platform did not create, or not a store's.
+    db.created = false;
+    db.product = row({ status: "draft" });
+    expect(await getListingVisibility("p1")).toBeNull();
+    db.created = true;
+    db.product = row({ status: "draft", sourceSystem: "seed" });
     expect(await getListingVisibility("p1")).toBeNull();
     db.product = null;
     expect(await getListingVisibility("p1")).toBeNull();
@@ -283,8 +350,11 @@ describe("the make-visible path stays narrow", () => {
     const order = [
       "args.actorPermissions.includes(PUBLISH_PERMISSION)",
       "await flagsBlockingPublish()",
+      "await createdFromSupplierSheet(target.storeId, target.sourceProductId)",
       "await readLiveProduct(",
       "!sameSku(live.sku, target.sku)",
+      "listingMatchesProject(live.name, name)",
+      'live.availability === "preorder"',
       '"product_studio.listing_make_visible_requested"',
       "await writeBigCommerceListingState(",
     ].map((text) => service.indexOf(text));
@@ -306,6 +376,7 @@ describe("the make-visible path stays narrow", () => {
     const action = stripComments(read(ACTION));
     expect(action.match(/export async function \w+Action/g)).toHaveLength(1);
     expect(action).toContain("requirePermission(PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE)");
+    expect(action.indexOf('formData.get("confirm") !== "on"')).toBeGreaterThan(0);
     expect(action.indexOf('formData.get("confirm") !== "on"')).toBeLessThan(
       action.indexOf("await makeStudioListingVisible("),
     );

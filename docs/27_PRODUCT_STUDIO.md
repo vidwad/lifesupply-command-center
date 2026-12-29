@@ -332,8 +332,9 @@ A product created from a supplier's sheet is a hidden, not purchasable draft (do
 
 - **Where.** The publish panel shows a "Visibility" block when the last product sync found the listing hidden or not purchasable and the project has published at least one image or its description.
 - **What it does.** `product-studio/make-visible.ts` asks the store for `is_visible: true` and `availability: "available"`, through `integrations/bigcommerce/listing-visibility-write.ts`, which can send those two fields and nothing else. This module can ask for that one state only: it cannot hide a listing.
-- **Before it writes.** It reads the listing from the store and refuses when the store has none, cannot be read, or answers under another SKU than the project's product carries. A listing already visible and available is left alone.
-- **What it needs.** The three publish flags and the publish permission, as publishing does, and a ticked confirmation. No Approval row of its own: the owner's instruction is that the permission is enough.
+- **Which listings.** Only a listing this platform created from a supplier's sheet (it has a `supplier_product_create_logs` row for that store and store product id). A listing a person hid in the store may have been hidden for a reason; it is not offered here, and the service refuses it. When this was built, 32 projects with published content pointed at such listings.
+- **Before it writes.** It reads the listing from the store and refuses when the store has none, cannot be read, answers under another SKU than the project's product carries, has a name that does not look like the project's product (the check publishing makes), or is set to pre-order. A listing already visible and available is left alone.
+- **What it needs.** The three publish flags and the publish permission, as publishing does, and a ticked confirmation. No Approval row of its own, as a manual publish has none; the owner was told it is built so and asked to say if a separate approval is wanted.
 - **Record.** An audit row before the request with how the listing stood and what is asked, and one after with the store's answer.
 - **Not checked.** Weight, by the owner's instruction of the same day: it is no condition for publishing, showing or selling a product.
 - **Publishing itself is unchanged**: it still touches images and the description only.
