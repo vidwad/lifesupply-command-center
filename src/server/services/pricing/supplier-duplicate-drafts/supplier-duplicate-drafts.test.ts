@@ -425,7 +425,11 @@ describe("removing duplicate drafts", () => {
     ];
     const calls = store({ 601: draft("ONE-1"), 602: draft("TWO 2"), 603: draft("SAME-3") });
     const result = await run(true);
-    expect(result.rows).toEqual([]);
+    // Only the line two listings could be is listed, as kept; nothing is
+    // asked of the store for any of them.
+    expect(result.rows.map((row) => [row.sheetSku, row.verdict, row.reason])).toEqual([
+      ["TWO 2", "kept", "several_twins"],
+    ]);
     expect(calls).toHaveLength(0);
   });
 
@@ -438,15 +442,45 @@ describe("removing duplicate drafts", () => {
     const listings = { 601: draft("DM TR 8024"), 602: draft("DM TR8024") };
     const calls = store(listings);
     const result = await run(true);
-    expect(result.rows).toEqual([]);
-    expect(result.deleted).toBe(0);
+    // Listed as kept, with the reason, and nothing asked of the store.
+    expect(result.rows.map((row) => [row.sheetSku, row.verdict, row.reason])).toEqual([
+      ["DM TR 8024", "kept", "twin_is_our_draft"],
+      ["DM TR8024", "kept", "twin_is_our_draft"],
+    ]);
+    expect(result).toMatchObject({ deleted: 0, kept: 2, twinsKept: 0 });
     expect(calls).toHaveLength(0);
     expect(Object.keys(listings)).toHaveLength(2);
+    expect(db.lines.map((line) => line.sendNote)).toEqual([null, null]);
     // A draft created for another update of the same store counts as ours too.
     db.logs.push(createdLog("g9", "other-line", "700", { supplierPriceUpdateId: "u9" }));
     db.lines = [newLine("l1", "DM TR 8024")];
     db.variants = [variant("DM TR 8024", "601"), variant("DMTR8024", "700")];
-    expect((await run(true)).rows).toEqual([]);
+    expect((await run(true)).rows).toMatchObject([
+      { verdict: "kept", reason: "twin_is_our_draft" },
+    ]);
+  });
+
+  it("leaves a record of who ran it and what was deleted when a run fails part way", async () => {
+    const { prisma } = await import("@/server/db/client");
+    store(stock());
+    // The database fails on the second line's records, after one delete.
+    let updates = 0;
+    const mock = prisma.supplierPriceUpdateItem.updateMany as unknown as ReturnType<typeof vi.fn>;
+    const real = mock.getMockImplementation() as (args: unknown) => Promise<unknown>;
+    mock.mockImplementation(async (args: unknown) => {
+      updates += 1;
+      if (updates === 2) throw new Error("connection lost");
+      return real(args);
+    });
+    await expect(run(true)).rejects.toThrow(/connection lost/);
+    mock.mockImplementation(real);
+    expect(db.audits.at(-1)).toMatchObject({
+      action: "pricing.supplier_duplicate_drafts_removed",
+      actorUserId: "owner",
+    });
+    const recorded = (db.audits.at(-1)!.afterData as Row).deletedProductIds as string[];
+    expect(recorded.length).toBeGreaterThanOrEqual(1);
+    expect(db.update?.sendLeaseUntil).toBeNull();
   });
 
   it("stops at the limit, when the store refuses, when the switch goes off, and beside a batch", async () => {

@@ -210,6 +210,8 @@ export async function removeDuplicateDrafts(args: {
   };
 
   const keptTwinIds = new Set<string>();
+  // Only products the store was asked to delete and did.
+  const deletedProductIds: string[] = [];
   try {
     for (const line of lines) {
       // Dealt with by an earlier run.
@@ -224,14 +226,33 @@ export async function removeDuplicateDrafts(args: {
         select: { id: true, bigcommerceProductId: true, binPickingNumber: true },
       });
       const draftProductId = log?.bigcommerceProductId ?? null;
-      const found = twinsOf(twins, line.sku, draftProductId).filter(
-        (listing) => !ours.has(listing.productId),
+      // A twin is a listing under another way of writing the SKU. One under
+      // the very SKU is the catalogue's own copy of the draft, or a listing
+      // the create step already refused the line for.
+      const different = twinsOf(twins, line.sku, draftProductId).filter(
+        (listing) => listing.sku.trim().toLowerCase() !== line.sku.trim().toLowerCase(),
       );
-      if (found.length !== 1) continue; // none: not a duplicate; several: not guessed between
+      if (different.length === 0) continue; // not a duplicate
+      const found = different.filter((listing) => !ours.has(listing.productId));
+      if (found.length !== 1) {
+        // Not judged, and said so: two listings it could be are not guessed
+        // between, and one of our own drafts is not "the listing the store
+        // already had". A person looks at these.
+        const shown = found[0] ?? different[0]!;
+        result.rows.push({
+          itemId: line.id,
+          logId: log?.id ?? null,
+          sheetSku: line.sku,
+          draftProductId,
+          twinProductId: shown.productId,
+          twinSku: shown.sku,
+          verdict: "kept",
+          reason: found.length > 1 ? "several_twins" : "twin_is_our_draft",
+        });
+        result.kept += 1;
+        continue;
+      }
       const twin = found[0]!;
-      // The catalogue's own copy of the draft is under the very SKU: a twin
-      // must be written differently.
-      if (twin.sku.trim().toLowerCase() === line.sku.trim().toLowerCase()) continue;
 
       const row: DuplicatePlanRow = {
         itemId: line.id,
@@ -295,6 +316,7 @@ export async function removeDuplicateDrafts(args: {
             result.stopped = `The store did not delete product ${row.draftProductId} (${String(gone.status)}). Nothing further was done.`;
             break;
           }
+          deletedProductIds.push(row.draftProductId!);
         }
         result.deleted += 1;
       } else if (row.verdict === "already_gone") {
@@ -368,29 +390,27 @@ export async function removeDuplicateDrafts(args: {
         data: { sendLeaseUntil: null },
       });
     }
-  }
-
-  if (args.apply) {
-    await writeAudit({
-      actorUserId: args.actorUserId,
-      action: "pricing.supplier_duplicate_drafts_removed",
-      entityType: "SupplierPriceUpdate",
-      entityId: update.id,
-      afterData: {
-        storeId: update.storeId,
-        deleted: result.deleted,
-        alreadyGone: result.alreadyGone,
-        neverCreated: result.neverCreated,
-        kept: result.kept,
-        failed: result.failed,
-        twinsKept: result.twinsKept,
-        stopped: result.stopped,
-        deletedProductIds: result.rows
-          .filter((row) => row.verdict === "delete")
-          .map((row) => row.draftProductId)
-          .slice(0, 500),
-      },
-    });
+    // Written here so a run that fails part way still leaves a record of
+    // who ran it and what it had deleted by then.
+    if (args.apply) {
+      await writeAudit({
+        actorUserId: args.actorUserId,
+        action: "pricing.supplier_duplicate_drafts_removed",
+        entityType: "SupplierPriceUpdate",
+        entityId: update.id,
+        afterData: {
+          storeId: update.storeId,
+          deleted: deletedProductIds.length,
+          alreadyGone: result.alreadyGone,
+          neverCreated: result.neverCreated,
+          kept: result.kept,
+          failed: result.failed,
+          twinsKept: result.twinsKept,
+          stopped: result.stopped,
+          deletedProductIds: deletedProductIds.slice(0, 500),
+        },
+      });
+    }
   }
   return result;
 }

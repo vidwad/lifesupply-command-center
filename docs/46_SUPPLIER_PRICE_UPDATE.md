@@ -402,6 +402,10 @@ For each new-product line of an update whose SKU the synced catalogue shows once
 
 A product this feature created is never the twin that justifies a delete: two sheet lines that read alike ("DM TR 8024", "DM TR8024") made drafts of each other, and both are left for a person. It takes the update's lease, reads the create flags before each delete, stops at the first delete the store refuses, and can be bounded with `--limit`.
 
+A line it declines to judge is listed as kept with the reason (`several_twins`, `twin_is_our_draft`), and the audit row is written even when a run fails part way, naming only products the store deleted.
+
+**The run of December 29, 2026 (UTC).** Render one-off jobs on the web service, under the owner's account: a dry run (`job-dcpkpf3tqb8s73b5vbhg`, 06:01), then five on WellmartMedical.com (`job-dcpkrfcs728c73chcehg`, 06:05), then the rest (`job-dcpks4lckfvc73c4h7g0`, 06:07 to 06:10). The dry run matched an independent count made by read-only SQL. Deleted: 171 on WellmartMedical.com and 132 on LifeSupply.ca, none failed and none kept; eight LifeSupply.ca lines that were never created were set aside; 130 and 133 twin listings were taken off the off-list lines. The owner's full catalogue syncs at 06:15 and 06:40 then retired all 303 copies here, which is the store saying it no longer lists them. The owner's instruction of December 28 to the coordinating session ("just do it", to the question of how the duplicates should be removed) stands in place of an Approval row for this one repair. Left for a person on LifeSupply.ca: the draft for `3M 1527-3` (store id 83381; the store has two listings it could be) and the drafts for `DM TR 8024` and `DM TR8024` (two different products that read alike).
+
 After a run, this database's copy of each deleted draft stays until a full catalogue sync retires it. **The sheet must not be uploaded again before that sync**: the exact SKU is tried first, and it would match the dead copy instead of the real listing. Order: remove, full catalogue sync, upload.
 
 ### 5.6 Progress and the verification check (built; reads only)
