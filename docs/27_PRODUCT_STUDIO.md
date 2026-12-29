@@ -326,6 +326,20 @@ The link to a product is never changed once made (§5.5 gate 3), so content cann
 replacement listing today; a new project from that product is the path. Whether a removed listing's
 content should be re-pointable to a same-SKU successor is an open question for the owner.
 
+### 5.5.2 Making a published listing visible (product owner, 2026-12-29)
+
+A product created from a supplier's sheet is a hidden, not purchasable draft (docs/46 §5.5). The owner's instruction: once a project has published to such a listing, the person publishing should be able to show it from Product Studio, without going to BigCommerce.
+
+- **Where.** The publish panel shows a "Visibility" block when the last product sync found the listing hidden or not purchasable and the project has published at least one image or its description.
+- **What it does.** `product-studio/make-visible.ts` asks the store for `is_visible: true` and `availability: "available"`, through `integrations/bigcommerce/listing-visibility-write.ts`, which can send those two fields and nothing else. This module can ask for that one state only: it cannot hide a listing.
+- **Before it writes.** It reads the listing from the store and refuses when the store has none, cannot be read, or answers under another SKU than the project's product carries. A listing already visible and available is left alone.
+- **What it needs.** The three publish flags and the publish permission, as publishing does, and a ticked confirmation. No Approval row of its own: the owner's instruction is that the permission is enough.
+- **Record.** An audit row before the request with how the listing stood and what is asked, and one after with the store's answer.
+- **Not checked.** Weight, by the owner's instruction of the same day: it is no condition for publishing, showing or selling a product.
+- **Publishing itself is unchanged**: it still touches images and the description only.
+
+The panel reads visibility from the last sync (`visibility-read.ts`), so after a listing is made visible the block stays until the next product sync; pressing again changes nothing and says so.
+
 ## 5.6 Unattended runs (product owner, 2026-10-27)
 
 Until this date every step of the Studio was a button a person pressed. An unattended run does the
