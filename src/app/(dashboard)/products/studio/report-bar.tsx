@@ -11,11 +11,18 @@
  * same selection, sent by a second submit button to the run form in the
  * Automation Center, where the criteria are set and the run is started.
  * This button too is a GET; nothing starts until that form is submitted.
+ *
+ * "Delete selected" (product owner, 2026-12-29) deletes the ticked projects
+ * the way the Delete on each card does: a second press confirms, naming how
+ * many go. It is the one control here that writes, through a server action;
+ * a project that cannot be deleted is named with the reason.
  */
-import { useEffect, useState } from "react";
-import { Bot, FileText } from "lucide-react";
+import { useEffect, useState, useTransition } from "react";
+import { Bot, FileText, Loader2, Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+
+import { deleteProjectsAction, type DeleteProjectsResult } from "./actions";
 
 export const STUDIO_REPORT_FORM_ID = "studio-report";
 
@@ -27,6 +34,9 @@ export function ReportBar({
   canAutopilot?: boolean;
 }): React.JSX.Element {
   const [count, setCount] = useState(0);
+  const [confirming, setConfirming] = useState(false);
+  const [outcome, setOutcome] = useState<DeleteProjectsResult | null>(null);
+  const [deleting, startDelete] = useTransition();
 
   const boxes = () =>
     Array.from(
@@ -36,15 +46,31 @@ export function ReportBar({
     );
 
   useEffect(() => {
-    const recount = () => setCount(boxes().filter((box) => box.checked).length);
+    const recount = () => {
+      setCount(boxes().filter((box) => box.checked).length);
+      // A changed selection is a new question: ask for the confirmation again.
+      setConfirming(false);
+    };
     recount();
     document.addEventListener("change", recount);
     return () => document.removeEventListener("change", recount);
-  }, []);
+    // Counted again when the list is re-read after a deletion.
+  }, [total, deleting]);
+
+  const deleteSelected = () => {
+    const ids = boxes()
+      .filter((box) => box.checked)
+      .map((box) => box.value);
+    setConfirming(false);
+    startDelete(async () => {
+      setOutcome(await deleteProjectsAction(ids));
+    });
+  };
 
   const setAll = (checked: boolean) => {
     for (const box of boxes()) box.checked = checked;
     setCount(checked ? boxes().length : 0);
+    setConfirming(false);
   };
 
   return (
@@ -82,6 +108,64 @@ export function ReportBar({
           <Bot />
           {count === 0 ? "Run unattended" : `Run ${count} selected unattended`}
         </Button>
+      ) : null}
+      {confirming ? (
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted-foreground">
+            Delete {count} project{count === 1 ? "" : "s"} and their images? This cannot be undone.
+          </span>
+          <Button type="button" size="sm" variant="destructive" onClick={deleteSelected}>
+            <Trash2 className="h-3.5 w-3.5" />
+            Confirm
+          </Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+            <X className="h-3.5 w-3.5" />
+            Cancel
+          </Button>
+        </span>
+      ) : (
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          disabled={count === 0 || deleting}
+          onClick={() => {
+            setOutcome(null);
+            setConfirming(true);
+          }}
+        >
+          {deleting ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Trash2 className="h-3.5 w-3.5" />
+          )}
+          {deleting ? "Deleting" : count === 0 ? "Delete selected" : `Delete ${count} selected`}
+        </Button>
+      )}
+      {outcome ? (
+        <div
+          role={outcome.error || outcome.refused?.length ? "alert" : "status"}
+          className="w-full text-xs"
+        >
+          {outcome.error ? (
+            <p className="text-destructive">{outcome.error}</p>
+          ) : (
+            <>
+              <p className="text-muted-foreground">
+                {outcome.deleted ?? 0} project{outcome.deleted === 1 ? "" : "s"} deleted.
+              </p>
+              {outcome.refused?.length ? (
+                <ul className="mt-1 space-y-0.5 text-destructive">
+                  {outcome.refused.map((row, index) => (
+                    <li key={index}>
+                      Not deleted: {row.title}. {row.reason}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </>
+          )}
+        </div>
       ) : null}
       <span className="text-xs text-muted-foreground">
         {canAutopilot

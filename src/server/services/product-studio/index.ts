@@ -165,6 +165,44 @@ export function parseProjectStatusFilter(
     : undefined;
 }
 
+/**
+ * The list is split in two (product owner, 2026-12-29): the products still
+ * being worked on, and the ones that are finished. "open" is every status a
+ * person or the worker still has something to do for; "completed" is approved
+ * and archived projects, and every project whose product the store no longer
+ * lists, whatever its status.
+ */
+export const PROJECT_TABS = ["open", "completed"] as const;
+export type ProjectTab = (typeof PROJECT_TABS)[number];
+export const OPEN_STATUS_FILTER_KEYS = [
+  "draft",
+  "in_progress",
+  "needs_review",
+  "failed",
+] as const satisfies readonly ProjectStatusFilter[];
+export const COMPLETED_STATUS_FILTER_KEYS = [
+  "approved",
+] as const satisfies readonly ProjectStatusFilter[];
+const OPEN_STATUSES: readonly ProductStudioProjectStatus[] = OPEN_STATUS_FILTER_KEYS.flatMap(
+  (key) => [...PROJECT_STATUS_FILTERS[key]],
+);
+const COMPLETED_STATUSES: readonly ProductStudioProjectStatus[] = ["approved", "archived"];
+
+/** The tab a request shows: a status or the removed view decides it, else the parameter. */
+export function projectTabFor(args: {
+  tab: string | undefined;
+  status: ProjectStatusFilter | undefined;
+  listing: ListingFilter | undefined;
+}): ProjectTab {
+  if (args.listing) return "completed";
+  if (args.status) {
+    return (COMPLETED_STATUS_FILTER_KEYS as readonly string[]).includes(args.status)
+      ? "completed"
+      : "open";
+  }
+  return args.tab === "completed" ? "completed" : "open";
+}
+
 export const PROJECT_SORT_KEYS = ["updated", "created", "title", "status", "product"] as const;
 export type ProjectSortKey = (typeof PROJECT_SORT_KEYS)[number];
 
@@ -219,6 +257,8 @@ export type ListProjectsFilter = {
   status?: ProjectStatusFilter;
   /** "removed": only projects whose product the store no longer lists. */
   listing?: ListingFilter;
+  /** With no status and no listing: only the open, or only the completed, projects. */
+  tab?: ProjectTab;
   sort?: ProjectSortKey;
   dir?: "asc" | "desc";
 };
@@ -234,9 +274,20 @@ function projectWhere(filter: ListProjectsFilter): Prisma.ProductStudioProjectWh
   if (filter.status) where.status = { in: [...PROJECT_STATUS_FILTERS[filter.status]] };
   if (filter.listing === "removed") {
     where.product = { deletedAt: { not: null } };
+  } else if (!filter.status && filter.tab === "completed") {
+    // Finished work: approved or archived, or the store removed the product.
+    where.AND = [
+      {
+        OR: [
+          { status: { in: [...COMPLETED_STATUSES] } },
+          { product: { deletedAt: { not: null } } },
+        ],
+      },
+    ];
   } else {
     // An unlinked project has no product to be retired, so it stays.
     where.NOT = { product: { deletedAt: { not: null } } };
+    if (!filter.status && filter.tab === "open") where.status = { in: [...OPEN_STATUSES] };
   }
   return where;
 }
@@ -247,7 +298,7 @@ function projectWhere(filter: ListProjectsFilter): Prisma.ProductStudioProjectWh
  */
 export async function countProductStudioProjectsByStatus(
   filter: Pick<ListProjectsFilter, "batchId" | "includeIds">,
-): Promise<Record<ProjectStatusFilter | "all" | "removed", number>> {
+): Promise<Record<ProjectStatusFilter | "all" | "removed" | "open" | "completed", number>> {
   const [grouped, removed] = await Promise.all([
     prisma.productStudioProject.groupBy({
       by: ["status"],
@@ -257,7 +308,10 @@ export async function countProductStudioProjectsByStatus(
     prisma.productStudioProject.count({ where: projectWhere({ ...filter, listing: "removed" }) }),
   ]);
   const byStatus = new Map(grouped.map((row) => [row.status, row._count._all]));
-  const counts = { all: 0, removed } as Record<ProjectStatusFilter | "all" | "removed", number>;
+  const counts = { all: 0, removed, open: 0, completed: 0 } as Record<
+    ProjectStatusFilter | "all" | "removed" | "open" | "completed",
+    number
+  >;
   for (const key of PROJECT_STATUS_FILTER_KEYS) {
     counts[key] = PROJECT_STATUS_FILTERS[key].reduce(
       (sum, status) => sum + (byStatus.get(status) ?? 0),
@@ -265,6 +319,10 @@ export async function countProductStudioProjectsByStatus(
     );
   }
   counts.all = grouped.reduce((sum, row) => sum + row._count._all, 0);
+  const sumOf = (statuses: readonly ProductStudioProjectStatus[]) =>
+    statuses.reduce((sum, status) => sum + (byStatus.get(status) ?? 0), 0);
+  counts.open = sumOf(OPEN_STATUSES);
+  counts.completed = sumOf(COMPLETED_STATUSES) + removed;
   return counts;
 }
 
@@ -654,6 +712,45 @@ export async function deleteProductStudioProject(args: {
     entityId: project.id,
     beforeData,
   });
+}
+
+/** The most projects one bulk deletion takes: the list shows a hundred. */
+export const MAX_BULK_DELETE = 100;
+
+/**
+ * Deletes the selected projects (product owner, 2026-12-29), each through
+ * deleteProductStudioProject above, so each meets the same refusals and
+ * leaves the same audit entry as a deletion from its own card. One project
+ * that cannot be deleted does not stop the others: it is returned with the
+ * reason. A project that is already gone is passed over.
+ */
+export async function deleteProductStudioProjects(args: {
+  projectIds: readonly string[];
+  actorUserId: string;
+}): Promise<{ deleted: number; refused: { title: string; reason: string }[] }> {
+  const ids = [...new Set(args.projectIds.filter((id) => id.trim().length > 0))];
+  if (ids.length === 0) throw new ProductStudioInputError("Select at least one project.");
+  if (ids.length > MAX_BULK_DELETE) {
+    throw new ProductStudioInputError(
+      `Delete up to ${MAX_BULK_DELETE} projects at a time; ${ids.length} were selected.`,
+    );
+  }
+  const found = await prisma.productStudioProject.findMany({
+    where: { id: { in: ids } },
+    select: { id: true, title: true, confirmedTitle: true },
+  });
+  let deleted = 0;
+  const refused: { title: string; reason: string }[] = [];
+  for (const project of found) {
+    try {
+      await deleteProductStudioProject({ projectId: project.id, actorUserId: args.actorUserId });
+      deleted += 1;
+    } catch (error) {
+      if (!(error instanceof ProductStudioInputError)) throw error;
+      refused.push({ title: project.confirmedTitle ?? project.title, reason: error.message });
+    }
+  }
+  return { deleted, refused };
 }
 
 /**

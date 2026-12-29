@@ -49,7 +49,7 @@ describe("the project status filter", () => {
     expect(service.match(/where: projectWhere\(filter\)/g)?.length).toBe(2);
     expect(page).toContain("countProductStudioProjectsByStatus({ batchId, includeIds })");
     expect(page).toContain(
-      "const carried = { batch: batchId ?? undefined, view, status, listing };",
+      "const carried = { batch: batchId ?? undefined, view, status, listing, tab: carriedTab };",
     );
     // Date added is offered in both layouts, newest and oldest.
     expect(page).toContain('{ key: "created", dir: "desc", label: "Newest first" }');
@@ -80,7 +80,7 @@ describe("projects whose product the store no longer lists (product owner, 2026-
       "const status = listing ? undefined : parseProjectStatusFilter(params.status);",
     );
     expect(page).toContain(
-      "listProductStudioProjects({ batchId, includeIds, status, listing, sort, dir })",
+      "listProductStudioProjects({ batchId, includeIds, status, listing, tab, sort, dir })",
     );
     expect(page.match(/Removed from store/g)?.length).toBe(3);
   });

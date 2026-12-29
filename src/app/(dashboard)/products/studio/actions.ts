@@ -12,6 +12,7 @@ import {
   queueProductStudioResearch,
   reviewProductStudioAsset,
   deleteProductStudioProject,
+  deleteProductStudioProjects,
   recompileProductStudioPrompts,
 } from "@/server/services/product-studio";
 import {
@@ -164,6 +165,34 @@ export async function deleteProjectAction(
   // Outside the try: redirect() signals by throwing and must never be caught.
   revalidatePath("/products/studio");
   redirect("/products/studio");
+}
+
+export type DeleteProjectsResult = {
+  error?: string;
+  deleted?: number;
+  refused?: { title: string; reason: string }[];
+};
+
+/**
+ * Deletes the projects ticked on the list (product owner, 2026-12-29): the
+ * same permission and the same service as the deletion on each card. It
+ * stays on the list, which is re-read, and answers with what could not be
+ * deleted and why.
+ */
+export async function deleteProjectsAction(projectIds: string[]): Promise<DeleteProjectsResult> {
+  const user = await requireStudioUser();
+  const ids = Array.isArray(projectIds)
+    ? projectIds.filter((id): id is string => typeof id === "string")
+    : [];
+  let result: Awaited<ReturnType<typeof deleteProductStudioProjects>>;
+  try {
+    result = await deleteProductStudioProjects({ projectIds: ids, actorUserId: user.id });
+  } catch (error) {
+    if (error instanceof ProductStudioInputError) return { error: error.message };
+    throw error;
+  }
+  revalidatePath("/products/studio");
+  return result;
 }
 
 /**
