@@ -343,6 +343,39 @@ export async function runProductStudioGeneration(args: {
   });
   const plan = planGenerationRevision(existing, { revise: args.revise === true });
   if (plan.action === "reuse") {
+    // Nothing to generate. Put back what the request marked, so the image is
+    // never left "queued" with no job behind it, and record the skip
+    // (2026-12-29). The request path refuses such requests; this is the net.
+    await prisma.productStudioComposition.updateMany({
+      where: { id: composition.id, status: { in: ["queued", "generating"] } },
+      data: { status: existing ? "generated" : "planned" },
+    });
+    const stillBusy = await prisma.productStudioComposition.count({
+      where: { projectId: project.id, status: { in: ["queued", "generating"] } },
+    });
+    if (stillBusy === 0 && project.status === "generating") {
+      const generatedSlots = await prisma.productStudioAsset.findMany({
+        where: { projectId: project.id, kind: "generated" },
+        distinct: ["compositionSlot"],
+        select: { compositionSlot: true },
+      });
+      await prisma.productStudioProject.updateMany({
+        where: { id: project.id, status: "generating" },
+        data: { status: generatedSlots.length === 4 ? "needs_review" : "ready_to_generate" },
+      });
+    }
+    await writeAudit({
+      actorUserId: args.actorUserId,
+      action: "product_studio.image_request_skipped",
+      entityType: "ProductStudioProject",
+      entityId: project.id,
+      afterData: {
+        slot: args.slot,
+        latestRevision: existing?.revision ?? null,
+        latestStatus: existing?.status ?? null,
+        operatorInstructions: args.operatorInstructions ?? null,
+      },
+    });
     return { assetId: existing?.id, status: existing?.status, reused: true };
   }
   const revision = plan.revision;

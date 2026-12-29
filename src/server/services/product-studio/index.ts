@@ -5,6 +5,7 @@ import { compileProductImagePrompt } from "./prompts";
 import { rebuildCompositionBrief, rebuildIdentity, rebuildListing } from "./recompile";
 import { isWorkflowBusy } from "./workflow-progress";
 import { reportThumbnailFor } from "./report-thumbnails";
+import { planGenerationRevision } from "./revisions";
 
 import type { Prisma, ProductStudioProjectStatus } from "@prisma/client";
 
@@ -585,19 +586,8 @@ export async function queueProductStudioGeneration(args: {
       "Generate one composition at a time. Wait for the current image to finish.",
     );
   }
-
-  await prisma.$transaction([
-    prisma.productStudioComposition.update({
-      where: { id: composition.id },
-      data: { status: "queued", errorMessage: null },
-    }),
-    prisma.productStudioProject.update({
-      where: { id: args.projectId },
-      data: { status: "generating", errorMessage: null },
-    }),
-  ]);
-  // Validate before dispatch so a too-long instruction fails in the request
-  // rather than inside a worker job the operator cannot see.
+  // Validate before anything is marked queued (2026-12-29): a too-long
+  // instruction used to fail after the flip and leave the image "queued".
   let operatorInstructions: string | null;
   try {
     operatorInstructions = normaliseOperatorInstructions(args.operatorInstructions);
@@ -608,6 +598,37 @@ export async function queueProductStudioGeneration(args: {
       error instanceof Error ? error.message : "Instructions could not be read.",
     );
   }
+  // Refuse here a request the worker would not act on (2026-12-29): before,
+  // guidance sent for a draft still under review was accepted, then quietly
+  // dropped by the worker's revision policy.
+  const latest = await prisma.productStudioAsset.findFirst({
+    where: { projectId: args.projectId, kind: "generated", compositionSlot: args.slot },
+    orderBy: { revision: "desc" },
+    select: { revision: true, status: true },
+  });
+  if (planGenerationRevision(latest, { revise: args.revise === true }).action === "reuse") {
+    throw new ProductStudioInputError(
+      latest?.status === "approved"
+        ? `Image ${args.slot} is approved. Use "Revise this image" to generate a new revision.`
+        : `Image ${args.slot} has a draft awaiting review. Approve it, or use "Reject and regenerate" to send new guidance.`,
+    );
+  }
+
+  // Claimed in one step: a second press, or a second tab, finds the image
+  // already queued instead of queueing a duplicate.
+  await prisma.$transaction(async (tx) => {
+    const claimed = await tx.productStudioComposition.updateMany({
+      where: { id: composition.id, status: { notIn: ["queued", "generating"] } },
+      data: { status: "queued", errorMessage: null },
+    });
+    if (claimed.count === 0) {
+      throw new ProductStudioInputError(`Composition ${args.slot} is already queued.`);
+    }
+    await tx.productStudioProject.update({
+      where: { id: args.projectId },
+      data: { status: "generating", errorMessage: null },
+    });
+  });
   await inngest.send({
     id: `product-studio-generate-${args.projectId}-${args.slot}-${Date.now()}`,
     name: "product-studio/image.requested",
@@ -646,6 +667,34 @@ export async function reviewProductStudioAsset(args: {
   }
   if (asset.compositionSlot == null) {
     throw new ProductStudioInputError("Generated asset is missing its composition slot.");
+  }
+  // While the slot is generating, a review would reset its status and free
+  // the one-at-a-time lock (2026-12-29: a second guided request then slipped
+  // in and was lost). And only the newest draft of a slot is reviewed.
+  const [slot, newest] = await Promise.all([
+    prisma.productStudioComposition.findUnique({
+      where: { projectId_slot: { projectId: asset.projectId, slot: asset.compositionSlot } },
+      select: { status: true },
+    }),
+    prisma.productStudioAsset.findFirst({
+      where: {
+        projectId: asset.projectId,
+        kind: "generated",
+        compositionSlot: asset.compositionSlot,
+      },
+      orderBy: { revision: "desc" },
+      select: { id: true },
+    }),
+  ]);
+  if (slot && ["queued", "generating"].includes(slot.status)) {
+    throw new ProductStudioInputError(
+      `Image ${asset.compositionSlot} is generating a new revision. Review it when it arrives.`,
+    );
+  }
+  if (newest && newest.id !== asset.id) {
+    throw new ProductStudioInputError(
+      "A newer revision of this image exists. Review that one instead.",
+    );
   }
   await prisma.productStudioAsset.update({
     where: { id: asset.id },

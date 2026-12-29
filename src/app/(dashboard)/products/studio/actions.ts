@@ -98,7 +98,17 @@ export async function queueGenerationAction(
   const projectId = String(formData.get("projectId") ?? "");
   const slot = Number(formData.get("slot"));
   const operatorInstructions = formData.get("operatorInstructions");
+  // "Reject and regenerate" (2026-12-29): the draft under review is rejected
+  // first, on the record, then the new revision is queued with the guidance.
+  const rejectAssetId = String(formData.get("rejectAssetId") ?? "").trim();
   try {
+    if (rejectAssetId) {
+      await reviewProductStudioAsset({
+        assetId: rejectAssetId,
+        actorUserId: user.id,
+        decision: "rejected",
+      });
+    }
     await queueProductStudioGeneration({
       projectId,
       slot,
