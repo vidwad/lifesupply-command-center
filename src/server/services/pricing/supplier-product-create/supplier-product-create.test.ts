@@ -2335,7 +2335,12 @@ describe("the create path stays narrow", () => {
       [WRITER, SERVICE].sort(),
     );
     expect(naming(/product-create-write/)).toEqual([SERVICE]);
-    expect(naming(/new-listing-read/)).toEqual([SERVICE]);
+    // The reader is also used by the step that files created products under
+    // a category, which reads each product before it writes (its own guards
+    // are in supplier-product-filing.test.ts).
+    expect(naming(/new-listing-read/)).toEqual(
+      [SERVICE, "src/server/services/pricing/supplier-product-filing/file.ts"].sort(),
+    );
     expect(naming(/createSupplierProductsBatch\b/)).toEqual([SERVICE, ACTIONS].sort());
     expect(naming(/supplier-product-create\/create["'`]/)).toEqual([ACTIONS]);
     // The page's forms reach the service only through the actions.
@@ -2384,11 +2389,13 @@ describe("the create path stays narrow", () => {
 
   it("each action checks the permission and creating needs a ticked box", () => {
     const actions = stripComments(read(ACTIONS));
-    expect(actions.match(/export async function \w+Action/g)).toHaveLength(2);
+    // Creating, asking for approval, and filing created products.
+    expect(actions.match(/export async function \w+Action/g)).toHaveLength(3);
     expect(
       actions.match(/requirePermission\(PERMISSIONS\.PRICING_WRITEBACK_BIGCOMMERCE\)/g),
-    ).toHaveLength(2);
-    expect(actions.match(/formData\.get\("confirm"\) !== "on"/g)).toHaveLength(1);
+    ).toHaveLength(3);
+    // The two that write to the store need the box ticked.
+    expect(actions.match(/formData\.get\("confirm"\) !== "on"/g)).toHaveLength(2);
   });
 
   it("the switch is off by default, in the kill-switch set, and probed by health", () => {

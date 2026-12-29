@@ -557,6 +557,14 @@ export async function createSupplierProductsBatch(
             bigcommerceProductId: wrote.created.id,
             completedAt: new Date(),
             ...answered,
+            // Created with a category: nothing is left for the filing step.
+            ...(draft.categoryId === null
+              ? {}
+              : {
+                  categoryState: "filed",
+                  categoryId: String(draft.categoryId),
+                  categoryFiledAt: new Date(),
+                }),
           },
         });
         await mark("sent", note);

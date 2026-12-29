@@ -271,6 +271,12 @@ describe("DP-1 execution-path canaries", () => {
     // has. Its own guards are in
     // supplier-product-create/supplier-product-create.test.ts.
     join("services", "pricing", "supplier-product-create", "create.ts"),
+    // WIDENED for filing created products under a category (docs/46 §5.5.1,
+    // owner instruction 2026-12-28): the one module that sets a listing's
+    // categories, and only on a hidden draft this feature created that has
+    // none. Its own guards are in
+    // supplier-product-filing/supplier-product-filing.test.ts.
+    join("services", "pricing", "supplier-product-filing", "file.ts"),
     // The verification check of a supplier price update (docs/46 §5.6) reads
     // listings from the store and can write to none: it imports the store's
     // readers only. Its own guards, which name every integration module it

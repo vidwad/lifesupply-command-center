@@ -1,12 +1,13 @@
 "use client";
 
 import { useActionState } from "react";
-import { ClipboardCheck, Loader2, PackagePlus } from "lucide-react";
+import { ClipboardCheck, FolderInput, Loader2, PackagePlus } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 
 import {
   createSupplierProductsBatchAction,
+  fileSupplierProductsBatchAction,
   requestSupplierProductCreateApprovalAction,
   type SupplierCreateActionState,
 } from "./actions";
@@ -27,6 +28,52 @@ function Feedback({ state }: { state: SupplierCreateActionState }): React.JSX.El
     );
   }
   return null;
+}
+
+export function FileBatchForm({
+  updateId,
+  sizes,
+  storeName,
+  disabled,
+}: {
+  updateId: string;
+  sizes: readonly number[];
+  storeName: string;
+  disabled: boolean;
+}): React.JSX.Element {
+  const [state, action, pending] = useActionState(fileSupplierProductsBatchAction, undefined);
+  return (
+    <form action={action} className="space-y-3">
+      <input type="hidden" name="updateId" value={updateId} />
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        <label htmlFor="file-size">Products in this batch</label>
+        <select
+          id="file-size"
+          name="batchSize"
+          defaultValue={String(sizes[0])}
+          className="h-9 rounded-md border border-input bg-background px-2 text-sm"
+        >
+          {sizes.map((size) => (
+            <option key={size} value={size}>
+              {size}
+            </option>
+          ))}
+        </select>
+      </div>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" name="confirm" className="mt-1" />
+        <span>
+          I understand this sets the category of products on {storeName} that have none, and changes
+          nothing else of them.
+        </span>
+      </label>
+      <Button type="submit" disabled={pending || disabled}>
+        {pending ? <Loader2 className="animate-spin" /> : <FolderInput />}
+        File the next batch on {storeName}
+      </Button>
+      <Feedback state={state} />
+    </form>
+  );
 }
 
 export function CreateBatchForm({
