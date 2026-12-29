@@ -325,6 +325,15 @@ export async function createSupplierProductsBatch(
         stop("time_limit", "This batch ran out of time. Press again to carry on.");
         break;
       }
+      // Held on every line, not only before a write: a batch may now run for
+      // minutes, and a long stretch of lines that end without a write (the
+      // store already has the SKU, say) would otherwise let the lease lapse
+      // and a second batch start beside this one.
+      const lost = await stillAllowed(args, opened.lease);
+      if (lost) {
+        stop("store", lost);
+        break;
+      }
       result.attempted += 1;
       const mark = (
         sendStatus: "refused" | "failed" | "queued" | "sent",
