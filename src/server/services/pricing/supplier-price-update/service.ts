@@ -711,6 +711,9 @@ export const LATE_DECISION_APPROVAL: Partial<Record<ItemKind, string>> = {
   not_on_list: "supplier_listing_archive",
 };
 
+/** Room for a whole group of lines in one transaction. */
+const LATE_DECISION_TX = { timeout: 20_000, maxWait: 10_000 };
+
 const lateApprovalWhere = (updateId: string, approvalType: string) => ({
   approvalType,
   relatedEntityType: "SupplierPriceUpdate",
@@ -812,7 +815,9 @@ export async function decideApprovedSupplierPriceUpdateItems(args: {
         },
       })
     ).count;
-  });
+    // A whole group is a few thousand lines, on a small database that a send
+    // may be using: longer than the default five seconds, and all or nothing.
+  }, LATE_DECISION_TX);
 
   if (changed > 0) {
     await writeAudit({

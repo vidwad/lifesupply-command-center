@@ -111,10 +111,15 @@ export async function requestArchiveApproval(args: {
   // takes: the lines counted here are the lines this request covers, and
   // none can be marked between the count and the request.
   const { approval, listings } = await prisma.$transaction(async (tx) => {
-    await tx.supplierPriceUpdate.updateMany({
+    const locked = await tx.supplierPriceUpdate.updateMany({
       where: { id: update.id, status: "approved" },
       data: { updatedAt: new Date() },
     });
+    if (locked.count !== 1) {
+      throw new PricingValidationError(
+        "This price update is no longer approved, so approval cannot be asked for.",
+      );
+    }
     const listings = await tx.supplierPriceUpdateItem.count({
       where: archiveLinesWhere(update.id),
     });

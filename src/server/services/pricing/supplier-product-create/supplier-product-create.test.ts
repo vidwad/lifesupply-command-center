@@ -1764,7 +1764,13 @@ describe("approval to create", () => {
     await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
       /only for an approved update/,
     );
+    // Cancelled between the read and the lock: nothing is asked for.
     db.update = approvedUpdate();
+    const { prisma } = await import("@/server/db/client");
+    vi.mocked(prisma.supplierPriceUpdate.updateMany).mockResolvedValueOnce({ count: 0 });
+    await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
+      /no longer approved/,
+    );
     db.lines = [toAdd("A", { status: "needs_review" }), toAdd("P", { kind: "price_update" })];
     await expect(requestCreateApproval({ updateId: "u1", actorUserId: "user1" })).rejects.toThrow(
       /no new products marked to add/,
@@ -1868,7 +1874,20 @@ describe("deciding lines an approved update left undecided (2026-12-28)", () => 
     expect(await decide({ decision: "include", kind: "not_on_list", itemIds: ["M"] })).toBe(1);
     const { lateDecisionKindsOpen } = await import("../supplier-price-update/service");
     expect(await lateDecisionKindsOpen("u1")).toEqual(["not_on_list"]);
+    // A request to hide listings, waiting or approved, closes those too.
+    const archiveApproval = (status: string) =>
+      createApproval({ approvalType: "supplier_listing_archive", status });
+    db.lines.push(waiting("N", { kind: "not_on_list" }));
+    for (const state of ["pending", "approved"]) {
+      db.approvals = [archiveApproval(state)];
+      await expect(
+        decide({ decision: "include", kind: "not_on_list", itemIds: ["N"] }),
+      ).rejects.toThrow(/hide its listings/);
+      expect(await lateDecisionKindsOpen("u1")).toEqual(["new_product"]);
+    }
     // A request that was refused or withdrawn closes nothing.
+    db.approvals = [createApproval({ status: "withdrawn" }), archiveApproval("withdrawn")];
+    expect(await lateDecisionKindsOpen("u1")).toEqual(["new_product", "not_on_list"]);
     db.approvals = [createApproval({ status: "rejected" })];
     expect(await lateDecisionKindsOpen("u1")).toEqual(["new_product", "not_on_list"]);
     expect(await decide({ decision: "include", kind: "new_product", itemIds: ["A"] })).toBe(1);
