@@ -696,6 +696,15 @@ model ProductStudioAsset {
   /// Set when an unattended run, not a person, approved or rejected this
   /// draft from its QA scores (2026-10-27), so the two are distinguishable.
   autoReviewedAt     DateTime?
+  /// "store" for a photo brought in from a store listing (2026-12-29); null
+  /// for an upload, a seller's image or a generated draft.
+  origin             String?
+  /// The listing a store photo came from, and its image id on that listing.
+  storeProductId     String?
+  storeImageId       Int?
+  /// The person marked this store photo to keep as one of the product's
+  /// images, beside the generated compositions (2026-12-29).
+  keepForListing     Boolean                  @default(false)
   createdAt      DateTime                 @default(now())
   updatedAt      DateTime                 @updatedAt
 
@@ -714,6 +723,9 @@ model ProductStudioAsset {
 enum ProductStudioAssetKind {
   source
   generated
+  /// A store photo kept for the product but not used as an authoritative
+  /// source (2026-12-29); never sent to research or generation.
+  kept
 }
 
 enum ProductStudioAssetStatus {
