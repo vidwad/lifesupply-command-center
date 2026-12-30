@@ -1,4 +1,5 @@
 import type { Prisma, ProductStatus } from "@prisma/client";
+import { cache } from "react";
 
 import { createKeyedTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
@@ -526,7 +527,9 @@ export async function listProducts(filters: ListProductsFilters = {}) {
 
 export type ProductListRow = Awaited<ReturnType<typeof listProducts>>[number];
 
-export async function getProductById(id: string) {
+// Wrapped in React `cache` so the page and its metadata share one read per
+// request (keyed on the id, a primitive).
+export const getProductById = cache(async function getProductById(id: string) {
   const product = await prisma.product.findUnique({
     where: { id },
     include: {
@@ -554,7 +557,12 @@ export async function getProductById(id: string) {
   const saleLines = await prisma.orderItem.findMany({
     where: {
       productId: id,
-      order: { ...SALE_ORDER_WHERE, orderDate: { gte: ninetyDaysAgo } },
+      // Seed rows are left out, as on Product Intelligence.
+      order: {
+        ...SALE_ORDER_WHERE,
+        orderDate: { gte: ninetyDaysAgo },
+        OR: [{ sourceSystem: null }, { sourceSystem: { not: "seed" } }],
+      },
     },
     select: { lineSubtotal: true, quantity: true, unitCost: true, estimatedGrossProfit: true },
   });
@@ -581,6 +589,6 @@ export async function getProductById(id: string) {
     })),
     sales90d,
   };
-}
+});
 
 export type ProductDetail = NonNullable<Awaited<ReturnType<typeof getProductById>>>;

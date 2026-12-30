@@ -63,7 +63,12 @@ export default async function ProductDetailPage({ params }: Props) {
               ? [
                   {
                     label: "Margin, 90 days",
-                    value: sales.margin != null ? formatPercent(sales.margin, 1) : "unknown cost",
+                    value:
+                      sales.orderLines === 0
+                        ? "no sales"
+                        : sales.margin != null
+                          ? formatPercent(sales.margin, 1)
+                          : "unknown cost",
                   },
                 ]
               : []),
@@ -260,7 +265,7 @@ export default async function ProductDetailPage({ params }: Props) {
                       value={sales.grossProfit != null ? formatCurrency(sales.grossProfit) : "—"}
                     />
                     <Row
-                      label="Margin"
+                      label="Margin (order cost)"
                       value={sales.margin != null ? formatPercent(sales.margin, 1) : "—"}
                     />
                   </>
@@ -268,7 +273,8 @@ export default async function ProductDetailPage({ params }: Props) {
                 <Row label="Order lines" value={String(sales.orderLines)} />
               </dl>
               <p className="mt-3 text-xs text-muted-foreground">
-                Cancelled, refunded and declined orders are not counted.
+                Cancelled, refunded and declined orders are not counted. Margin here is from the
+                cost recorded on each order line.
                 {maySeeCost && sales.orderLines > 0
                   ? sales.costedLines === 0
                     ? " No line has a known cost, so gross profit and margin are not shown."

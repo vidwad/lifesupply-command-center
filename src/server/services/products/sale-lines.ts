@@ -11,6 +11,12 @@
  * gross profit, or else a unit cost above zero. When no line is costed, gross
  * profit and margin are null and the page shows a dash.
  *
+ * Caveat: the order sync seeds a line's unit cost from BigCommerce's
+ * `cost_price_inc_tax` while its subtotal is `total_ex_tax`, so where a store
+ * records cost with tax the fallback understates the margin. These are the
+ * order's own historical costs, not the current cost the Product
+ * Intelligence card estimates from, so the two cards can differ.
+ *
  * Pure: no database, so it is tested directly.
  */
 

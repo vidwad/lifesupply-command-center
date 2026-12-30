@@ -99,7 +99,12 @@ stock level, the stores being fulfilled by suppliers, so stock is not used.
   the shared sale rule (before, only cancelled orders were left out), takes gross profit and margin
   only over lines with a known cost (a cost of zero is unknown; on production none of the 2,876
   recent lines carried a gross profit and 4 a cost, so every product showed a 0% margin), says how
-  many lines that covers, and shows cost, margin and gross profit only with `pricing.view`.
+  many lines that covers, leaves out seed orders, and shows cost, margin and gross profit on the
+  variants table, the Sales card and the assistant's figures only with `pricing.view`. Two places
+  still show cost to `products.view` pending the owner's decision: the page's Supplier mappings card
+  and the Cost and Margin columns of the `/products` list. The Sales card's margin is from each
+  order line's recorded cost (BigCommerce's `cost_price_inc_tax` against an ex-tax subtotal), not
+  the current cost the Product Intelligence card uses, so the two can differ.
 
 The market, margin and cost views and classifications are shown only with `pricing.view`.
 

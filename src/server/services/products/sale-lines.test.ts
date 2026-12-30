@@ -73,7 +73,7 @@ describe("product page guards", () => {
   const root = process.cwd();
   const service = readFileSync(path.join(root, "src/server/services/products/index.ts"), "utf8");
   const page = readFileSync(path.join(root, "src/app/(dashboard)/products/[id]/page.tsx"), "utf8");
-  const detail = service.slice(service.indexOf("export async function getProductById"));
+  const detail = service.slice(service.indexOf("export const getProductById"));
   const detailBody = detail.slice(0, detail.indexOf("export type ProductDetail"));
 
   it("counts the product's sales through the shared sale rule", () => {
@@ -84,15 +84,36 @@ describe("product page guards", () => {
 
   it("shows cost, margin and gross profit only to pricing.view", () => {
     expect(page).toContain("const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW)");
-    for (const label of [
+    // The Supplier mappings card is the one known exception, left to the
+    // owner (PR #395); every other occurrence must sit under maySeeCost.
+    const supplierStart = page.indexOf("Supplier mappings");
+    const supplierEnd = page.indexOf("</Card>", supplierStart);
+    expect(supplierStart).toBeGreaterThan(-1);
+    const labels = [
       '<TH align="right">Cost</TH>',
+      '<TH align="right">Margin</TH>',
       'label="Gross profit"',
+      'label="Margin (order cost)"',
       '"Margin, 90 days"',
-    ]) {
-      const at = page.indexOf(label);
+    ];
+    let checked = 0;
+    for (const label of labels) {
+      let at = page.indexOf(label);
       expect(at, label).toBeGreaterThan(-1);
-      const before = page.slice(Math.max(0, at - 400), at);
-      expect(before, label).toContain("maySeeCost");
+      while (at !== -1) {
+        if (!(at > supplierStart && at < supplierEnd)) {
+          const before = page.slice(Math.max(0, at - 400), at);
+          expect(before, `${label} at ${at}`).toContain("maySeeCost");
+          checked += 1;
+        }
+        at = page.indexOf(label, at + 1);
+      }
     }
+    expect(checked).toBeGreaterThanOrEqual(labels.length);
+  });
+
+  it("excludes seed orders, as Product Intelligence does", () => {
+    expect(detailBody).toContain('{ sourceSystem: { not: "seed" } }');
+    expect(detailBody).toContain("{ sourceSystem: null }");
   });
 });
