@@ -12,6 +12,7 @@ import {
   parsePeriod,
   storeCostOf,
   summarize,
+  variantCostsDisagree,
   unitCostOf,
   type ProductFacts,
   type SalesFigures,
@@ -69,6 +70,20 @@ describe("cost", () => {
       unitCost: null,
       costSource: "unknown",
     });
+  });
+
+  it("variants at different store costs block the supplier sheet fallback (review S7)", () => {
+    const v = { pricedVariants: 2, costedVariants: 2, minCost: 5, maxCost: 40 };
+    expect(variantCostsDisagree(v)).toBe(true);
+    expect(variantCostsDisagree({ ...v, maxCost: 5 })).toBe(false);
+    expect(variantCostsDisagree({ ...v, costedVariants: 1 })).toBe(false);
+    expect(unitCostOf({ storeCost: null, sheetCost: 5, storeCostsDisagree: true })).toEqual({
+      unitCost: null,
+      costSource: "unknown",
+    });
+    const row = classify(facts({ storeCost: null, sheetCost: 5, storeCostsDisagree: true }));
+    expect(row.margin).toBeNull();
+    expect(row.classifications).toContain("cost_unknown");
   });
 
   it("the store's cost needs every priced variant costed, all at one cost (PI-01)", () => {
@@ -291,28 +306,49 @@ describe("page permissions (PI-01)", () => {
     "utf8",
   );
 
-  it("profitability and costs views need pricing.view, and fall back to products", () => {
-    expect(page).toContain(`const PRICING_VIEWS: ViewKey[] = ["profitability", "costs"]`);
-    expect(page).toContain(
-      `PRICING_VIEWS.includes(requestedView) && !maySeeCost ? "products" : requestedView`,
-    );
-    expect(page).toContain("maySeeCost || !PRICING_VIEWS.includes(v.key)");
+  it("the page decides views, tiles, definitions and sources only through access.ts", () => {
+    expect(page).toContain("resolveView(params.view, reader)");
+    expect(page).toContain("visibleViews(reader)");
+    expect(page).toContain("visibleEconomics(data.economics, reader)");
+    expect(page).toContain("visibleMetricKeys(reader)");
+    expect(page).toContain("visibleSources(data.sources, reader)");
+    // The requested view is read once, by resolveView; nothing renders from it directly.
+    expect(page.match(/params\.view/g)).toHaveLength(1);
+    expect(page).toContain('view === "profitability" ?');
+    // No local copy of the rules.
+    expect(page).not.toMatch(/audienceAllows|PRICING_VIEWS|COST_SOURCES/);
   });
 
-  it("advertising figures need marketing.view, and every economics tile passes the audience check", () => {
+  it("advertising figures need marketing.view", () => {
     expect(page).toContain("userHasPermission(user, PERMISSIONS.MARKETING_VIEW)");
-    expect(page).toContain("audienceAllows(METRICS[item.key].audience, reader)");
-    expect(page).toContain("audienceAllows(METRICS[key].audience, reader)");
-  });
-
-  it("cost sources are listed only for pricing readers", () => {
-    expect(page).toContain(
-      `const COST_SOURCES = ["current_cost", "historical_cost", "direct_costs"]`,
-    );
-    expect(page).toContain("maySeeCost || !COST_SOURCES.includes(s.key)");
+    expect(page).toContain("const reader = { pricing: maySeeCost, marketing: maySeeMarketing }");
   });
 
   it("no advertising figure is written in the page: formulas live in the metric contract", () => {
     expect(page).not.toMatch(/attributedSales\s*\/|\/\s*attributedSales|spend\s*\//);
+  });
+});
+
+describe("deductions query (review B1, S6)", () => {
+  const source = readFileSync(join(__dirname, "index.ts"), "utf8");
+  const start = source.indexOf("async function readDeductions");
+  const body = source.slice(start, source.indexOf("async function readQuality"));
+
+  it("reads coupons from the stored payload as well as discount_amount", () => {
+    expect(body).toContain(`o.metadata->'bcRaw'->>'coupon_discount'`);
+    expect(body).toContain(`o."discountTotal" +`);
+  });
+
+  it("is one row per order: no line join to multiply a discount", () => {
+    expect(start).toBeGreaterThan(0);
+    expect(body).not.toMatch(/order_items|JOIN/i);
+    expect(body).toContain(`o."deletedAt" IS NULL`);
+    expect(body).toContain("${SALE}");
+    expect(body).toContain(`<> 'seed'`);
+  });
+
+  it("GA4 status ignores seed rows written before the store's first GA4 sync (review N1)", () => {
+    expect(source).toContain("firstGa4SyncByStore.get(storeId)");
+    expect(source).toContain("createdAt: { gte: firstGa4Sync }");
   });
 });

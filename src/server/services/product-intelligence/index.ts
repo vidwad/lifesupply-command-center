@@ -21,6 +21,10 @@ import {
   NON_SALE_ORDER_STATUSES,
   NON_SALE_PAYMENT_STATUSES,
 } from "@/server/services/orders/sale-rule";
+import {
+  getSourceProvenance,
+  unknownSourceProvenance,
+} from "@/server/services/data-quality/seed-provenance";
 import { getTargetMargin } from "@/server/services/sales-intelligence";
 
 import {
@@ -28,6 +32,7 @@ import {
   coreThresholdOf,
   DEFAULT_TARGET_MARGIN,
   storeCostOf,
+  variantCostsDisagree,
   parsePeriod,
   summarize,
   type IntelligenceSummary,
@@ -37,6 +42,7 @@ import {
   type SalesFigures,
 } from "./classify";
 import {
+  orderSyncStateOf,
   sourceStatuses,
   storeEconomics,
   type SourceStatus,
@@ -327,6 +333,49 @@ const num = (value: unknown): number => {
 };
 const numOrNull = (value: unknown): number | null =>
   value == null || !Number.isFinite(Number(value)) ? null : Number(value);
+const variantCosts = (fact: FactsRow) => ({
+  pricedVariants: num(fact.pricedVariants),
+  costedVariants: num(fact.costedVariants),
+  minCost: numOrNull(fact.minCost),
+  maxCost: numOrNull(fact.maxCost),
+});
+
+/**
+ * Order-level deductions on sale orders, one row per order: no line join, so
+ * nothing multiplies a discount by an order's line count. Discounts are
+ * BigCommerce's discount_amount (stored as discountTotal) plus
+ * coupon_discount, which the mapper does not store: coupons arrive only
+ * there (docs/48 §1, as purchase-reconciliation-query.ts reads them).
+ */
+async function readDeductions(storeId: string, start: Date, end: Date) {
+  const [row] = await prisma.$queryRaw<
+    {
+      orderDiscounts: number;
+      discountedOrders: number;
+      partialRefunds: number;
+      refundedOrders: number;
+    }[]
+  >`
+    WITH d AS (
+      SELECT o."discountTotal" + COALESCE(NULLIF(o.metadata->'bcRaw'->>'coupon_discount', '')::numeric, 0) AS discount,
+             o."refundedTotal" AS refunded
+      FROM orders o
+      WHERE o."storeId" = ${storeId} AND o."orderDate" >= ${start} AND o."orderDate" < ${end}
+        AND o."deletedAt" IS NULL AND ${SALE} AND COALESCE(o."sourceSystem", '') <> 'seed'
+    )
+    SELECT COALESCE(sum(discount), 0)::float8 AS "orderDiscounts",
+           count(*) FILTER (WHERE discount > 0)::int AS "discountedOrders",
+           COALESCE(sum(refunded), 0)::float8 AS "partialRefunds",
+           count(*) FILTER (WHERE refunded > 0)::int AS "refundedOrders"
+    FROM d
+  `;
+  return {
+    orderDiscounts: num(row?.orderDiscounts),
+    discountedOrders: num(row?.discountedOrders),
+    partialRefunds: num(row?.partialRefunds),
+    refundedOrders: num(row?.refundedOrders),
+  };
+}
 
 async function readQuality(storeId: string, start: Date, end: Date) {
   const [counts] = await prisma.$queryRaw<
@@ -348,23 +397,6 @@ async function readQuality(storeId: string, start: Date, end: Date) {
     WHERE o."storeId" = ${storeId} AND o."orderDate" >= ${start} AND o."orderDate" < ${end}
       AND o."deletedAt" IS NULL AND ${SALE} AND COALESCE(o."sourceSystem", '') <> 'seed'
   `;
-  // Order-level deductions, one row per order (no line join to multiply them).
-  const [deductions] = await prisma.$queryRaw<
-    {
-      orderDiscounts: number;
-      discountedOrders: number;
-      partialRefunds: number;
-      refundedOrders: number;
-    }[]
-  >`
-    SELECT COALESCE(sum(o."discountTotal"), 0)::float8 AS "orderDiscounts",
-           count(*) FILTER (WHERE o."discountTotal" > 0)::int AS "discountedOrders",
-           COALESCE(sum(o."refundedTotal"), 0)::float8 AS "partialRefunds",
-           count(*) FILTER (WHERE o."refundedTotal" > 0)::int AS "refundedOrders"
-    FROM orders o
-    WHERE o."storeId" = ${storeId} AND o."orderDate" >= ${start} AND o."orderDate" < ${end}
-      AND o."deletedAt" IS NULL AND ${SALE} AND COALESCE(o."sourceSystem", '') <> 'seed'
-  `;
   const lastSync = await prisma.integrationSyncLog.findFirst({
     where: {
       status: "success",
@@ -380,10 +412,6 @@ async function readQuality(storeId: string, start: Date, end: Date) {
     lines: num(counts?.lines),
     linesWithProduct: num(counts?.linesWithProduct),
     linesWithOrderCost: num(counts?.linesWithOrderCost),
-    orderDiscounts: num(deductions?.orderDiscounts),
-    discountedOrders: num(deductions?.discountedOrders),
-    partialRefunds: num(deductions?.partialRefunds),
-    refundedOrders: num(deductions?.refundedOrders),
     lastOrderSyncAt: lastSync?.completedAt ?? lastSync?.startedAt ?? null,
   };
 }
@@ -408,13 +436,21 @@ export async function loadProductIntelligence(
     storeId,
     sales.map((row) => row.productId),
   );
-  const quality = await readQuality(storeId, start, end);
+  const quality = {
+    ...(await readQuality(storeId, start, end)),
+    ...(await readDeductions(storeId, start, end)),
+  };
   const prior = await readQuality(storeId, priorStart, start);
-  const ga4 = await prisma.websiteMetric.findFirst({
-    where: { storeId },
-    orderBy: { date: "desc" },
-    select: { date: true },
-  });
+  // GA4 rows written before the store's first GA4 sync are seed (seed-markers.ts).
+  const provenance = await getSourceProvenance().catch(() => unknownSourceProvenance());
+  const firstGa4Sync = provenance.firstGa4SyncByStore.get(storeId);
+  const ga4 = firstGa4Sync
+    ? await prisma.websiteMetric.findFirst({
+        where: { storeId, createdAt: { gte: firstGa4Sync } },
+        orderBy: { date: "desc" },
+        select: { date: true },
+      })
+    : null;
   const rule = await getTargetMargin();
   const targetMargin = rule ?? DEFAULT_TARGET_MARGIN;
 
@@ -439,12 +475,8 @@ export async function loadProductIntelligence(
       price: numOrNull(fact.price),
       // The store's cost only when every priced variant carries one and
       // they agree: an average of a unit's and a case's cost is no cost.
-      storeCost: storeCostOf({
-        pricedVariants: num(fact.pricedVariants),
-        costedVariants: num(fact.costedVariants),
-        minCost: numOrNull(fact.minCost),
-        maxCost: numOrNull(fact.maxCost),
-      }),
+      storeCost: storeCostOf(variantCosts(fact)),
+      storeCostsDisagree: variantCostsDisagree(variantCosts(fact)),
       sheetCost: numOrNull(fact.sheetCost),
       sheetRawCost: numOrNull(fact.sheetRawCost),
       previousSheetCost: numOrNull(fact.previousSheetCost),
@@ -482,6 +514,7 @@ export async function loadProductIntelligence(
     costedSales: summary.costedRevenue,
     costedCogs: summary.grossProfit == null ? 0 : summary.costedRevenue - summary.grossProfit,
     anyDraftCost: rows.some((row) => row.costFromDraft && row.revenue > 0),
+    orderSync: orderSyncStateOf(quality.lastOrderSyncAt, now),
     orderDiscounts: quality.orderDiscounts,
     discountedOrders: quality.discountedOrders,
     partialRefunds: quality.partialRefunds,

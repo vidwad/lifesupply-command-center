@@ -197,6 +197,48 @@ describe("estimates and coverage travel with the figure", () => {
     expect(shown.detail).toContain("current cost");
   });
 
+  it("an actual and an estimate combine to an estimate, whichever comes first (review S5)", () => {
+    for (const f of [
+      grossProfit(actual(1_000), estimate(600, [], 0.35)),
+      grossProfit(estimate(1_000, [], 0.35), actual(600)),
+    ]) {
+      expect(f.kind === "value" && f.basis).toBe("estimate");
+      expect(f.kind === "value" && f.coverage).toBe(0.35);
+    }
+  });
+
+  it("coverage is the least of the inputs', not the most", () => {
+    const f = contributionBeforeAdvertising(
+      actual(1_000),
+      estimate(500, [], 0.5),
+      actual(100, [], 1),
+    );
+    expect(f.kind === "value" && f.coverage).toBe(0.5);
+    const g = grossProfit(estimate(1_000, [], 0.9), estimate(600, [], 0.4));
+    expect(g.kind === "value" && g.coverage).toBe(0.4);
+  });
+
+  it("two actuals stay actual", () => {
+    const f = grossProfit(actual(1_000), actual(600));
+    expect(f.kind === "value" && f.basis).toBe("actual");
+    expect(f.kind === "value" && f.coverage).toBe(1);
+  });
+
+  it("a negative denominator is said apart from a zero one (review N4)", () => {
+    expect(displayFigure(tacos(actual(10), actual(-5)), "percent").text).toBe(
+      "Net sales below zero",
+    );
+    expect(displayFigure(roas(actual(-10), actual(50)), "multiple").text).toBe(
+      "Spend below zero (credits)",
+    );
+    expect(displayFigure(acos(actual(10), actual(-50)), "percent").text).toBe(
+      "Attributed sales below zero",
+    );
+    expect(displayFigure(grossMargin(actual(10), actual(-5)), "percent").text).toBe(
+      "Net sales below zero",
+    );
+  });
+
   it("a multiple shows as 8.00x and a share as a percentage", () => {
     expect(displayFigure(actual(8), "multiple").text).toBe("8.00x");
     expect(displayFigure(actual(0.125), "percent", 2).text).toBe("12.50%");
@@ -208,6 +250,7 @@ const storeFacts = (over: Partial<StoreFacts> = {}): StoreFacts => ({
   costedSales: 35_000,
   costedCogs: 21_000,
   anyDraftCost: false,
+  orderSync: "current",
   orderDiscounts: 0,
   discountedOrders: 0,
   partialRefunds: 0,
@@ -270,28 +313,62 @@ describe("store economics with today's data", () => {
   });
 
   it("net sales are the line sales, marked an estimate while deductions are unallocated", () => {
-    expect(netSalesOf(storeFacts())).toEqual(actual(100_000));
+    expect(netSalesOf(storeFacts())).toEqual(actual(100_000, ["live catalogue listings only"]));
     const net = netSalesOf(storeFacts({ orderDiscounts: 140, discountedOrders: 4 }));
     expect(net.kind === "value" && net.basis).toBe("estimate");
-    expect(net.kind === "value" && net.notes[0]).toBe(
-      "order discounts on 4 orders not yet deducted",
+    expect(net.kind === "value" && net.notes).toContain(
+      "order discounts and coupons on 4 orders (store-wide) not yet deducted",
     );
     const both = netSalesOf(
       storeFacts({ orderDiscounts: 1, discountedOrders: 1, partialRefunds: 5, refundedOrders: 1 }),
     );
     expect(both.kind === "value" && both.notes).toEqual([
-      "order discounts on 1 order not yet deducted",
-      "partial refunds on 1 order not yet deducted",
+      "live catalogue listings only",
+      "order discounts and coupons on 1 order (store-wide) not yet deducted",
+      "partial refunds on 1 order (store-wide) not yet deducted",
     ]);
   });
 
   it("no recorded sales is said as such, not left a bare zero", () => {
     const net = netSalesOf(storeFacts({ grossSales: 0, costedSales: 0, costedCogs: 0 }));
-    expect(net.kind === "value" && net.notes).toEqual(["no recorded sales in the available data"]);
-    expect(displayFigure(net, "currency").detail).toBe("no recorded sales in the available data");
+    expect(net.kind === "value" && net.notes).toContain("no recorded sales in the available data");
+    expect(displayFigure(net, "currency").detail).toContain(
+      "no recorded sales in the available data",
+    );
+  });
+
+  it("a store never synced shows sales as not connected, never as $0 (review S1)", () => {
+    const e = storeEconomics(storeFacts({ orderSync: "none", grossSales: 0, costedSales: 0 }));
+    for (const f of [e.grossSales, e.netSales, e.grossProfit, e.grossMargin]) {
+      expect(reasonOf(f)).toBe("not_connected");
+      expect(displayFigure(f, "currency").text).not.toMatch(/\d/);
+    }
+  });
+
+  it("a stale order sync makes sales an estimate that says so", () => {
+    const e = storeEconomics(storeFacts({ orderSync: "stale" }));
+    expect(e.grossSales.kind === "value" && e.grossSales.basis).toBe("estimate");
+    expect(displayFigure(e.grossSales, "currency").detail).toContain(
+      "order sync more than 2 days old",
+    );
+    expect(displayFigure(e.grossProfit, "currency").detail).toContain(
+      "order sync more than 2 days old",
+    );
+  });
+
+  it("gross profit and margin carry the unallocated-deduction notes too (review S3)", () => {
+    const e = storeEconomics(storeFacts({ orderDiscounts: 50, discountedOrders: 3 }));
+    for (const f of [e.grossProfit, e.grossMargin, e.breakEvenRoasFloor]) {
+      expect(displayFigure(f, "percent").detail).toContain(
+        "order discounts and coupons on 3 orders (store-wide) not yet deducted",
+      );
+    }
   });
 
   it("the break-even ROAS floor is on the gross margin and labelled a floor", () => {
+    // From an actual margin too: the floor is always an estimate (review S5).
+    const fromActual = breakEvenRoasFloorOf(actual(0.25));
+    expect(fromActual.kind === "value" && fromActual.basis).toBe("estimate");
     const floor = breakEvenRoasFloorOf(estimate(0.25));
     expect(value(floor)).toBeCloseTo(4, 10);
     expect(floor.kind === "value" && floor.notes).toContain("floor: before direct selling costs");

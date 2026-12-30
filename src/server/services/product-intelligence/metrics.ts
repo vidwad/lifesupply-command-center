@@ -153,7 +153,7 @@ export function grossProfit(netSales: Figure, cogs: Figure): Figure {
 
 /** Gross profit over the net sales it was computed on (the costed scope). */
 export function grossMargin(profit: Figure, netSales: Figure): Figure {
-  return ratio(profit, netSales, "No net sales to take a margin of");
+  return ratio(profit, netSales, "No net sales to take a margin of", "Net sales below zero");
 }
 
 export function contributionBeforeAdvertising(
@@ -169,18 +169,19 @@ export function contributionAfterAdvertising(beforeAdvertising: Figure, adSpend:
 }
 
 export function contributionMargin(contribution: Figure, netSales: Figure): Figure {
-  return ratio(contribution, netSales, "No net sales to take a margin of");
+  return ratio(contribution, netSales, "No net sales to take a margin of", "Net sales below zero");
 }
 
 // ---------------------------------------------------------------------------
 // Advertising
 // ---------------------------------------------------------------------------
 
-/** a / b, unavailable (undefined) when b is zero or negative. */
-function ratio(a: Figure, b: Figure, zeroNote: string): Figure {
+/** a / b, unavailable (undefined) when b is zero or negative, each said apart. */
+function ratio(a: Figure, b: Figure, zeroNote: string, negativeNote = "Below zero"): Figure {
   const lacking = firstUnavailable([a, b]);
   if (lacking) return lacking;
-  if (val(b) <= 0) return undefinedFigure(zeroNote);
+  if (val(b) < 0) return undefinedFigure(negativeNote);
+  if (val(b) === 0) return undefinedFigure(zeroNote);
   return derive(val(a) / val(b), [a, b]);
 }
 
@@ -188,7 +189,8 @@ function ratio(a: Figure, b: Figure, zeroNote: string): Figure {
 export function acos(spend: Figure, attributedSales: Figure): Figure {
   const lacking = firstUnavailable([spend, attributedSales]);
   if (lacking) return lacking;
-  if (val(attributedSales) <= 0) {
+  if (val(attributedSales) < 0) return undefinedFigure("Attributed sales below zero");
+  if (val(attributedSales) === 0) {
     return undefinedFigure(
       val(spend) > 0 ? "No attributed sales" : "No spend and no attributed sales",
     );
@@ -200,7 +202,8 @@ export function acos(spend: Figure, attributedSales: Figure): Figure {
 export function roas(spend: Figure, attributedSales: Figure): Figure {
   const lacking = firstUnavailable([spend, attributedSales]);
   if (lacking) return lacking;
-  if (val(spend) <= 0) {
+  if (val(spend) < 0) return undefinedFigure("Spend below zero (credits)");
+  if (val(spend) === 0) {
     return undefinedFigure(
       val(attributedSales) > 0 ? "No advertising spend" : "No spend and no attributed sales",
     );
@@ -212,7 +215,8 @@ export function roas(spend: Figure, attributedSales: Figure): Figure {
 export function tacos(spend: Figure, netSales: Figure): Figure {
   const lacking = firstUnavailable([spend, netSales]);
   if (lacking) return lacking;
-  if (val(netSales) <= 0) {
+  if (val(netSales) < 0) return undefinedFigure("Net sales below zero");
+  if (val(netSales) === 0) {
     return undefinedFigure(val(spend) > 0 ? "Spend with no sales" : "No spend and no sales");
   }
   return derive(val(spend) / val(netSales), [spend, netSales]);
@@ -220,7 +224,7 @@ export function tacos(spend: Figure, netSales: Figure): Figure {
 
 /** Total net sales per advertising dollar (blended). Not ROAS, and never labelled so. */
 export function blendedSalesPerAdDollar(netSales: Figure, spend: Figure): Figure {
-  return ratio(netSales, spend, "No advertising spend");
+  return ratio(netSales, spend, "No advertising spend", "Spend below zero (credits)");
 }
 
 /** Attributed sales as a share of net sales, when the two share a basis. */
@@ -380,7 +384,8 @@ export type MetricAudience = "products" | "pricing" | "marketing" | "pricing_and
 export const METRICS = {
   gross_sales: {
     label: "Gross product sales",
-    formula: "Sale-eligible order-line sales, before tax and before order-level discounts",
+    formula:
+      "Sale-eligible order-line sales of live catalogue listings, before tax and before order-level discounts and coupons",
     unit: "currency",
     audience: "products",
   },

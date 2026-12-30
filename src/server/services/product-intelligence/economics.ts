@@ -37,7 +37,12 @@ export type StoreFacts = {
   costedCogs: number;
   /** Any of that cost from a draft supplier sheet. */
   anyDraftCost: boolean;
-  /** Order-level discounts and refunds on sale orders, not allocated to lines. */
+  /** Whether the store's orders are synced, and recently (see orderSyncStateOf). */
+  orderSync: OrderSyncState;
+  /**
+   * Order-level discounts (BigCommerce discount_amount plus coupon_discount)
+   * and partial refunds on sale orders, store-wide, not allocated to lines.
+   */
   orderDiscounts: number;
   discountedOrders: number;
   partialRefunds: number;
@@ -55,6 +60,22 @@ export type AdvertisingFacts = {
   impressions: number;
   purchases: number;
 } | null;
+
+export type OrderSyncState = "current" | "stale" | "none";
+
+/** An order sync more than two days old is stale; none at all is not connected. */
+export const ORDER_SYNC_STALE_DAYS = 2;
+
+export function orderSyncStateOf(lastOrderSyncAt: Date | null, now: Date): OrderSyncState {
+  if (!lastOrderSyncAt) return "none";
+  return now.getTime() - lastOrderSyncAt.getTime() > ORDER_SYNC_STALE_DAYS * 86_400_000
+    ? "stale"
+    : "current";
+}
+
+export const NO_ORDER_SYNC = "No successful order sync";
+export const STALE_ORDER_SYNC = `order sync more than ${ORDER_SYNC_STALE_DAYS} days old`;
+export const LIVE_LISTINGS_NOTE = "live catalogue listings only";
 
 export const NO_ADVERTISING_SOURCE =
   "No advertising platform is connected (Google Ads, Microsoft Advertising)";
@@ -81,30 +102,72 @@ export type StoreEconomics = {
 };
 
 /**
- * Net product sales today: the line sales themselves. Order-level discounts
- * and partial refunds exist but no allocation to products has been decided
- * (refunds carry tax and shipping), so when there are any, net sales are
- * marked an estimate and say what is not yet deducted.
+ * Deductions that exist but are not yet allocated to products: order
+ * discounts and coupons, and partial refunds (which carry tax and shipping).
+ * Counted store-wide, so they may include orders whose lines are not in the
+ * product figures.
  */
-export function netSalesOf(
+export function pendingDeductions(
   facts: Pick<
     StoreFacts,
-    "grossSales" | "orderDiscounts" | "partialRefunds" | "discountedOrders" | "refundedOrders"
+    "orderDiscounts" | "partialRefunds" | "discountedOrders" | "refundedOrders"
   >,
-): Figure {
+): string[] {
+  const plural = (n: number) => `${n} order${n === 1 ? "" : "s"}`;
   const pending: string[] = [];
   if (facts.orderDiscounts > 0) {
     pending.push(
-      `order discounts on ${facts.discountedOrders} order${facts.discountedOrders === 1 ? "" : "s"} not yet deducted`,
+      `order discounts and coupons on ${plural(facts.discountedOrders)} (store-wide) not yet deducted`,
     );
   }
   if (facts.partialRefunds > 0) {
     pending.push(
-      `partial refunds on ${facts.refundedOrders} order${facts.refundedOrders === 1 ? "" : "s"} not yet deducted`,
+      `partial refunds on ${plural(facts.refundedOrders)} (store-wide) not yet deducted`,
     );
   }
-  if (facts.grossSales <= 0) return actual(0, ["no recorded sales in the available data"]);
-  return pending.length ? estimate(facts.grossSales, pending) : actual(facts.grossSales);
+  return pending;
+}
+
+/**
+ * Gross product sales: actual when the orders are synced and current, an
+ * estimate when the sync is stale, not connected when there has been none.
+ * A period with no sales says so rather than leaving a bare zero.
+ */
+export function grossSalesOf(facts: Pick<StoreFacts, "grossSales" | "orderSync">): Figure {
+  if (facts.orderSync === "none") return notConnected(NO_ORDER_SYNC);
+  const notes = [
+    LIVE_LISTINGS_NOTE,
+    ...(facts.grossSales <= 0 ? ["no recorded sales in the available data"] : []),
+  ];
+  const value = Math.max(0, facts.grossSales);
+  return facts.orderSync === "stale"
+    ? estimate(value, [...notes, STALE_ORDER_SYNC])
+    : actual(value, notes);
+}
+
+/**
+ * Net product sales today: the line sales themselves. Order discounts,
+ * coupons and partial refunds exist but no allocation to products has been
+ * decided (refunds carry tax and shipping), so when there are any, net sales
+ * are an estimate and say what is not yet deducted.
+ */
+export function netSalesOf(
+  facts: Pick<
+    StoreFacts,
+    | "grossSales"
+    | "orderSync"
+    | "orderDiscounts"
+    | "partialRefunds"
+    | "discountedOrders"
+    | "refundedOrders"
+  >,
+): Figure {
+  const gross = grossSalesOf(facts);
+  if (gross.kind !== "value") return gross;
+  const pending = pendingDeductions(facts);
+  return pending.length
+    ? { ...gross, basis: "estimate", notes: [...gross.notes, ...pending] }
+    : gross;
 }
 
 /**
@@ -123,14 +186,25 @@ export function storeEconomics(
   facts: StoreFacts,
   advertising: AdvertisingFacts = null,
 ): StoreEconomics {
-  const grossSales = actual(facts.grossSales);
+  const grossSales = grossSalesOf(facts);
   const netSales = netSalesOf(facts);
   const costedShare = facts.grossSales > 0 ? facts.costedSales / facts.grossSales : 0;
   const costNotes = [CURRENT_COST_NOTE, ...(facts.anyDraftCost ? ["some from a draft sheet"] : [])];
+  // The costed sales carry the same qualifications as net sales: a margin on
+  // sales before unallocated discounts is overstated, and says so.
   const costedNet =
-    facts.costedSales > 0
-      ? estimate(facts.costedSales, [], costedShare)
-      : missing("No product sold has a known cost");
+    facts.orderSync === "none"
+      ? notConnected(NO_ORDER_SYNC)
+      : facts.costedSales > 0
+        ? estimate(
+            facts.costedSales,
+            [
+              ...pendingDeductions(facts),
+              ...(facts.orderSync === "stale" ? [STALE_ORDER_SYNC] : []),
+            ],
+            costedShare,
+          )
+        : missing("No product sold has a known cost");
   const cogs =
     facts.costedSales > 0
       ? estimate(facts.costedCogs, costNotes, costedShare)
@@ -210,11 +284,11 @@ export function sourceStatuses(args: {
       key: "orders",
       label: "BigCommerce orders",
       provides: "Sales, units, customers, discounts, refunds",
-      state: !args.lastOrderSyncAt
-        ? "not_connected"
-        : days(args.lastOrderSyncAt) > 2
-          ? "stale"
-          : "connected",
+      state: {
+        none: "not_connected" as const,
+        stale: "stale" as const,
+        current: "connected" as const,
+      }[orderSyncStateOf(args.lastOrderSyncAt, args.now)],
       detail: args.lastOrderSyncAt
         ? `Last synced ${args.lastOrderSyncAt.toISOString().slice(0, 16).replace("T", " ")} UTC`
         : "No successful order sync",
@@ -234,14 +308,11 @@ export function sourceStatuses(args: {
     {
       key: "historical_cost",
       label: "Historical cost of goods (order lines)",
-      provides: "Actual gross profit",
-      state:
-        args.orderCostLineShare >= 0.95
-          ? "connected"
-          : args.orderCostLineShare > 0
-            ? "partial"
-            : "not_connected",
-      detail: `${pct(args.orderCostLineShare)} of sale lines carry a cost; not yet used`,
+      provides: "Actual gross profit, once its basis is settled",
+      // Held but not used: never shown as connected. BigCommerce records it
+      // including tax, against sales before tax.
+      state: args.orderCostLineShare > 0 ? "partial" : "not_connected",
+      detail: `${pct(args.orderCostLineShare)} of sale lines carry one, recorded including tax; held, not used`,
     },
     {
       key: "direct_costs",

@@ -51,8 +51,22 @@ Two defects found in the review and fixed in PI-01:
    refunds. It is now labelled gross product sales, and net product sales say what is not yet
    deducted.
 
-Measured on production for the last 90 days: order discounts are 0.14% of LifeSupply.ca's subtotal
-(4 orders) and partial refunds 0.39% of its order totals (7 orders); WellmartMedical.com had neither.
+Measured on production for the last 90 days: order discounts and coupons together are 0.23% of
+LifeSupply.ca's subtotal (67 orders carried a coupon, 4 a discount) and partial refunds 0.39% of its
+order totals (7 orders); WellmartMedical.com had none. Coupons are not in the stored discount total:
+BigCommerce sends them in `coupon_discount`, which the order mapper does not store, so they are read
+from the stored payload, as the purchase reconciliation already does. A first measurement without
+them (0.14%, 4 orders) understated the discounts; the review caught it.
+
+Three further corrections from the review of PI-01:
+
+3. **Variants at different store costs** now block the supplier sheet fallback as well
+   (`variantCostsDisagree`): a sheet line may be one pack size's, and applying it to every unit sold,
+   cases included, overstates the margin. Such products move to "Cost unknown" and Costs to find, so
+   cost coverage can fall slightly.
+4. **A store never synced** shows its sales as not connected, not as $0; a sync more than two days
+   old makes them an estimate that says so.
+5. **GA4 status** ignores rows written before the store's first GA4 sync, which are seed.
 
 ## 2. What PI-01 built
 
@@ -60,10 +74,11 @@ Measured on production for the last 90 days: order discounts are 0.14% of LifeSu
 |---|---|
 | The metric contract: every formula, the Figure type, display, the dictionary and audiences | `src/server/services/product-intelligence/metrics.ts` |
 | The contract applied to today's data, and the source statuses | `.../product-intelligence/economics.ts` |
-| Order discounts, partial refunds and order-line cost coverage read per period | `.../product-intelligence/index.ts` (`readQuality`) |
+| What each reader may see: views, tiles, definitions, sources | `.../product-intelligence/access.ts` |
+| Order discounts, partial refunds and order-line cost coverage read per period | `.../product-intelligence/index.ts` (`readDeductions`, `readQuality`) |
 | Store cost only when variants agree | `classify.ts` (`storeCostOf`) |
 | Economics panel, Profitability view, Data sources, Metric definitions | `src/app/(dashboard)/products/intelligence/page.tsx` |
-| Tests: the prompt's §4.4 fixture, aggregate ratios, the §4.3 table, permissions | `metrics.test.ts`, `product-intelligence.test.ts` |
+| Tests: the prompt's §4.4 fixture, aggregate ratios, the §4.3 table, permissions | `metrics.test.ts`, `access.test.ts`, `product-intelligence.test.ts` |
 
 On the screen:
 
@@ -81,8 +96,10 @@ On the screen:
 - **Metric definitions:** each formula the reader may see.
 
 Nothing else changed: the classifications, thresholds, existing views, filters, links and the cache
-are as before. No migration, no new table, no external call. The economics add one query per load
-(11 ms on production, served by `orders_storeId_orderDate_idx`) and one indexed lookup.
+are as before. No migration, no new table, no external call. The economics add one query per load,
+served by `orders_storeId_orderDate_idx` (25 ms for LifeSupply.ca's 90 days on production; about
+0.7 s for 365 days cold, as it reads each order's stored payload for its coupon), and one indexed
+lookup.
 
 ## 3. The metric contract
 
@@ -113,7 +130,7 @@ prompt's §4.1. Today's data basis:
 | Metric | Today |
 |---|---|
 | Gross product sales | Actual: sale-eligible line sales before tax, live listings |
-| Net product sales | Gross sales; an estimate while order discounts or partial refunds are not deducted (no allocation approved) |
+| Net product sales | Gross sales; an estimate while order discounts, coupons or partial refunds are not deducted (no allocation approved; counted store-wide) |
 | Gross profit, margin | Estimate at current cost, over the costed sales only, with coverage |
 | Contribution before advertising | Not connected: direct selling costs |
 | Break-even ROAS (floor) | Estimate, 1 ÷ gross margin. Direct costs can only raise the true break-even, so it is labelled a floor |
@@ -210,7 +227,9 @@ month.
    idempotently.
 4. **The screen:** `storeEconomics` already takes advertising figures (tested): spend not mapped to a
    product stays in an unallocated bucket and is never spread across products; campaign-level spend
-   is never summed with item-level spend.
+   is never summed with item-level spend. Scope to settle then: contribution after advertising
+   subtracts store-wide spend from the costed products' contribution, and TACoS divides by live
+   listings' sales; both must use matching scopes once spend exists.
 5. **Reconciliation:** one month's normalised totals against the platform's own report before any
    figure is used.
 
@@ -226,10 +245,15 @@ month.
 
 ## 8. Verification record (PI-01)
 
-- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` (3,080 tests) and `pnpm build`
-  passed on the branch.
-- The new deductions query: `EXPLAIN ANALYZE` on production (read-only), 11 ms for LifeSupply.ca's 90
-  days, an index scan on `orders_storeId_orderDate_idx`.
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` and `pnpm build` passed on the
+  branch.
+- The deductions query: `EXPLAIN ANALYZE` on production (read-only), an index scan on
+  `orders_storeId_orderDate_idx`.
+- Independent review (approve with fixes): the coupon blocker, the never-synced store, the
+  deduction notes on margins, behaviour-level permission tests, the estimate and coverage rules,
+  the line-join guard, the pack-size fallback and nits N1 to N4 and N6 were fixed; the five mutations
+  the review found surviving (estimate and coverage rules, the profitability gate, the view list, the
+  break-even basis) and the coupon and pack-size fixes each now fail the tests when undone.
 - The page was opened locally at 1440 px and 390 px with no horizontal page overflow. The local
   database holds no non-seed orders, so populated rows were not seen there; the figures are covered
   by the unit tests, which use synthetic data only.
