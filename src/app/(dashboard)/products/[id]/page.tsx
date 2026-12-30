@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { formatCurrency, formatDate, formatPercent } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getProductById } from "@/server/services/products";
+import { knownCost, variantMargin } from "@/server/services/products/sale-lines";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 
 import { ProductIntelligenceCard } from "./intelligence-card";
@@ -32,8 +33,10 @@ export default async function ProductDetailPage({ params }: Props) {
   const product = await getProductById(id);
   if (!product) notFound();
 
-  const margin =
-    product.sales90d.revenue > 0 ? product.sales90d.grossProfit / product.sales90d.revenue : null;
+  // Cost, margin and gross profit are pricing figures: shown only to
+  // pricing.view, as on Product Intelligence (2026-12-29).
+  const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
+  const sales = product.sales90d;
   // The store no longer lists this product (store-removal.ts, 2026-11-11).
   // The row stays for its history; the page says so and offers no new work.
   const removed = product.deletedAt;
@@ -56,7 +59,19 @@ export default async function ProductDetailPage({ params }: Props) {
             },
             { label: "Revenue, 90 days", value: formatCurrency(product.sales90d.revenue) },
             { label: "Units, 90 days", value: String(product.sales90d.quantity) },
-            { label: "Margin, 90 days", value: margin != null ? formatPercent(margin, 1) : "—" },
+            ...(maySeeCost
+              ? [
+                  {
+                    label: "Margin, 90 days",
+                    value:
+                      sales.orderLines === 0
+                        ? "no sales"
+                        : sales.margin != null
+                          ? formatPercent(sales.margin, 1)
+                          : "unknown cost",
+                  },
+                ]
+              : []),
           ],
         }}
       />
@@ -121,15 +136,19 @@ export default async function ProductDetailPage({ params }: Props) {
                     <TH>SKU</TH>
                     <TH>Option</TH>
                     <TH align="right">Price</TH>
-                    <TH align="right">Cost</TH>
-                    <TH align="right">Margin</TH>
+                    {maySeeCost ? (
+                      <>
+                        <TH align="right">Cost</TH>
+                        <TH align="right">Margin</TH>
+                      </>
+                    ) : null}
                     <TH align="right">Stock</TH>
                   </tr>
                 </THead>
                 <TBody>
                   {product.variants.map((v) => {
-                    const m =
-                      v.costPrice != null && v.price > 0 ? (v.price - v.costPrice) / v.price : null;
+                    const cost = knownCost(v.costPrice);
+                    const m = variantMargin(v.price, v.costPrice);
                     return (
                       <TR key={v.id}>
                         <TD className="font-mono text-xs">{v.sku}</TD>
@@ -137,12 +156,16 @@ export default async function ProductDetailPage({ params }: Props) {
                         <TD align="right" className="tabular-nums">
                           {formatCurrency(v.price)}
                         </TD>
-                        <TD align="right" className="tabular-nums text-muted-foreground">
-                          {v.costPrice != null ? formatCurrency(v.costPrice) : "—"}
-                        </TD>
-                        <TD align="right" className="tabular-nums">
-                          {m != null ? formatPercent(m, 1) : "—"}
-                        </TD>
+                        {maySeeCost ? (
+                          <>
+                            <TD align="right" className="tabular-nums text-muted-foreground">
+                              {cost != null ? formatCurrency(cost) : "—"}
+                            </TD>
+                            <TD align="right" className="tabular-nums">
+                              {m != null ? formatPercent(m, 1) : "—"}
+                            </TD>
+                          </>
+                        ) : null}
                         <TD align="right" className="tabular-nums">
                           {v.stockLevel != null ? v.stockLevel : "—"}
                         </TD>
@@ -219,7 +242,7 @@ export default async function ProductDetailPage({ params }: Props) {
               <ProductIntelligenceCard
                 productId={product.id}
                 storeId={product.store.id}
-                maySeeCost={userHasPermission(user, PERMISSIONS.PRICING_VIEW)}
+                maySeeCost={maySeeCost}
                 maySeeStudio={
                   userHasPermission(user, PERMISSIONS.PRODUCTS_UPDATE) &&
                   userHasPermission(user, PERMISSIONS.AI_USE)
@@ -233,12 +256,33 @@ export default async function ProductDetailPage({ params }: Props) {
             </CardHeader>
             <CardContent>
               <dl className="space-y-2 text-sm">
-                <Row label="Revenue" value={formatCurrency(product.sales90d.revenue)} emphasis />
-                <Row label="Units sold" value={String(product.sales90d.quantity)} />
-                <Row label="Gross profit" value={formatCurrency(product.sales90d.grossProfit)} />
-                <Row label="Margin" value={margin != null ? formatPercent(margin, 1) : "—"} />
-                <Row label="Order lines" value={String(product.sales90d.orderLines)} />
+                <Row label="Revenue" value={formatCurrency(sales.revenue)} emphasis />
+                <Row label="Units sold" value={String(sales.quantity)} />
+                {maySeeCost ? (
+                  <>
+                    <Row
+                      label="Gross profit"
+                      value={sales.grossProfit != null ? formatCurrency(sales.grossProfit) : "—"}
+                    />
+                    <Row
+                      label="Margin (order cost)"
+                      value={sales.margin != null ? formatPercent(sales.margin, 1) : "—"}
+                    />
+                  </>
+                ) : null}
+                <Row label="Order lines" value={String(sales.orderLines)} />
               </dl>
+              <p className="mt-3 text-xs text-muted-foreground">
+                Cancelled, refunded and declined orders are not counted. Margin here is from the
+                cost recorded on each order line.
+                {maySeeCost && sales.orderLines > 0
+                  ? sales.costedLines === 0
+                    ? " No line has a known cost, so gross profit and margin are not shown."
+                    : sales.costedLines < sales.orderLines
+                      ? ` Gross profit and margin cover the ${sales.costedLines} of ${sales.orderLines} lines with a known cost.`
+                      : ""
+                  : ""}
+              </p>
             </CardContent>
           </Card>
 

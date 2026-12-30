@@ -1,9 +1,11 @@
 import type { Prisma, ProductStatus } from "@prisma/client";
+import { cache } from "react";
 
 import { createKeyedTtlCache } from "@/server/cache/ttl-cache";
 import { prisma } from "@/server/db/client";
 import { logger } from "@/server/logger";
-import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
+import { SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
+import { summarizeSaleLines } from "@/server/services/products/sale-lines";
 
 import {
   PERFORMANCE_SEGMENTS,
@@ -525,7 +527,9 @@ export async function listProducts(filters: ListProductsFilters = {}) {
 
 export type ProductListRow = Awaited<ReturnType<typeof listProducts>>[number];
 
-export async function getProductById(id: string) {
+// Wrapped in React `cache` so the page and its metadata share one read per
+// request (keyed on the id, a primitive).
+export const getProductById = cache(async function getProductById(id: string) {
   const product = await prisma.product.findUnique({
     where: { id },
     include: {
@@ -545,18 +549,31 @@ export async function getProductById(id: string) {
   const ninetyDaysAgo = new Date();
   ninetyDaysAgo.setDate(ninetyDaysAgo.getDate() - 90);
 
-  const salesAgg = await prisma.orderItem.aggregate({
+  // Counted through the shared sale rule (sale-rule.ts): cancelled, refunded,
+  // declined and retired orders are not sales. The lines are read rather than
+  // summed so that gross profit is taken only over lines whose cost is known:
+  // the store sends a cost of zero when it has none, and an unknown cost is
+  // not a free item (2026-12-29).
+  const saleLines = await prisma.orderItem.findMany({
     where: {
       productId: id,
+      // Seed rows are left out, as on Product Intelligence.
       order: {
-        ...LIVE_ORDER_WHERE,
+        ...SALE_ORDER_WHERE,
         orderDate: { gte: ninetyDaysAgo },
-        status: { not: "cancelled" },
+        OR: [{ sourceSystem: null }, { sourceSystem: { not: "seed" } }],
       },
     },
-    _sum: { lineSubtotal: true, quantity: true, estimatedGrossProfit: true },
-    _count: { _all: true },
+    select: { lineSubtotal: true, quantity: true, unitCost: true, estimatedGrossProfit: true },
   });
+  const sales90d = summarizeSaleLines(
+    saleLines.map((line) => ({
+      lineSubtotal: num(line.lineSubtotal),
+      quantity: line.quantity,
+      unitCost: numOrNull(line.unitCost),
+      estimatedGrossProfit: numOrNull(line.estimatedGrossProfit),
+    })),
+  );
 
   return {
     ...product,
@@ -570,13 +587,8 @@ export async function getProductById(id: string) {
       ...sp,
       cost: num(sp.cost),
     })),
-    sales90d: {
-      revenue: num(salesAgg._sum.lineSubtotal),
-      quantity: salesAgg._sum.quantity ?? 0,
-      grossProfit: num(salesAgg._sum.estimatedGrossProfit),
-      orderLines: salesAgg._count._all,
-    },
+    sales90d,
   };
-}
+});
 
 export type ProductDetail = NonNullable<Awaited<ReturnType<typeof getProductById>>>;
