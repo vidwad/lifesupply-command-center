@@ -511,3 +511,12 @@ outputs and AI output review show its content only to `pricing.view` holders, it
 Product Manager can use Product Studio, and both hold `pricing.view`; the rule guards custom roles.
 `product-studio/market-access.test.ts`, `ai/output-access.test.ts` and `cost-visibility.test.ts` hold
 it.
+
+Product Intelligence's economics (PI-01, December 30, 2026; `docs/48` §3): each figure carries an
+audience in `METRICS` (`product-intelligence/metrics.ts`). Gross profit, margin, contribution before
+advertising, break-even ACoS and ROAS, the Profitability view and the cost sources in the Data
+sources list need `pricing.view`. Advertising spend, attributed sales, ACoS, ROAS, TACoS and the
+other paid-media figures need `marketing.view`. Contribution after advertising and its margin need
+both. The seeded Marketing Manager has `marketing.view` without `pricing.view`, so sees no break-even
+or contribution figure until the owner decides otherwise (D-5). `product-intelligence.test.ts` and
+`metrics.test.ts` hold it.

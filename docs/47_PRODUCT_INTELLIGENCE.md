@@ -1,6 +1,7 @@
 # 47 — Product Intelligence
 
-**Status:** Phases 1 and 2 built (owner's requests of December 29, 2026). Reads only.
+**Status:** Phases 1 and 2 built (owner's requests of December 29, 2026); PI-01, the metric contract,
+profitability view and source status, built December 30, 2026 (`docs/48`). Reads only.
 
 ## 1. Purpose
 
@@ -119,6 +120,11 @@ stock level, the stores being fulfilled by suppliers, so stock is not used.
 The market, margin and cost views and classifications are shown only with `pricing.view`.
 
 ## 6. Next phases
+
+The marketing and profitability work is now planned and tracked in
+`docs/48_PRODUCT_INTELLIGENCE_MARKETING_ROI_PLAN.md` (stages PI-01 to PI-05), which also corrects
+two points above: the store cost is used only when its variants agree (no average), and the
+"revenue" figure is gross product sales, before order discounts and partial refunds.
 
 1. **Phase 3:** product-level traffic, conversion and advertising, once GA4 item data and the Ads
    data are connected; conversion-issue and advertising-return classifications.

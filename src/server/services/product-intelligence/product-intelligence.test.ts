@@ -10,6 +10,7 @@ import {
   classifyProduct,
   coreThresholdOf,
   parsePeriod,
+  storeCostOf,
   summarize,
   unitCostOf,
   type ProductFacts,
@@ -68,6 +69,16 @@ describe("cost", () => {
       unitCost: null,
       costSource: "unknown",
     });
+  });
+
+  it("the store's cost needs every priced variant costed, all at one cost (PI-01)", () => {
+    const v = { pricedVariants: 2, costedVariants: 2, minCost: 5, maxCost: 5 };
+    expect(storeCostOf(v)).toBe(5);
+    // A unit and a case at different costs have no one unit cost: no average.
+    expect(storeCostOf({ ...v, maxCost: 40 })).toBeNull();
+    expect(storeCostOf({ ...v, costedVariants: 1 })).toBeNull();
+    expect(storeCostOf({ ...v, pricedVariants: 0, costedVariants: 0 })).toBeNull();
+    expect(storeCostOf({ ...v, minCost: null, maxCost: null })).toBeNull();
   });
 
   it("an unknown cost gives no margin and no gross profit, and is classified as such", () => {
@@ -259,5 +270,49 @@ describe("boundaries", () => {
     expect(source).toContain("= ANY(${ids}::text[])");
     // Market prices only in the stores' currency.
     expect(source).toContain(`upper(o.currency) = 'CAD'`);
+    // No average of variant costs (PI-01).
+    expect(source).not.toMatch(/avg\(pv\."costPrice"\)/);
+    expect(source).toContain("storeCostOf(");
+  });
+
+  it("the metric contract and economics are pure: no database, store, model or React", () => {
+    for (const file of ["metrics.ts", "economics.ts"]) {
+      const source = readFileSync(join(__dirname, file), "utf8");
+      expect(source).not.toMatch(
+        /@\/server\/db|prisma|integrations\/|getOpenAiClient|fetch\(|from "react"/,
+      );
+    }
+  });
+});
+
+describe("page permissions (PI-01)", () => {
+  const page = readFileSync(
+    join(__dirname, "../../../app/(dashboard)/products/intelligence/page.tsx"),
+    "utf8",
+  );
+
+  it("profitability and costs views need pricing.view, and fall back to products", () => {
+    expect(page).toContain(`const PRICING_VIEWS: ViewKey[] = ["profitability", "costs"]`);
+    expect(page).toContain(
+      `PRICING_VIEWS.includes(requestedView) && !maySeeCost ? "products" : requestedView`,
+    );
+    expect(page).toContain("maySeeCost || !PRICING_VIEWS.includes(v.key)");
+  });
+
+  it("advertising figures need marketing.view, and every economics tile passes the audience check", () => {
+    expect(page).toContain("userHasPermission(user, PERMISSIONS.MARKETING_VIEW)");
+    expect(page).toContain("audienceAllows(METRICS[item.key].audience, reader)");
+    expect(page).toContain("audienceAllows(METRICS[key].audience, reader)");
+  });
+
+  it("cost sources are listed only for pricing readers", () => {
+    expect(page).toContain(
+      `const COST_SOURCES = ["current_cost", "historical_cost", "direct_costs"]`,
+    );
+    expect(page).toContain("maySeeCost || !COST_SOURCES.includes(s.key)");
+  });
+
+  it("no advertising figure is written in the page: formulas live in the metric contract", () => {
+    expect(page).not.toMatch(/attributedSales\s*\/|\/\s*attributedSales|spend\s*\//);
   });
 });

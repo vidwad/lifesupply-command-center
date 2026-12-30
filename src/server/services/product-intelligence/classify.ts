@@ -217,6 +217,26 @@ const PRIORITY: Classification[] = [
   "lapsed",
 ];
 
+/**
+ * The store's own cost for a product: only when every priced variant carries
+ * one and they agree (PI-01, December 30, 2026). Variants at different costs
+ * (a single unit and a case, say) have no one unit cost, and an average of
+ * them multiplied by the units sold is not a cost of goods; such a product's
+ * store cost is unknown.
+ */
+export function storeCostOf(variants: {
+  pricedVariants: number;
+  costedVariants: number;
+  minCost: number | null;
+  maxCost: number | null;
+}): number | null {
+  if (variants.pricedVariants <= 0 || variants.costedVariants !== variants.pricedVariants) {
+    return null;
+  }
+  if (variants.minCost == null || variants.maxCost == null || variants.minCost <= 0) return null;
+  return variants.minCost === variants.maxCost ? variants.minCost : null;
+}
+
 export function unitCostOf(facts: Pick<ProductFacts, "storeCost" | "sheetCost">): {
   unitCost: number | null;
   costSource: CostSource;

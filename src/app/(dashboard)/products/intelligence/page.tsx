@@ -7,17 +7,26 @@ import { formatCurrency } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 import {
+  audienceAllows,
+  breakEvenRoasFloorOf,
   CLASSIFICATION_KEYS,
   CLASSIFICATIONS,
+  displayFigure,
   getProductIntelligence,
   listIntelligenceStores,
   parseClassification,
   parsePeriod,
   PERIODS,
+  METRICS,
+  productMarginFigure,
   RULES,
   type Classification,
   type CostSource,
+  type Figure,
+  type MetricKey,
   type ProductRow,
+  type SourceState,
+  type SourceStatus,
 } from "@/server/services/product-intelligence";
 
 export const metadata = { title: "Product Intelligence" };
@@ -63,19 +72,39 @@ const PRICING_BASED: Classification[] = [
 
 const VIEWS = [
   { key: "products", label: "Products" },
+  { key: "profitability", label: "Profitability" },
   { key: "categories", label: "By category" },
   { key: "costs", label: "Costs to find" },
 ] as const;
 type ViewKey = (typeof VIEWS)[number]["key"];
+/** Views that show costs or margins: pricing data. */
+const PRICING_VIEWS: ViewKey[] = ["profitability", "costs"];
+
+const SORTS = [
+  { key: "revenue", label: "Sales" },
+  { key: "profit", label: "Gross profit" },
+  { key: "margin", label: "Margin" },
+] as const;
+type SortKey = (typeof SORTS)[number]["key"];
 
 export default async function ProductIntelligencePage({
   searchParams,
 }: {
-  searchParams: Promise<{ store?: string; period?: string; c?: string; view?: string }>;
+  searchParams: Promise<{
+    store?: string;
+    period?: string;
+    c?: string;
+    view?: string;
+    sort?: string;
+  }>;
 }) {
   const user = await requirePermission(PERMISSIONS.PRODUCTS_VIEW);
   // Costs and margins are pricing data: shown to those who may see pricing.
   const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
+  // Advertising figures are marketing data; contribution after advertising
+  // needs both (PI-01).
+  const maySeeMarketing = userHasPermission(user, PERMISSIONS.MARKETING_VIEW);
+  const reader = { pricing: maySeeCost, marketing: maySeeMarketing };
   const params = await searchParams;
   const stores = await listIntelligenceStores();
   const store = stores.find((s) => s.id === params.store) ?? stores[0];
@@ -87,8 +116,10 @@ export default async function ProductIntelligencePage({
   const filter =
     requested && (maySeeCost || !PRICING_BASED.includes(requested)) ? requested : undefined;
   const requestedView = VIEWS.find((v) => v.key === params.view)?.key ?? "products";
-  // The costs view is pricing data too.
-  const view: ViewKey = requestedView === "costs" && !maySeeCost ? "products" : requestedView;
+  // The costs and profitability views are pricing data too.
+  const view: ViewKey =
+    PRICING_VIEWS.includes(requestedView) && !maySeeCost ? "products" : requestedView;
+  const sort: SortKey = SORTS.find((s) => s.key === params.sort)?.key ?? "profit";
   if (!store) {
     return (
       <div>
@@ -99,7 +130,13 @@ export default async function ProductIntelligencePage({
   const data = await getProductIntelligence(store.id, period.key);
   const { summary, quality } = data;
   const rows = filter ? data.rows.filter((row) => row.classifications.includes(filter)) : data.rows;
-  const href = (next: { store?: string; period?: string; c?: string | null; view?: ViewKey }) => {
+  const href = (next: {
+    store?: string;
+    period?: string;
+    c?: string | null;
+    view?: ViewKey;
+    sort?: SortKey;
+  }) => {
     const qs = new URLSearchParams();
     qs.set("store", next.store ?? store.id);
     qs.set("period", next.period ?? period.key);
@@ -107,6 +144,8 @@ export default async function ProductIntelligencePage({
     if (nextView !== "products") qs.set("view", nextView);
     const c = next.c === undefined ? filter : next.c;
     if (c && nextView === "products") qs.set("c", c);
+    const nextSort = next.sort ?? sort;
+    if (nextView === "profitability" && nextSort !== "profit") qs.set("sort", nextSort);
     return `/products/intelligence?${qs.toString()}`;
   };
   const lineCoverage = quality.orders > 0 ? quality.ordersWithLines / quality.orders : null;
@@ -175,14 +214,14 @@ export default async function ProductIntelligencePage({
 
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           <Tile
-            label="Product revenue"
+            label="Gross product sales"
             value={formatCurrency(summary.revenue)}
-            note="ex tax, sales only"
+            note="ex tax, before order discounts"
           />
           {maySeeCost ? (
             <>
               <Tile
-                label="Gross profit (est.)"
+                label="Gross profit (current-cost est.)"
                 value={summary.grossProfit == null ? "—" : formatCurrency(summary.grossProfit)}
                 note={`on the ${pct(summary.costedRevenue / (summary.revenue || 1))} of revenue with a known cost`}
               />
@@ -205,6 +244,8 @@ export default async function ProductIntelligencePage({
             note={maySeeCost ? "margin, decline, listing or cost" : "decline or listing"}
           />
         </div>
+
+        <EconomicsPanel economics={data.economics} reader={reader} />
 
         <nav aria-label="Classifications" className="flex flex-wrap gap-2">
           <Pill href={href({ c: null, view: "products" })} active={!filter && view === "products"}>
@@ -232,7 +273,7 @@ export default async function ProductIntelligencePage({
         ) : null}
 
         <nav aria-label="View" className="flex flex-wrap gap-1 border-b">
-          {VIEWS.filter((v) => maySeeCost || v.key !== "costs").map((v) => (
+          {VIEWS.filter((v) => maySeeCost || !PRICING_VIEWS.includes(v.key)).map((v) => (
             <Link
               key={v.key}
               href={href({ view: v.key, c: null })}
@@ -248,7 +289,14 @@ export default async function ProductIntelligencePage({
           ))}
         </nav>
 
-        {view === "categories" ? (
+        {view === "profitability" ? (
+          <ProfitabilityTable
+            rows={data.rows}
+            sort={sort}
+            sortHref={(key) => href({ sort: key })}
+            costsHref={href({ view: "costs" })}
+          />
+        ) : view === "categories" ? (
           <CategoryTable rows={data.rows} maySeeCost={maySeeCost} />
         ) : view === "costs" ? (
           <CostsTable rows={data.rows} storeRevenue={summary.revenue} />
@@ -321,11 +369,33 @@ export default async function ProductIntelligencePage({
           </ul>
         </details>
 
+        <SourcesPanel sources={data.sources} maySeeCost={maySeeCost} />
+
+        <details className="rounded-md border px-4 py-3 text-xs">
+          <summary className="cursor-pointer font-medium">Metric definitions</summary>
+          <ul className="mt-2 space-y-1 text-muted-foreground">
+            {(Object.keys(METRICS) as MetricKey[])
+              .filter((key) => audienceAllows(METRICS[key].audience, reader))
+              .map((key) => (
+                <li key={key}>
+                  <span className="font-medium text-foreground">{METRICS[key].label}:</span>{" "}
+                  {METRICS[key].formula}.
+                </li>
+              ))}
+            <li>
+              A figure that cannot be computed shows why (not connected, unknown, N/A) and never a
+              zero. Ratios are taken from totals, not averaged. Estimates and partial coverage are
+              marked beside the figure. Advertising-attributed sales are each platform&rsquo;s own
+              claim and are never added to sales.
+            </li>
+          </ul>
+        </details>
+
         <p className="flex items-start gap-2 text-xs text-muted-foreground">
           <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-          Not yet here: product-level traffic and conversion (needs the GA4 item report),
-          advertising spend and return (needs the Google and Microsoft Ads data), and stock and lead
-          times. Those classifications follow when the data does.
+          Not yet here: advertising spend and return, product-level traffic and conversion, direct
+          selling costs, and stock and lead times. The data sources list above says what each waits
+          on.
         </p>
       </div>
     </div>
@@ -656,6 +726,293 @@ function CostsTable({ rows, storeRevenue }: { rows: readonly ProductRow[]; store
             })}
           </tbody>
         </table>
+      </div>
+    </div>
+  );
+}
+
+type Reader = { pricing: boolean; marketing: boolean };
+
+/**
+ * The metric contract applied to the store (PI-01): commercial figures, then
+ * advertising, each shown only to readers its audience allows. A figure that
+ * cannot be computed reads as such, in a neutral tone, never as a number.
+ */
+function EconomicsPanel({
+  economics,
+  reader,
+}: {
+  economics: Awaited<ReturnType<typeof getProductIntelligence>>["economics"];
+  reader: Reader;
+}) {
+  const commercial: { key: MetricKey; label?: string; figure: Figure }[] = [
+    { key: "net_sales", figure: economics.netSales },
+    { key: "contribution_before_ads", figure: economics.contributionBeforeAds },
+    {
+      key: "break_even_roas",
+      label: "Break-even ROAS (floor)",
+      figure: economics.breakEvenRoasFloor,
+    },
+  ];
+  const advertising: { key: MetricKey; figure: Figure }[] = [
+    { key: "ad_spend", figure: economics.adSpend },
+    { key: "attributed_sales", figure: economics.attributedSales },
+    { key: "acos", figure: economics.acos },
+    { key: "roas", figure: economics.roas },
+    { key: "tacos", figure: economics.tacos },
+    { key: "blended", figure: economics.blended },
+    { key: "contribution_after_ads", figure: economics.contributionAfterAds },
+    { key: "contribution_margin_after_ads", figure: economics.contributionMarginAfterAds },
+  ];
+  const shown = <T extends { key: MetricKey }>(list: T[]) =>
+    list.filter((item) => audienceAllows(METRICS[item.key].audience, reader));
+  const commercialShown = shown(commercial);
+  const advertisingShown = shown(advertising);
+  if (commercialShown.length === 0 && advertisingShown.length === 0) return null;
+  // While every advertising figure waits on the same missing source, one line
+  // says so instead of a row of tiles repeating it.
+  const spendFigure = economics.adSpend;
+  const waitingOn =
+    spendFigure.kind === "unavailable" &&
+    spendFigure.reason === "not_connected" &&
+    advertisingShown.every((item) => item.figure.kind === "unavailable")
+      ? spendFigure.note
+      : null;
+  return (
+    <section aria-label="Commercial and advertising economics" className="space-y-2">
+      {commercialShown.length ? (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+          {commercialShown.map((item) => (
+            <FigureTile
+              key={item.key}
+              label={item.label ?? METRICS[item.key].label}
+              definition={METRICS[item.key].formula}
+              figure={item.figure}
+              unit={METRICS[item.key].unit}
+            />
+          ))}
+        </div>
+      ) : null}
+      {advertisingShown.length && waitingOn ? (
+        <p className="rounded-lg border bg-card px-3 py-2 text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">Advertising · not connected.</span>{" "}
+          {waitingOn}. Shown here once it is:{" "}
+          {advertisingShown.map((item) => METRICS[item.key].label).join(", ")}.
+        </p>
+      ) : advertisingShown.length ? (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-8">
+          {advertisingShown.map((item) => (
+            <FigureTile
+              key={item.key}
+              label={METRICS[item.key].label}
+              definition={METRICS[item.key].formula}
+              figure={item.figure}
+              unit={METRICS[item.key].unit}
+            />
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function FigureTile({
+  label,
+  definition,
+  figure,
+  unit,
+}: {
+  label: string;
+  definition: string;
+  figure: Figure;
+  unit: (typeof METRICS)[MetricKey]["unit"];
+}) {
+  const shown = displayFigure(figure, unit);
+  return (
+    <div className="rounded-lg border bg-card p-3" title={definition}>
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p
+        className={
+          shown.available
+            ? "mt-1 text-xl font-semibold tabular-nums"
+            : "mt-1 text-sm font-medium text-muted-foreground"
+        }
+      >
+        {shown.text}
+      </p>
+      {shown.detail && shown.detail !== shown.text ? (
+        <p className="mt-0.5 text-[11px] text-muted-foreground">{shown.detail}</p>
+      ) : null}
+    </div>
+  );
+}
+
+const SOURCE_TONE: Record<SourceState, "secondary" | "outline" | "destructive"> = {
+  connected: "secondary",
+  partial: "outline",
+  stale: "destructive",
+  not_connected: "outline",
+};
+const SOURCE_LABEL: Record<SourceState, string> = {
+  connected: "Connected",
+  partial: "Partial",
+  stale: "Stale",
+  not_connected: "Not connected",
+};
+
+/** Where every source stands; cost sources are pricing data. */
+function SourcesPanel({ sources, maySeeCost }: { sources: SourceStatus[]; maySeeCost: boolean }) {
+  const COST_SOURCES = ["current_cost", "historical_cost", "direct_costs"];
+  const list = sources.filter((s) => maySeeCost || !COST_SOURCES.includes(s.key));
+  return (
+    <details className="rounded-md border px-4 py-3 text-xs">
+      <summary className="cursor-pointer font-medium">
+        Data sources · {list.filter((s) => s.state === "not_connected").length} not connected
+      </summary>
+      <ul className="mt-2 divide-y">
+        {list.map((s) => (
+          <li key={s.key} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 py-1.5">
+            <Badge variant={SOURCE_TONE[s.state]}>{SOURCE_LABEL[s.state]}</Badge>
+            <span className="font-medium text-foreground">{s.label}</span>
+            <span className="text-muted-foreground">{s.provides}</span>
+            <span className="text-muted-foreground">· {s.detail}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/**
+ * Products sold with a known current cost, by gross profit, margin or sales:
+ * a large seller losing money stands apart from a smaller one earning well.
+ * Products with no cost are counted and left to Costs to find; they are
+ * never ranked here.
+ */
+function ProfitabilityTable({
+  rows,
+  sort,
+  sortHref,
+  costsHref,
+}: {
+  rows: readonly ProductRow[];
+  sort: SortKey;
+  sortHref: (key: SortKey) => string;
+  costsHref: string;
+}) {
+  const sold = rows.filter((row) => row.units > 0);
+  const costed = sold.filter((row) => row.grossProfit != null && row.margin != null);
+  const uncosted = sold.length - costed.length;
+  const sorted = [...costed].sort((a, b) => {
+    const diff =
+      sort === "revenue"
+        ? b.revenue - a.revenue
+        : sort === "margin"
+          ? b.margin! - a.margin!
+          : b.grossProfit! - a.grossProfit!;
+    return diff || b.revenue - a.revenue || a.productId.localeCompare(b.productId);
+  });
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-muted-foreground">
+        {costed.length.toLocaleString()} products sold have a known current cost; gross profit is an
+        estimate at that cost, not historical cost of goods.{" "}
+        {uncosted > 0 ? (
+          <>
+            {uncosted.toLocaleString()} without one are not ranked:{" "}
+            <Link href={costsHref} className="text-primary hover:underline">
+              Costs to find
+            </Link>
+            .{" "}
+          </>
+        ) : null}
+        Contribution before and after advertising follow when direct selling costs and advertising
+        spend are connected. The break-even ROAS floor is on the gross margin; those costs can only
+        raise it.
+      </p>
+      <nav aria-label="Sort" className="flex flex-wrap items-center gap-2 text-xs">
+        <span className="text-muted-foreground">Sort by</span>
+        {SORTS.map((s) => (
+          <Pill key={s.key} href={sortHref(s.key)} active={s.key === sort}>
+            {s.label}
+          </Pill>
+        ))}
+      </nav>
+      <div className="relative overflow-x-auto rounded-lg border">
+        <table className="w-full min-w-[860px] text-sm">
+          <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+            <tr>
+              <th className="px-3 py-2 font-medium">Product</th>
+              <th className="px-3 py-2 text-right font-medium">Units</th>
+              <th className="px-3 py-2 text-right font-medium">Sales</th>
+              <th className="px-3 py-2 text-right font-medium">Unit cost</th>
+              <th className="px-3 py-2 text-right font-medium">Gross profit (est.)</th>
+              <th className="px-3 py-2 text-right font-medium">Margin (est.)</th>
+              <th className="px-3 py-2 text-right font-medium">Break-even ROAS (floor)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {sorted.slice(0, SHOWN).map((row) => {
+              const breakEven = displayFigure(
+                breakEvenRoasFloorOf(productMarginFigure(row)),
+                "multiple",
+              );
+              return (
+                <tr key={row.productId} className="border-t align-top">
+                  <td className="px-3 py-2">
+                    <Link
+                      href={`/products/${row.productId}`}
+                      className="line-clamp-1 font-medium hover:underline"
+                    >
+                      {row.name}
+                    </Link>
+                    {row.sku ? (
+                      <span className="font-mono text-xs text-muted-foreground">{row.sku}</span>
+                    ) : null}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {row.units.toLocaleString()}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {formatCurrency(row.revenue)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {row.unitCost == null ? "—" : formatCurrency(row.unitCost)}
+                    <span className="block text-[11px] text-muted-foreground">
+                      {COST_LABEL[row.costSource]}
+                      {row.costFromDraft ? " (draft)" : ""}
+                    </span>
+                  </td>
+                  <td
+                    className={`px-3 py-2 text-right tabular-nums ${row.grossProfit! < 0 ? "text-destructive" : ""}`}
+                  >
+                    {formatCurrency(row.grossProfit!)}
+                  </td>
+                  <td
+                    className={`px-3 py-2 text-right tabular-nums ${row.margin! < 0 ? "text-destructive" : ""}`}
+                  >
+                    {pct(row.margin, 1)}
+                  </td>
+                  <td
+                    className={`px-3 py-2 text-right tabular-nums ${breakEven.available ? "" : "text-muted-foreground"}`}
+                  >
+                    {breakEven.text}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {sorted.length === 0 ? (
+          <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+            No product sold this period has a known cost.
+          </p>
+        ) : null}
+        {sorted.length > SHOWN ? (
+          <p className="border-t px-4 py-2 text-xs text-muted-foreground">
+            Showing the first {SHOWN} of {sorted.length.toLocaleString()}.
+          </p>
+        ) : null}
       </div>
     </div>
   );
