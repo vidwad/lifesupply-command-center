@@ -174,14 +174,16 @@ export async function copyTwinBacklogAction(
     const sent = result.items.filter((i) => i.status === "sent").length;
     const summary =
       `${sent} sent, ${result.items.length - sent} not sent.` +
-      (result.stoppedBecause === "write_failed"
-        ? " Stopped at a write that failed; nothing after it was tried."
-        : result.stoppedBecause === "time"
-          ? " Stopped at the time limit; press again for the rest."
-          : "");
-    return result.stoppedBecause === "write_failed"
-      ? { error: summary, result }
-      : { ok: summary, result };
+      ({
+        done: "",
+        write_failed: " Stopped at a write that failed; nothing after it was tried.",
+        time: " Stopped at the time limit; press again for the rest.",
+        switched_off: " Stopped: a publish switch was turned off.",
+        error: " Stopped on an unexpected error; nothing after it was tried.",
+      }[result.stoppedBecause] ?? "");
+    return result.stoppedBecause === "done" || result.stoppedBecause === "time"
+      ? { ok: summary, result }
+      : { error: summary, result };
   } catch (error) {
     if (error instanceof ProductStudioInputError) return { error: error.message };
     throw error;

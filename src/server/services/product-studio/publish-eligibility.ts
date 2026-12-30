@@ -37,8 +37,8 @@ export const REQUIRED_PUBLISH_FLAGS = [
 export const PUBLISH_PERMISSION = PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE;
 
 /** Batch sizes for copying the backlog to the other store (2026-12-30). */
-export const TWIN_BACKLOG_BATCH_SIZES = [5, 10, 25] as const;
-export const MAX_TWIN_BACKLOG_BATCH = 25;
+export const TWIN_BACKLOG_BATCH_SIZES = [5, 10] as const;
+export const MAX_TWIN_BACKLOG_BATCH = 10;
 
 export function canUserPublish(user: { permissions: readonly string[] } | null | undefined) {
   return Boolean(user?.permissions.includes(PUBLISH_PERMISSION));

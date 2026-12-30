@@ -74,7 +74,7 @@ export default async function CopyToStorePage({
                 {candidates.length === 1 ? "" : "s"} to copy to {store.storeName}
               </h2>
               <p className="text-xs text-muted-foreground">
-                {`Each one is linked to its listing on ${store.storeName} and published there under the same checks as publishing one by one: the store must still list the product under the same SKU and a name that agrees, the project must still match its own listing, and a listing with its own Studio project is left alone. Images are added after the store’s own and the description is replaced. A batch takes the projects from the top of the list and stops at the first write that fails.`}
+                {`Each one is linked to its listing on ${store.storeName} and published there under the same checks as publishing one by one: the store must still list the product under the same SKU and a name that agrees, the project must still match its own listing, and a listing with its own Studio project is left alone. Images are added after the store’s own and the description is replaced. A batch takes the projects from the top of the list and stops at the first write that fails. A project already refused or failed since its last publish is left for a person, and one whose main listing was restored is not offered.`}
               </p>
               {mayPublish ? (
                 <BacklogForm
@@ -93,6 +93,7 @@ export default async function CopyToStorePage({
                   <tr>
                     <th className="px-4 py-2 font-medium">Project</th>
                     <th className="px-4 py-2 font-medium">SKU</th>
+                    <th className="px-4 py-2 font-medium">Receiving listing</th>
                     <th className="px-4 py-2 font-medium">Last published to the main listing</th>
                   </tr>
                 </thead>
@@ -105,6 +106,7 @@ export default async function CopyToStorePage({
                         </Link>
                       </td>
                       <td className="px-4 py-2 font-mono text-xs">{c.sku}</td>
+                      <td className="px-4 py-2 text-xs text-muted-foreground">{c.twinName}</td>
                       <td className="px-4 py-2 text-xs text-muted-foreground">
                         {c.lastPublishedAt ? c.lastPublishedAt.toISOString().slice(0, 10) : "—"}
                       </td>

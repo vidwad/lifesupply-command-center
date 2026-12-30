@@ -45,7 +45,9 @@ describe("the backlog", () => {
     const list = await listTwinBacklog("wm");
     expect(list.map((c) => [c.projectId, c.twinProductId])).toEqual([["p1", "t1"]]);
     const stores = await getTwinBacklogStores();
-    expect(stores).toEqual([{ storeId: "wm", storeName: "WellmartMedical.com", count: 3 }]);
+    // Counted as the list counts them.
+    expect(stores).toEqual([{ storeId: "wm", storeName: "WellmartMedical.com", count: 1 }]);
+    expect(await listTwinBacklog("")).toEqual([]);
   });
 
   it("reads only, and excludes restores, retired listings, rival projects and other links in its query", () => {
@@ -55,5 +57,10 @@ describe("the backlog", () => {
     expect(source).toContain(`m."deletedAt" IS NULL`);
     expect(source).toContain(`t."deletedAt" IS NULL`);
     expect(source).toContain("FROM product_studio_listings k");
+    // Not undone since, not already failed or refused for its own reason, one listing of the SKU.
+    expect(source).toContain(`pub."lastPublishedAt" > pub."lastRestoredAt"`);
+    expect(source).toContain(`f.status = 'failed'`);
+    expect(source).toContain("product_studio.twin_publish_refused");
+    expect(source).toContain(`t2.sku = t.sku AND t2.id <> t.id`);
   });
 });

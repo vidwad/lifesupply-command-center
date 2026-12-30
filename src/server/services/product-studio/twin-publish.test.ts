@@ -164,6 +164,9 @@ const db = vi.hoisted(() => ({
   audits: [] as string[],
   links: 0,
   backlog: [] as string[],
+  unlinked: 0,
+  flagCalls: 0,
+  offAfter: Infinity,
 }));
 
 const main = {
@@ -198,6 +201,10 @@ vi.mock("@/server/db/client", () => ({
       update: async (args: { data: Record<string, unknown> }) => {
         db.linkUpdates.push(args);
       },
+      deleteMany: async () => {
+        db.unlinked += 1;
+        return { count: 1 };
+      },
       updateMany: async ({ data }: { data: { publishingUntil: Date | null } }) => {
         if (data.publishingUntil === null) {
           db.held = false;
@@ -208,6 +215,7 @@ vi.mock("@/server/db/client", () => ({
         return { count: 1 };
       },
     },
+    store: { findUnique: async () => ({ id: "s2", platform: "bigcommerce" }) },
     product: {
       findUnique: async () => db.twin,
       findMany: async () => [{ id: "us", name: "Walker wheel kit", sku: "ZZ-1" }],
@@ -244,7 +252,10 @@ vi.mock("@/server/services/feature-flags", () => ({
 }));
 vi.mock("@/server/logger", () => ({ logger: { error: vi.fn(), info: vi.fn(), warn: vi.fn() } }));
 vi.mock("./publish-read", () => ({
-  flagsBlockingPublish: async () => db.flagsOff,
+  flagsBlockingPublish: async () => {
+    db.flagCalls += 1;
+    return db.flagCalls > db.offAfter ? ["external.writebacks"] : db.flagsOff;
+  },
   lastPublishedDescriptionHtml: async () => "<p>Box of 250 swabsticks</p>",
 }));
 vi.mock("@/server/integrations/bigcommerce/store-credentials", () => ({
@@ -357,6 +368,9 @@ beforeEach(() => {
   db.audits = [];
   db.links = 0;
   db.backlog = [];
+  db.unlinked = 0;
+  db.flagCalls = 0;
+  db.offAfter = Infinity;
 });
 
 describe("publishing to a linked listing", () => {
@@ -520,5 +534,24 @@ describe("copying the backlog in batches (2026-12-30)", () => {
     await expect(batch()).rejects.toThrow(/disabled/);
     expect(db.links).toBe(0);
     expect(db.uploads).toEqual([]);
+  });
+
+  it("a switch turned off during a batch stops it before the next project", async () => {
+    db.backlog = ["p", "p", "p"];
+    // Up front, then once per project inside publishToTwinListing and once in the loop.
+    db.offAfter = 3;
+    const result = await batch();
+    expect(result.stoppedBecause).toBe("switched_off");
+    expect(result.items).toHaveLength(1);
+  });
+
+  it("a link the batch made for a refused project is removed; a store must be named", async () => {
+    db.backlog = ["p"];
+    db.rivals = 1;
+    db.link = null;
+    const result = await batch();
+    expect(result.items[0]?.status).toBe("refused");
+    expect(db.unlinked).toBe(1);
+    await expect(batch({ targetStoreId: "" })).rejects.toThrow(/Choose the store/);
   });
 });

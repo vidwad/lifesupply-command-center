@@ -50,10 +50,15 @@ async function readCandidates(
 ): Promise<(Row & { storeId: string; storeName: string })[]> {
   return prisma.$queryRaw<(Row & { storeId: string; storeName: string })[]>`
     WITH published AS (
-      SELECT l."projectId", l."productId", max(l."writtenAt") AS "lastPublishedAt"
+      SELECT l."projectId", l."productId",
+        max(l."writtenAt") FILTER (
+          WHERE coalesce(l."requestPayload"->>'restore', '') <> 'true'
+        ) AS "lastPublishedAt",
+        max(l."writtenAt") FILTER (
+          WHERE l."requestPayload"->>'restore' = 'true'
+        ) AS "lastRestoredAt"
       FROM product_studio_publish_logs l
       WHERE l.status = 'succeeded'
-        AND coalesce(l."requestPayload"->>'restore', '') <> 'true'
       GROUP BY l."projectId", l."productId"
     )
     SELECT p.id AS "projectId", p.title, p."confirmedTitle", m.sku,
@@ -63,6 +68,10 @@ async function readCandidates(
     FROM product_studio_projects p
     JOIN products m ON m.id = p."productId" AND m."deletedAt" IS NULL
     JOIN published pub ON pub."projectId" = p.id AND pub."productId" = m.id
+      -- Published, and not undone since: a restore newer than the last
+      -- publish took Studio's content off the main listing.
+      AND pub."lastPublishedAt" IS NOT NULL
+      AND (pub."lastRestoredAt" IS NULL OR pub."lastPublishedAt" > pub."lastRestoredAt")
     JOIN products t ON t.sku = m.sku AND t."storeId" <> m."storeId" AND t."deletedAt" IS NULL
     JOIN stores ts ON ts.id = t."storeId"
     WHERE p.status NOT IN ('failed', 'archived')
@@ -71,6 +80,28 @@ async function readCandidates(
       AND NOT EXISTS (
         SELECT 1 FROM product_studio_publish_logs x
         WHERE x."projectId" = p.id AND x."productId" = t.id AND x.status = 'succeeded'
+      )
+      -- A copy that already failed, or was refused for a reason of its own,
+      -- since the last publish waits for a person: it is not tried again.
+      AND NOT EXISTS (
+        SELECT 1 FROM product_studio_publish_logs f
+        WHERE f."projectId" = p.id AND f."productId" = t.id AND f.status = 'failed'
+          AND f."createdAt" > pub."lastPublishedAt"
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM audit_logs a
+        WHERE a."entityType" = 'ProductStudioProject' AND a."entityId" = p.id
+          AND a.action = 'product_studio.twin_publish_refused'
+          AND a."afterData"->>'twinProductId' = t.id
+          AND coalesce(a."afterData"->>'refusedBecause', '') NOT IN
+            ('feature_disabled', 'missing_permission', 'in_progress', 'missing_credentials')
+          AND a."createdAt" > pub."lastPublishedAt"
+      )
+      -- Exactly one live listing of the SKU on the target store.
+      AND NOT EXISTS (
+        SELECT 1 FROM products t2
+        WHERE t2."storeId" = t."storeId" AND t2.sku = t.sku AND t2.id <> t.id
+          AND t2."deletedAt" IS NULL
       )
       AND NOT EXISTS (
         SELECT 1 FROM product_studio_projects r
@@ -82,7 +113,7 @@ async function readCandidates(
         WHERE k."productId" = t.id AND k."projectId" <> p.id
           AND kp.status NOT IN ('failed', 'archived')
       )
-    ORDER BY pub."lastPublishedAt" DESC NULLS LAST, p.id
+    ORDER BY pub."lastPublishedAt" DESC NULLS LAST, p.id, t.id
   `;
 }
 
@@ -94,9 +125,22 @@ function sameProduct(row: Row): boolean {
   );
 }
 
-/** How many candidates each target store has. */
+/** One copy per project and per target listing, in the query's order. */
+function dedupe(rows: readonly (Row & { storeId: string; storeName: string })[]) {
+  const seen = new Set<string>();
+  return rows.filter((row) => {
+    const project = `${row.storeId}:p:${row.projectId}`;
+    const twin = `t:${row.twinProductId}`;
+    if (seen.has(project) || seen.has(twin)) return false;
+    seen.add(project);
+    seen.add(twin);
+    return true;
+  });
+}
+
+/** How many candidates each target store has, counted as the list counts them. */
 export async function getTwinBacklogStores(): Promise<BacklogStore[]> {
-  const rows = (await readCandidates(null)).filter(sameProduct);
+  const rows = dedupe((await readCandidates(null)).filter(sameProduct));
   const byStore = new Map<string, BacklogStore>();
   for (const row of rows) {
     const entry = byStore.get(row.storeId) ?? {
@@ -112,24 +156,15 @@ export async function getTwinBacklogStores(): Promise<BacklogStore[]> {
 
 /** The candidates for one target store, most recently published first. */
 export async function listTwinBacklog(targetStoreId: string): Promise<BacklogCandidate[]> {
-  const rows = (await readCandidates(targetStoreId)).filter(sameProduct);
-  // One copy per project and per target listing.
-  const seen = new Set<string>();
-  const out: BacklogCandidate[] = [];
-  for (const row of rows) {
-    if (seen.has(row.projectId) || seen.has(row.twinProductId)) continue;
-    seen.add(row.projectId);
-    seen.add(row.twinProductId);
-    out.push({
-      projectId: row.projectId,
-      projectTitle: row.confirmedTitle ?? row.title,
-      sku: row.sku,
-      mainProductId: row.mainProductId,
-      mainName: row.mainName,
-      twinProductId: row.twinProductId,
-      twinName: row.twinName,
-      lastPublishedAt: row.lastPublishedAt,
-    });
-  }
-  return out;
+  if (!targetStoreId) return [];
+  return dedupe((await readCandidates(targetStoreId)).filter(sameProduct)).map((row) => ({
+    projectId: row.projectId,
+    projectTitle: row.confirmedTitle ?? row.title,
+    sku: row.sku,
+    mainProductId: row.mainProductId,
+    mainName: row.mainName,
+    twinProductId: row.twinProductId,
+    twinName: row.twinName,
+    lastPublishedAt: row.lastPublishedAt,
+  }));
 }
