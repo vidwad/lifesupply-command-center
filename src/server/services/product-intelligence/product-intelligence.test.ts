@@ -10,7 +10,9 @@ import {
   classifyProduct,
   coreThresholdOf,
   parsePeriod,
+  storeCostOf,
   summarize,
+  variantCostsDisagree,
   unitCostOf,
   type ProductFacts,
   type SalesFigures,
@@ -26,6 +28,7 @@ const facts = (over: Partial<ProductFacts> = {}): ProductFacts => ({
   descriptionLength: 900,
   price: 20,
   storeCost: null,
+  storeCostsDisagree: false,
   sheetCost: 10,
   sheetRawCost: 10,
   previousSheetCost: null,
@@ -68,6 +71,30 @@ describe("cost", () => {
       unitCost: null,
       costSource: "unknown",
     });
+  });
+
+  it("variants at different store costs block the supplier sheet fallback (review S7)", () => {
+    const v = { pricedVariants: 2, costedVariants: 2, minCost: 5, maxCost: 40 };
+    expect(variantCostsDisagree(v)).toBe(true);
+    expect(variantCostsDisagree({ ...v, maxCost: 5 })).toBe(false);
+    expect(variantCostsDisagree({ ...v, costedVariants: 1 })).toBe(false);
+    expect(unitCostOf({ storeCost: null, sheetCost: 5, storeCostsDisagree: true })).toEqual({
+      unitCost: null,
+      costSource: "unknown",
+    });
+    const row = classify(facts({ storeCost: null, sheetCost: 5, storeCostsDisagree: true }));
+    expect(row.margin).toBeNull();
+    expect(row.classifications).toContain("cost_unknown");
+  });
+
+  it("the store's cost needs every priced variant costed, all at one cost (PI-01)", () => {
+    const v = { pricedVariants: 2, costedVariants: 2, minCost: 5, maxCost: 5 };
+    expect(storeCostOf(v)).toBe(5);
+    // A unit and a case at different costs have no one unit cost: no average.
+    expect(storeCostOf({ ...v, maxCost: 40 })).toBeNull();
+    expect(storeCostOf({ ...v, costedVariants: 1 })).toBeNull();
+    expect(storeCostOf({ ...v, pricedVariants: 0, costedVariants: 0 })).toBeNull();
+    expect(storeCostOf({ ...v, minCost: null, maxCost: null })).toBeNull();
   });
 
   it("an unknown cost gives no margin and no gross profit, and is classified as such", () => {
@@ -259,5 +286,73 @@ describe("boundaries", () => {
     expect(source).toContain("= ANY(${ids}::text[])");
     // Market prices only in the stores' currency.
     expect(source).toContain(`upper(o.currency) = 'CAD'`);
+    // The loader passes the variant-cost disagreement through (review F1).
+    expect(source).toContain("storeCostsDisagree: variantCostsDisagree(");
+    // No average of variant costs (PI-01).
+    expect(source).not.toMatch(/avg\(pv\."costPrice"\)/);
+    expect(source).toContain("storeCostOf(");
+  });
+
+  it("the metric contract and economics are pure: no database, store, model or React", () => {
+    for (const file of ["metrics.ts", "economics.ts"]) {
+      const source = readFileSync(join(__dirname, file), "utf8");
+      expect(source).not.toMatch(
+        /@\/server\/db|prisma|integrations\/|getOpenAiClient|fetch\(|from "react"/,
+      );
+    }
+  });
+});
+
+describe("page permissions (PI-01)", () => {
+  const page = readFileSync(
+    join(__dirname, "../../../app/(dashboard)/products/intelligence/page.tsx"),
+    "utf8",
+  );
+
+  it("the page decides views, tiles, definitions and sources only through access.ts", () => {
+    expect(page).toContain("resolveView(params.view, reader)");
+    expect(page).toContain("visibleViews(reader)");
+    expect(page).toContain("visibleEconomics(data.economics, reader)");
+    expect(page).toContain("visibleMetricKeys(reader)");
+    expect(page).toContain("visibleSources(data.sources, reader)");
+    // The requested view is read once, by resolveView; nothing renders from it directly.
+    expect(page.match(/params\.view/g)).toHaveLength(1);
+    expect(page).toContain('view === "profitability" ?');
+    // No local copy of the rules.
+    expect(page).not.toMatch(/audienceAllows|PRICING_VIEWS|COST_SOURCES/);
+  });
+
+  it("advertising figures need marketing.view", () => {
+    expect(page).toContain("userHasPermission(user, PERMISSIONS.MARKETING_VIEW)");
+    expect(page).toContain("const reader = { pricing: maySeeCost, marketing: maySeeMarketing }");
+  });
+
+  it("no advertising figure is written in the page: formulas live in the metric contract", () => {
+    expect(page).not.toMatch(/attributedSales\s*\/|\/\s*attributedSales|spend\s*\//);
+  });
+});
+
+describe("deductions query (review B1, S6)", () => {
+  const source = readFileSync(join(__dirname, "index.ts"), "utf8");
+  const start = source.indexOf("async function readDeductions");
+  const body = source.slice(start, source.indexOf("async function readQuality"));
+
+  it("reads coupons from the stored payload as well as discount_amount", () => {
+    expect(body).toContain(`o.metadata->'bcRaw'->>'coupon_discount'`);
+    expect(body).toContain("ELSE 0");
+    expect(body).toContain(`o."discountTotal" +`);
+  });
+
+  it("is one row per order: no line join to multiply a discount", () => {
+    expect(start).toBeGreaterThan(0);
+    expect(body).not.toMatch(/order_items|JOIN/i);
+    expect(body).toContain(`o."deletedAt" IS NULL`);
+    expect(body).toContain("${SALE}");
+    expect(body).toContain(`<> 'seed'`);
+  });
+
+  it("GA4 status ignores seed rows written before the store's first GA4 sync (review N1)", () => {
+    expect(source).toContain("firstGa4SyncByStore.get(storeId)");
+    expect(source).toContain("createdAt: { gte: firstGa4Sync }");
   });
 });

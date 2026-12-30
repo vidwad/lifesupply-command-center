@@ -21,12 +21,18 @@ import {
   NON_SALE_ORDER_STATUSES,
   NON_SALE_PAYMENT_STATUSES,
 } from "@/server/services/orders/sale-rule";
+import {
+  getSourceProvenance,
+  unknownSourceProvenance,
+} from "@/server/services/data-quality/seed-provenance";
 import { getTargetMargin } from "@/server/services/sales-intelligence";
 
 import {
   classifyProduct,
   coreThresholdOf,
   DEFAULT_TARGET_MARGIN,
+  storeCostOf,
+  variantCostsDisagree,
   parsePeriod,
   summarize,
   type IntelligenceSummary,
@@ -35,8 +41,17 @@ import {
   type ProductRow,
   type SalesFigures,
 } from "./classify";
+import {
+  orderSyncStateOf,
+  sourceStatuses,
+  storeEconomics,
+  type SourceStatus,
+  type StoreEconomics,
+} from "./economics";
 
 export * from "./classify";
+export * from "./economics";
+export * from "./metrics";
 
 export const PRODUCT_INTELLIGENCE_TTL_MS = 30 * 60_000;
 const DAY_MS = 86_400_000;
@@ -57,6 +72,13 @@ export type DataQuality = {
   priorOrdersWithLines: number;
   targetMargin: number;
   targetMarginFromRule: boolean;
+  /** Order-level discounts and partial refunds on sale orders, not allocated to lines. */
+  orderDiscounts: number;
+  discountedOrders: number;
+  partialRefunds: number;
+  refundedOrders: number;
+  /** Sale lines carrying a cost recorded with the order (historical cost). */
+  linesWithOrderCost: number;
 };
 
 export type ProductIntelligence = {
@@ -66,6 +88,9 @@ export type ProductIntelligence = {
   rows: ProductRow[];
   summary: IntelligenceSummary;
   quality: DataQuality;
+  /** The metric contract applied to the store (PI-01); unavailable figures say why. */
+  economics: StoreEconomics;
+  sources: SourceStatus[];
   computedAt: Date;
 };
 
@@ -141,7 +166,8 @@ type FactsRow = {
   price: number | null;
   pricedVariants: number;
   costedVariants: number;
-  averageCost: number | null;
+  minCost: number | null;
+  maxCost: number | null;
   sheetCost: number | null;
   sheetRawCost: number | null;
   previousSheetCost: number | null;
@@ -188,7 +214,8 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
       maxPrice: number | null;
       pricedVariants: number;
       costedVariants: number;
-      averageCost: number | null;
+      minCost: number | null;
+      maxCost: number | null;
     }[]
   >`
     SELECT pv."productId",
@@ -196,7 +223,8 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
            max(pv.price) FILTER (WHERE pv.price > 0)::float8 AS "maxPrice",
            count(*) FILTER (WHERE pv.price > 0)::int AS "pricedVariants",
            count(*) FILTER (WHERE pv.price > 0 AND pv."costPrice" > 0)::int AS "costedVariants",
-           avg(pv."costPrice") FILTER (WHERE pv."costPrice" > 0)::float8 AS "averageCost"
+           min(pv."costPrice") FILTER (WHERE pv.price > 0 AND pv."costPrice" > 0)::float8 AS "minCost",
+           max(pv."costPrice") FILTER (WHERE pv.price > 0 AND pv."costPrice" > 0)::float8 AS "maxCost"
     FROM product_variants pv
     WHERE pv."productId" = ANY(${ids}::text[])
     GROUP BY pv."productId"
@@ -278,7 +306,8 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
       price: v?.price ?? null,
       pricedVariants: v?.pricedVariants ?? 0,
       costedVariants: v?.costedVariants ?? 0,
-      averageCost: v?.averageCost ?? null,
+      minCost: v?.minCost ?? null,
+      maxCost: v?.maxCost ?? null,
       // One cost only when the lines agree; a spread is no single cost.
       sheetCost: sheet && sheet.low != null && sheet.low === sheet.high ? sheet.low : null,
       sheetRawCost: sheet && sheet.low != null && sheet.low === sheet.high ? sheet.raw : null,
@@ -304,15 +333,70 @@ const num = (value: unknown): number => {
 };
 const numOrNull = (value: unknown): number | null =>
   value == null || !Number.isFinite(Number(value)) ? null : Number(value);
+const variantCosts = (fact: FactsRow) => ({
+  pricedVariants: num(fact.pricedVariants),
+  costedVariants: num(fact.costedVariants),
+  minCost: numOrNull(fact.minCost),
+  maxCost: numOrNull(fact.maxCost),
+});
+
+/**
+ * Order-level deductions on sale orders, one row per order: no line join, so
+ * nothing multiplies a discount by an order's line count. Discounts are
+ * BigCommerce's discount_amount (stored as discountTotal) plus
+ * coupon_discount, which the mapper does not store: coupons arrive only
+ * there (docs/48 §1, as purchase-reconciliation-query.ts reads them).
+ */
+async function readDeductions(storeId: string, start: Date, end: Date) {
+  const [row] = await prisma.$queryRaw<
+    {
+      orderDiscounts: number;
+      discountedOrders: number;
+      partialRefunds: number;
+      refundedOrders: number;
+    }[]
+  >`
+    WITH d AS (
+      -- A value that is not a plain number is left out rather than failing the load.
+      SELECT o."discountTotal" + CASE
+               WHEN o.metadata->'bcRaw'->>'coupon_discount' ~ '^-?[0-9]+(\.[0-9]+)?$'
+               THEN (o.metadata->'bcRaw'->>'coupon_discount')::numeric
+               ELSE 0
+             END AS discount,
+             o."refundedTotal" AS refunded
+      FROM orders o
+      WHERE o."storeId" = ${storeId} AND o."orderDate" >= ${start} AND o."orderDate" < ${end}
+        AND o."deletedAt" IS NULL AND ${SALE} AND COALESCE(o."sourceSystem", '') <> 'seed'
+    )
+    SELECT COALESCE(sum(discount), 0)::float8 AS "orderDiscounts",
+           count(*) FILTER (WHERE discount > 0)::int AS "discountedOrders",
+           COALESCE(sum(refunded), 0)::float8 AS "partialRefunds",
+           count(*) FILTER (WHERE refunded > 0)::int AS "refundedOrders"
+    FROM d
+  `;
+  return {
+    orderDiscounts: num(row?.orderDiscounts),
+    discountedOrders: num(row?.discountedOrders),
+    partialRefunds: num(row?.partialRefunds),
+    refundedOrders: num(row?.refundedOrders),
+  };
+}
 
 async function readQuality(storeId: string, start: Date, end: Date) {
   const [counts] = await prisma.$queryRaw<
-    { orders: number; ordersWithLines: number; lines: number; linesWithProduct: number }[]
+    {
+      orders: number;
+      ordersWithLines: number;
+      lines: number;
+      linesWithProduct: number;
+      linesWithOrderCost: number;
+    }[]
   >`
     SELECT count(DISTINCT o.id)::int AS orders,
            count(DISTINCT i."orderId")::int AS "ordersWithLines",
            count(i.id)::int AS lines,
-           count(i."productId")::int AS "linesWithProduct"
+           count(i."productId")::int AS "linesWithProduct",
+           count(i.id) FILTER (WHERE i."unitCost" > 0)::int AS "linesWithOrderCost"
     FROM orders o
     LEFT JOIN order_items i ON i."orderId" = o.id
     WHERE o."storeId" = ${storeId} AND o."orderDate" >= ${start} AND o."orderDate" < ${end}
@@ -332,6 +416,7 @@ async function readQuality(storeId: string, start: Date, end: Date) {
     ordersWithLines: num(counts?.ordersWithLines),
     lines: num(counts?.lines),
     linesWithProduct: num(counts?.linesWithProduct),
+    linesWithOrderCost: num(counts?.linesWithOrderCost),
     lastOrderSyncAt: lastSync?.completedAt ?? lastSync?.startedAt ?? null,
   };
 }
@@ -356,8 +441,21 @@ export async function loadProductIntelligence(
     storeId,
     sales.map((row) => row.productId),
   );
-  const quality = await readQuality(storeId, start, end);
+  const quality = {
+    ...(await readQuality(storeId, start, end)),
+    ...(await readDeductions(storeId, start, end)),
+  };
   const prior = await readQuality(storeId, priorStart, start);
+  // GA4 rows written before the store's first GA4 sync are seed (seed-markers.ts).
+  const provenance = await getSourceProvenance().catch(() => unknownSourceProvenance());
+  const firstGa4Sync = provenance.firstGa4SyncByStore.get(storeId);
+  const ga4 = firstGa4Sync
+    ? await prisma.websiteMetric.findFirst({
+        where: { storeId, createdAt: { gte: firstGa4Sync } },
+        orderBy: { date: "desc" },
+        select: { date: true },
+      })
+    : null;
   const rule = await getTargetMargin();
   const targetMargin = rule ?? DEFAULT_TARGET_MARGIN;
 
@@ -380,11 +478,10 @@ export async function loadProductIntelligence(
       imageCount: num(fact.imageCount),
       descriptionLength: num(fact.descriptionLength),
       price: numOrNull(fact.price),
-      // The store's cost only when every priced variant carries one.
-      storeCost:
-        num(fact.pricedVariants) > 0 && num(fact.costedVariants) === num(fact.pricedVariants)
-          ? numOrNull(fact.averageCost)
-          : null,
+      // The store's cost only when every priced variant carries one and
+      // they agree: an average of a unit's and a case's cost is no cost.
+      storeCost: storeCostOf(variantCosts(fact)),
+      storeCostsDisagree: variantCostsDisagree(variantCosts(fact)),
       sheetCost: numOrNull(fact.sheetCost),
       sheetRawCost: numOrNull(fact.sheetRawCost),
       previousSheetCost: numOrNull(fact.previousSheetCost),
@@ -416,12 +513,35 @@ export async function loadProductIntelligence(
     (a, b) =>
       b.revenue - a.revenue || b.priorRevenue - a.priorRevenue || a.name.localeCompare(b.name),
   );
+  const summary = summarize(rows);
+  const economics = storeEconomics({
+    grossSales: summary.revenue,
+    costedSales: summary.costedRevenue,
+    costedCogs: summary.grossProfit == null ? 0 : summary.costedRevenue - summary.grossProfit,
+    anyDraftCost: rows.some((row) => row.costFromDraft && row.revenue > 0),
+    orderSync: orderSyncStateOf(quality.lastOrderSyncAt, now),
+    orderDiscounts: quality.orderDiscounts,
+    discountedOrders: quality.discountedOrders,
+    partialRefunds: quality.partialRefunds,
+    refundedOrders: quality.refundedOrders,
+    lines: quality.lines,
+    linesWithOrderCost: quality.linesWithOrderCost,
+  });
+  const sources = sourceStatuses({
+    now,
+    lastOrderSyncAt: quality.lastOrderSyncAt,
+    costCoverage: summary.costCoverage.store + summary.costCoverage.supplier_sheet,
+    orderCostLineShare: quality.lines > 0 ? quality.linesWithOrderCost / quality.lines : 0,
+    ga4LastDate: ga4?.date ?? null,
+  });
   return {
     storeId,
     storeName: store?.name ?? "Store",
     period: period.key,
     rows,
-    summary: summarize(rows),
+    summary,
+    economics,
+    sources,
     quality: {
       periodStart: start,
       periodEnd: end,

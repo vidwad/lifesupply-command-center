@@ -38,8 +38,14 @@ export type ProductFacts = {
   descriptionLength: number;
   /** The store's current regular price (lowest variant); null when none. */
   price: number | null;
-  /** The store's own cost, when every variant with a price has one. */
+  /** The store's own cost, when every variant with a price has one and they agree. */
   storeCost: number | null;
+  /**
+   * Every priced variant has a store cost but they differ (a unit and a case,
+   * say). The product then has no one unit cost, and a supplier sheet line,
+   * which may be one pack size's, is not used in its place.
+   */
+  storeCostsDisagree: boolean;
   /**
    * The supplier sheet's cost for it, heavy-item fee included: from an
    * approved update in preference to a draft, and only when every usable
@@ -136,7 +142,7 @@ export const CLASSIFICATIONS = {
   cost_unknown: {
     label: "Cost unknown",
     action: "Find its cost before judging its margin",
-    rule: "Sold this period with neither a store cost nor a supplier sheet cost.",
+    rule: "Sold this period with neither a store cost nor a supplier sheet cost, or with store variants at different costs (a unit and a case, say), which have no one unit cost.",
   },
 } as const;
 export type Classification = keyof typeof CLASSIFICATIONS;
@@ -217,10 +223,51 @@ const PRIORITY: Classification[] = [
   "lapsed",
 ];
 
-export function unitCostOf(facts: Pick<ProductFacts, "storeCost" | "sheetCost">): {
+/** Every priced variant costed in the store, at more than one cost. */
+export function variantCostsDisagree(variants: {
+  pricedVariants: number;
+  costedVariants: number;
+  minCost: number | null;
+  maxCost: number | null;
+}): boolean {
+  return (
+    variants.pricedVariants > 0 &&
+    variants.costedVariants === variants.pricedVariants &&
+    variants.minCost != null &&
+    variants.maxCost != null &&
+    variants.minCost !== variants.maxCost
+  );
+}
+
+/**
+ * The store's own cost for a product: only when every priced variant carries
+ * one and they agree (PI-01, December 30, 2026). Variants at different costs
+ * (a single unit and a case, say) have no one unit cost, and an average of
+ * them multiplied by the units sold is not a cost of goods; such a product's
+ * store cost is unknown.
+ */
+export function storeCostOf(variants: {
+  pricedVariants: number;
+  costedVariants: number;
+  minCost: number | null;
+  maxCost: number | null;
+}): number | null {
+  if (variants.pricedVariants <= 0 || variants.costedVariants !== variants.pricedVariants) {
+    return null;
+  }
+  if (variants.minCost == null || variants.maxCost == null || variants.minCost <= 0) return null;
+  return variants.minCost === variants.maxCost ? variants.minCost : null;
+}
+
+export function unitCostOf(
+  facts: Pick<ProductFacts, "storeCost" | "sheetCost"> & { storeCostsDisagree?: boolean },
+): {
   unitCost: number | null;
   costSource: CostSource;
 } {
+  // Variants at different store costs: no one unit cost, and no sheet line
+  // standing in for all of them.
+  if (facts.storeCostsDisagree) return { unitCost: null, costSource: "unknown" };
   if (facts.storeCost != null && facts.storeCost > 0) {
     return { unitCost: facts.storeCost, costSource: "store" };
   }
