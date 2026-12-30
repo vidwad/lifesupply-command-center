@@ -5,7 +5,7 @@ import { prisma } from "@/server/db/client";
 import { PERMISSIONS } from "@/lib/permissions";
 import { csvResponse, toCsv } from "@/server/services/exports/csv";
 import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
-import { requirePermission } from "@/server/permissions";
+import { requirePermission, userHasPermission } from "@/server/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +13,9 @@ const VALID_ORDER_STATUSES = new Set<string>(Object.values(OrderStatus));
 
 export async function GET(req: Request) {
   const actor = await requirePermission(PERMISSIONS.ORDERS_EXPORT);
+  // Margin is a pricing figure: the column is included only for pricing.view
+  // (owner decision, 2026-12-29).
+  const maySeeCost = userHasPermission(actor, PERMISSIONS.PRICING_VIEW);
   const { searchParams } = new URL(req.url);
   const statusParam = searchParams.get("status");
   const status =
@@ -67,11 +70,16 @@ export async function GET(req: Request) {
       { key: "taxTotal", label: "Tax", get: (o) => o.taxTotal.toString() },
       { key: "grandTotal", label: "Grand Total", get: (o) => o.grandTotal.toString() },
       { key: "currency", label: "Currency", get: (o) => o.currency },
-      {
-        key: "estimatedGrossMargin",
-        label: "Est Margin",
-        get: (o) => (o.estimatedGrossMargin ? o.estimatedGrossMargin.toString() : ""),
-      },
+      ...(maySeeCost
+        ? [
+            {
+              key: "estimatedGrossMargin",
+              label: "Est Margin",
+              get: (o: (typeof orders)[number]) =>
+                o.estimatedGrossMargin ? o.estimatedGrossMargin.toString() : "",
+            },
+          ]
+        : []),
     ],
     rows: orders,
   });
@@ -80,7 +88,7 @@ export async function GET(req: Request) {
     actorUserId: actor.id,
     action: "export.orders.csv",
     entityType: "order",
-    afterData: { rows: orders.length, status, exceptionsOnly },
+    afterData: { rows: orders.length, status, exceptionsOnly, includesMargin: maySeeCost },
   });
 
   return csvResponse(`orders-${new Date().toISOString().slice(0, 10)}.csv`, csv);

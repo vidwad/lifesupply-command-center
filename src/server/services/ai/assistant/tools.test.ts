@@ -13,7 +13,30 @@ vi.mock("@/server/services/exceptions", () => ({ listExceptions: async () => [] 
 vi.mock("@/server/services/orders", () => ({
   listOrders: async () => [],
   countOrders: async () => 0,
-  getOrderById: async () => null,
+  getOrderById: async (id: string) =>
+    id === "o-test"
+      ? {
+          id: "o-test",
+          orderNumber: "1001",
+          grandTotal: 120,
+          estimatedGrossProfit: 30,
+          estimatedGrossMargin: 0.25,
+          metadata: { bcRaw: { id: 1001 } },
+          items: [
+            {
+              id: "i1",
+              productName: "Cane",
+              unitPrice: 60,
+              unitCost: 40,
+              estimatedGrossProfit: 20,
+              estimatedGrossMargin: 0.33,
+              supplierCost: 38,
+              metadata: { bcRaw: { cost_price_inc_tax: "40.0000" } },
+              supplierProduct: { id: "sp1", supplierSku: "S-1", cost: 38 },
+            },
+          ],
+        }
+      : null,
 }));
 vi.mock("@/server/services/pricing", () => ({ listPricingCompetitors: async () => [] }));
 vi.mock("@/server/services/data-quality/scorecard", () => ({
@@ -92,8 +115,11 @@ describe("every tool is gated and unique", () => {
       PERMISSIONS.AI_USE_FINANCIAL_CONTEXT,
       PERMISSIONS.AI_USE_CUSTOMER_CONTEXT,
       PERMISSIONS.AI_USE_INVESTOR_CONTEXT,
+      PERMISSIONS.PRICING_VIEW,
     ];
     expect(canQueryDatabase(owner.slice(0, 3))).toBe(false);
+    // Without pricing.view the database, which holds every cost, is closed (2026-12-29).
+    expect(canQueryDatabase(owner.slice(0, 4))).toBe(false);
     expect(canQueryDatabase(owner)).toBe(true);
     expect(toolsForPermissions(owner).map((t) => t.name)).toContain("database_query");
     const analyst = [PERMISSIONS.AI_USE, PERMISSIONS.ORDERS_VIEW];
@@ -361,6 +387,54 @@ describe("top_products and pricing.view (2026-12-29)", () => {
       { userId: "u", permissions: [PERMISSIONS.PRODUCTS_VIEW, PERMISSIONS.PRICING_VIEW], now },
     )) as { products: Record<string, unknown>[]; costHidden?: string };
     expect(result.products[0]).toMatchObject({ grossProfit: 90, grossMarginPct: 30 });
+    expect(result.costHidden).toBeUndefined();
+  });
+});
+
+describe("search_orders and pricing.view (2026-12-29)", () => {
+  const tool = ASSISTANT_TOOLS.find((t) => t.name === "search_orders")!;
+  const now = new Date("2026-12-29T05:00:00Z");
+
+  it("says cost is left out without pricing.view, and not with it", async () => {
+    const without = (await tool.run(
+      {},
+      { userId: "u", permissions: [PERMISSIONS.ORDERS_VIEW], now },
+    )) as {
+      costHidden?: string;
+    };
+    expect(without.costHidden).toMatch(/pricing\.view/);
+    const withPricing = (await tool.run(
+      {},
+      { userId: "u", permissions: [PERMISSIONS.ORDERS_VIEW, PERMISSIONS.PRICING_VIEW], now },
+    )) as { costHidden?: string };
+    expect(withPricing.costHidden).toBeUndefined();
+  });
+});
+
+describe("order_detail and pricing.view (2026-12-29)", () => {
+  const tool = ASSISTANT_TOOLS.find((t) => t.name === "order_detail")!;
+  const now = new Date("2026-12-29T05:00:00Z");
+
+  it("returns no cost anywhere, raw store payloads included, without pricing.view", async () => {
+    const result = await tool.run(
+      { id: "o-test" },
+      { userId: "u", permissions: [PERMISSIONS.ORDERS_VIEW], now },
+    );
+    const text = JSON.stringify(result);
+    expect(text).not.toMatch(/cost_price/);
+    expect(text).not.toMatch(
+      /"(unitCost|supplierCost|cost|estimatedGrossProfit|estimatedGrossMargin)":\s*"?\d/,
+    );
+    expect(text).toContain('"unitPrice":60');
+    expect((result as { costHidden?: string }).costHidden).toMatch(/pricing\.view/);
+  });
+
+  it("returns the order as it is with pricing.view", async () => {
+    const result = (await tool.run(
+      { id: "o-test" },
+      { userId: "u", permissions: [PERMISSIONS.ORDERS_VIEW, PERMISSIONS.PRICING_VIEW], now },
+    )) as { items: { unitCost: number }[]; costHidden?: string };
+    expect(result.items[0]!.unitCost).toBe(40);
     expect(result.costHidden).toBeUndefined();
   });
 });

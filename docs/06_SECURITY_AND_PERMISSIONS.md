@@ -466,3 +466,22 @@ Supplier automation must:
 
 This matrix is a starting point and should be implemented through granular permissions.
 
+## Cost and margin visibility (December 29, 2026)
+
+Product and order cost, margin and gross profit are pricing figures and are shown only to holders of
+`pricing.view` (owner decision). That covers the product page, the products list and its CSV export,
+the supplier page's mapping costs, the dashboard's low-margin board, the order pages and the orders
+CSV export, and Product Studio's project page and PDF. On the AI side it covers the assistant's
+`top_products`, `search_orders` and `order_detail` tools (the last also drops the store's raw line
+payloads, which carry cost), the AI dashboard snapshots, the agents' `low_margin_products` tool
+(skipped without the permission), the SQL tools and `bigcommerce_read` (both now need
+`pricing.view`), and the shared dashboard briefing, which carries no per-product margins.
+`cost-visibility.test.ts`, `ai-filters.test.ts`, `orders/cost-redaction.test.ts` and the assistant
+tool tests hold each of them. Company-level financial figures keep their own
+`ai.use_financial_context` and finance permissions.
+
+Still open, for the owner: AI output already written is readable beyond its author. Agent runs and
+the AI Analyst's recent outputs are listed to every `ai.use` holder and Output review to
+`ai.view_logs`, so a run or answer produced for a `pricing.view` holder can show margins to someone
+without it, and briefings generated before this change may still name low-margin products until the
+next is generated. The supplier page's 90-day spend is a sum of line costs and is not gated.

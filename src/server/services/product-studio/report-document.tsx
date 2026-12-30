@@ -130,7 +130,15 @@ function Footer({ generatedAt }: { generatedAt: Date }) {
   );
 }
 
-function ProjectPage({ project, generatedAt }: { project: ProjectReport; generatedAt: Date }) {
+function ProjectPage({
+  project,
+  generatedAt,
+  showCost,
+}: {
+  project: ProjectReport;
+  generatedAt: Date;
+  showCost: boolean;
+}) {
   const { market } = project;
   return (
     <Page size="LETTER" style={styles.page} wrap>
@@ -207,22 +215,26 @@ function ProjectPage({ project, generatedAt }: { project: ProjectReport; generat
                 <Text style={styles.k}>Listed price</Text>
                 <Text style={styles.v}>{money(market.store.price, market.store.currency)}</Text>
               </View>
-              <View style={styles.kv}>
-                <Text style={styles.k}>Cost</Text>
-                <Text style={styles.v}>
-                  {market.store.cost != null
-                    ? money(market.store.cost, market.store.currency)
-                    : "not known"}
-                </Text>
-              </View>
-              <View style={styles.kv}>
-                <Text style={styles.k}>Margin</Text>
-                <Text style={styles.v}>
-                  {market.store.margin != null
-                    ? `${Math.round(market.store.margin * 1000) / 10}%`
-                    : "—"}
-                </Text>
-              </View>
+              {showCost ? (
+                <>
+                  <View style={styles.kv}>
+                    <Text style={styles.k}>Cost</Text>
+                    <Text style={styles.v}>
+                      {market.store.cost != null
+                        ? money(market.store.cost, market.store.currency)
+                        : "not known"}
+                    </Text>
+                  </View>
+                  <View style={styles.kv}>
+                    <Text style={styles.k}>Margin</Text>
+                    <Text style={styles.v}>
+                      {market.store.margin != null
+                        ? `${Math.round(market.store.margin * 1000) / 10}%`
+                        : "—"}
+                    </Text>
+                  </View>
+                </>
+              ) : null}
               <Text style={styles.small}>{describeStorePrice(market.store)}</Text>
             </View>
           ) : project.product ? (
@@ -407,7 +419,17 @@ function ProjectPage({ project, generatedAt }: { project: ProjectReport; generat
   );
 }
 
-export function ProductStudioReportDocument({ report }: { report: ProductStudioReport }) {
+/**
+ * `showCost` adds the store's cost and margin, pricing figures shown only to
+ * pricing.view (owner decision, 2026-12-29); it is off unless the caller passes it.
+ */
+export function ProductStudioReportDocument({
+  report,
+  showCost = false,
+}: {
+  report: ProductStudioReport;
+  showCost?: boolean;
+}) {
   const counts = report.projects.reduce(
     (acc, project) => ({
       approved: acc.approved + (project.status === "approved" ? 1 : 0),
@@ -449,7 +471,12 @@ export function ProductStudioReportDocument({ report }: { report: ProductStudioR
         <Footer generatedAt={report.generatedAt} />
       </Page>
       {report.projects.map((project) => (
-        <ProjectPage key={project.id} project={project} generatedAt={report.generatedAt} />
+        <ProjectPage
+          key={project.id}
+          project={project}
+          generatedAt={report.generatedAt}
+          showCost={showCost}
+        />
       ))}
     </Document>
   );

@@ -107,10 +107,14 @@ stock level, the stores being fulfilled by suppliers, so stock is not used.
   leaves out cost and margin and says so); `cost-visibility.test.ts` and the assistant tool tests
   hold each of them. The Sales card's margin is from each order line's recorded cost (BigCommerce's
   `cost_price_inc_tax` against an ex-tax subtotal), not the current cost the Product Intelligence
-  card uses, so the two can differ. Still showing cost or margin without `pricing.view`, pending
-  the owner: the dashboard's low-margin board and its AI snapshots (`dashboard.view`), order-line
-  cost and gross profit on orders (`orders.view`), and Product Studio's cost and margin and its PDF
-  (`products.update` with `ai.use`).
+  card uses, so the two can differ. The owner then extended the rule to the rest of the app: the
+  dashboard's low-margin board, the AI dashboard snapshots (assistant, analyst, agents) and the
+  shared AI briefing, which no longer lists per-product margins at all because every
+  `dashboard.view` reader sees it; order-line unit cost and margin, the order's estimated gross
+  profit and margin, the orders list's Margin column, the orders CSV export's margin column and the
+  assistant's order tools; and Product Studio's store cost and margin on the project page and in its
+  PDF. Company-level figures (period gross profit and margin, sales overview) stay with the financial
+  permissions they already need.
 
 The market, margin and cost views and classifications are shown only with `pricing.view`.
 

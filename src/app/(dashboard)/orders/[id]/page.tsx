@@ -46,6 +46,9 @@ export default async function OrderDetailPage({ params }: Props) {
   const removed = order.deletedAt;
   const canUpdate = userHasPermission(user, PERMISSIONS.ORDERS_UPDATE);
   const canResolveException = userHasPermission(user, PERMISSIONS.ORDERS_MANAGE_EXCEPTIONS);
+  // Cost, margin and gross profit are pricing figures: shown only to
+  // pricing.view (owner decision, 2026-12-29).
+  const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
   const exceptionOpen =
     order.exceptionStatus === "flagged" || order.exceptionStatus === "in_review";
 
@@ -187,8 +190,12 @@ export default async function OrderDetailPage({ params }: Props) {
                     <TH>Product</TH>
                     <TH align="right">Qty</TH>
                     <TH align="right">Unit price</TH>
-                    <TH align="right">Unit cost</TH>
-                    <TH align="right">Margin</TH>
+                    {maySeeCost ? (
+                      <>
+                        <TH align="right">Unit cost</TH>
+                        <TH align="right">Margin</TH>
+                      </>
+                    ) : null}
                     <TH>Supplier</TH>
                     <TH align="right">Line total</TH>
                   </tr>
@@ -206,14 +213,20 @@ export default async function OrderDetailPage({ params }: Props) {
                       <TD align="right" className="tabular-nums">
                         {formatCurrency(it.unitPrice, order.currency)}
                       </TD>
-                      <TD align="right" className="tabular-nums text-muted-foreground">
-                        {it.unitCost != null ? formatCurrency(it.unitCost, order.currency) : "—"}
-                      </TD>
-                      <TD align="right" className="tabular-nums">
-                        {it.estimatedGrossMargin != null
-                          ? formatPercent(it.estimatedGrossMargin, 1)
-                          : "—"}
-                      </TD>
+                      {maySeeCost ? (
+                        <>
+                          <TD align="right" className="tabular-nums text-muted-foreground">
+                            {it.unitCost != null
+                              ? formatCurrency(it.unitCost, order.currency)
+                              : "—"}
+                          </TD>
+                          <TD align="right" className="tabular-nums">
+                            {it.estimatedGrossMargin != null
+                              ? formatPercent(it.estimatedGrossMargin, 1)
+                              : "—"}
+                          </TD>
+                        </>
+                      ) : null}
                       <TD className="text-muted-foreground">
                         {it.supplier ? (
                           <span>
@@ -311,22 +324,26 @@ export default async function OrderDetailPage({ params }: Props) {
                   />
                 )}
                 <Total label="Payment method" value={order.paymentMethod ?? "—"} />
-                <Total
-                  label="Estimated GP"
-                  value={
-                    order.estimatedGrossProfit != null
-                      ? formatCurrency(order.estimatedGrossProfit, order.currency)
-                      : "—"
-                  }
-                />
-                <Total
-                  label="Estimated GM"
-                  value={
-                    order.estimatedGrossMargin != null
-                      ? formatPercent(order.estimatedGrossMargin, 1)
-                      : "—"
-                  }
-                />
+                {maySeeCost ? (
+                  <>
+                    <Total
+                      label="Estimated GP"
+                      value={
+                        order.estimatedGrossProfit != null
+                          ? formatCurrency(order.estimatedGrossProfit, order.currency)
+                          : "—"
+                      }
+                    />
+                    <Total
+                      label="Estimated GM"
+                      value={
+                        order.estimatedGrossMargin != null
+                          ? formatPercent(order.estimatedGrossMargin, 1)
+                          : "—"
+                      }
+                    />
+                  </>
+                ) : null}
               </dl>
             </CardContent>
           </Card>

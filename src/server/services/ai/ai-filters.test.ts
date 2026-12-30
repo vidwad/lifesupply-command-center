@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { filterDashboardForAi, redactReactivationForAi } from "./index";
+import { filterDashboardForAi, redactReactivationForAi, withoutProductMargins } from "./index";
 
 // Minimal stand-in for the real DashboardData. We only need fields the
 // filter touches; everything else is filled with safe defaults so the cast
@@ -56,11 +56,12 @@ function makeDashboard() {
 }
 
 describe("filterDashboardForAi", () => {
-  it("does not redact when user holds both ai context permissions", () => {
+  it("does not redact when user holds both ai context permissions and pricing.view", () => {
     const data = makeDashboard();
     const result = filterDashboardForAi(data, [
       "ai.use_financial_context",
       "ai.use_customer_context",
+      "pricing.view",
     ]);
     expect(result.redactedSections).toEqual([]);
     expect(result.data.revenue.current).toBe(1000);
@@ -114,6 +115,26 @@ describe("filterDashboardForAi", () => {
     expect(result.redactedSections).toHaveLength(2);
     expect(result.data.revenue.current).toBe(0);
     expect(result.data.topProducts.length).toBe(0);
+  });
+
+  it("leaves out per-product margins without pricing.view (2026-12-29)", () => {
+    const data = makeDashboard();
+    const result = filterDashboardForAi(data, [
+      "ai.use_financial_context",
+      "ai.use_customer_context",
+    ]);
+    expect(result.data.lowMarginProducts).toEqual([]);
+    expect(result.redactedSections).toEqual(["product margins"]);
+    // Top products carry no margin and stay.
+    expect(result.data.topProducts.length).toBe(1);
+  });
+
+  it("the shared briefing's data carries no per-product margins", () => {
+    const data = makeDashboard();
+    const stripped = withoutProductMargins(data);
+    expect(stripped.lowMarginProducts).toEqual([]);
+    expect(stripped.topProducts.length).toBe(1);
+    expect(data.lowMarginProducts.length).toBe(1);
   });
 
   it("does not mutate the input dashboard object", () => {

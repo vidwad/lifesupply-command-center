@@ -50,6 +50,9 @@ export default async function DashboardPage() {
   const user = await requirePermission(PERMISSIONS.DASHBOARD_VIEW);
   const data = await getDashboardData();
   const canRegenerateBriefing = userHasPermission(user, PERMISSIONS.AI_USE);
+  // Per-product margins are pricing figures: the low-margin board is shown
+  // only to pricing.view (owner decision, 2026-12-29).
+  const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
 
   const sales = data.storeSales;
   const windowCaption = `vs. prior ${sales.windowDays} days`;
@@ -239,20 +242,28 @@ export default async function DashboardPage() {
         </section>
 
         {/* Row 4: products and campaigns */}
-        <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <section
+          className={
+            maySeeCost
+              ? "grid grid-cols-1 gap-4 lg:grid-cols-3"
+              : "grid grid-cols-1 gap-4 lg:grid-cols-2"
+          }
+        >
           <ProductLeaderboard
             title="Top products"
             description="By revenue, last 90 days"
             products={data.topProducts}
             secondaryMetric="quantity"
           />
-          <ProductLeaderboard
-            title="Low-margin products"
-            description="Margin below 35%, last 90 days"
-            icon={AlertTriangle}
-            products={data.lowMarginProducts}
-            secondaryMetric="margin"
-          />
+          {maySeeCost ? (
+            <ProductLeaderboard
+              title="Low-margin products"
+              description="Margin below 35%, last 90 days"
+              icon={AlertTriangle}
+              products={data.lowMarginProducts}
+              secondaryMetric="margin"
+            />
+          ) : null}
           <CampaignSummary campaigns={data.campaigns} />
         </section>
 

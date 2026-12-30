@@ -105,4 +105,59 @@ describe("cost visibility", () => {
     everyOccurrenceGated(route, 'label: "Min Cost"', "maySeeCost");
     expect(route).toContain("c > 0");
   });
+
+  it("dashboard: the low-margin board needs pricing.view, and the shared briefing has none", () => {
+    const page = read("src/app/(dashboard)/dashboard/page.tsx");
+    expect(page).toContain("const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW)");
+    everyOccurrenceGated(page, 'title="Low-margin products"', "maySeeCost");
+    everyOccurrenceGated(page, "data.lowMarginProducts", "maySeeCost");
+    const ai = read("src/server/services/ai/index.ts");
+    const briefing = ai.slice(ai.indexOf("export async function generateDashboardBriefing"));
+    expect(briefing.slice(0, briefing.indexOf("aiCall("))).toContain("withoutProductMargins(data)");
+    expect(ai).toContain('const canPricing = perms.has("pricing.view")');
+  });
+
+  it("orders: unit cost, margin and gross profit need pricing.view", () => {
+    const detail = read("src/app/(dashboard)/orders/[id]/page.tsx");
+    expect(detail).toContain(
+      "const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW)",
+    );
+    everyOccurrenceGated(detail, '<TH align="right">Unit cost</TH>', "maySeeCost");
+    everyOccurrenceGated(detail, '<TH align="right">Margin</TH>', "maySeeCost");
+    everyOccurrenceGated(detail, "formatCurrency(it.unitCost", "maySeeCost");
+    everyOccurrenceGated(detail, "formatPercent(it.estimatedGrossMargin", "maySeeCost");
+    everyOccurrenceGated(detail, 'label="Estimated GP"', "maySeeCost");
+    everyOccurrenceGated(detail, 'label="Estimated GM"', "maySeeCost");
+
+    const list = read("src/app/(dashboard)/orders/page.tsx");
+    expect(list).toContain("const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW)");
+    everyOccurrenceGated(list, '<TH align="right">Margin</TH>', "maySeeCost");
+    everyOccurrenceGated(list, "formatPercent(o.estimatedGrossMargin", "maySeeCost");
+
+    const exportRoute = read("src/app/api/exports/orders/route.ts");
+    expect(exportRoute).toContain(
+      "const maySeeCost = userHasPermission(actor, PERMISSIONS.PRICING_VIEW)",
+    );
+    everyOccurrenceGated(exportRoute, 'label: "Est Margin"', "maySeeCost");
+
+    const tools = read("src/server/services/ai/assistant/tools.ts");
+    expect(tools).toContain("orders: withoutOrderListCost(orders)");
+    expect(tools).toContain("...withoutOrderCost(order)");
+  });
+
+  it("Product Studio: the store's cost and margin need pricing.view, on the page and in the PDF", () => {
+    const page = read("src/app/(dashboard)/products/studio/[id]/page.tsx");
+    expect(page).toContain("const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW)");
+    everyOccurrenceGated(page, "storePrice.cost", "maySeeCost");
+    everyOccurrenceGated(page, "storePrice.margin", "maySeeCost");
+
+    const pdf = read("src/server/services/product-studio/report-document.tsx");
+    everyOccurrenceGated(pdf, "market.store.cost", "showCost");
+    everyOccurrenceGated(pdf, "market.store.margin", "showCost");
+    expect(pdf).toContain("showCost = false");
+
+    const route = read("src/app/api/product-studio/report/route.ts");
+    expect(route).toContain("const showCost = userHasPermission(actor, PERMISSIONS.PRICING_VIEW)");
+    expect(route).toContain("ProductStudioReportDocument({ report, showCost })");
+  });
 });
