@@ -13,6 +13,7 @@ import {
 } from "@/server/services/dashboard";
 
 import { aiCall } from "./call";
+import { LOW_MARGIN_BRIEFING_HEADING } from "@/server/services/ai/output-access";
 
 export { AiNotConfiguredError, AiProviderNotConfiguredError } from "./errors";
 
@@ -78,7 +79,7 @@ export function buildBriefingContext(
 
   if (data.lowMarginProducts.length > 0) {
     lines.push("");
-    lines.push("## Low-margin products (<35%, last 90d)");
+    lines.push(`${LOW_MARGIN_BRIEFING_HEADING} (<35%, last 90d)`);
     for (const p of data.lowMarginProducts.slice(0, 3)) {
       lines.push(`- ${p.name}: ${pct(p.marginPct)} margin on ${fmt(p.revenue)}`);
     }
@@ -183,6 +184,11 @@ export function filterDashboardForAi(
   } else if (!canPricing && next.lowMarginProducts.length > 0) {
     next = { ...next, lowMarginProducts: [] };
     redactedSections.push("product margins");
+  }
+  // A briefing generated before PR #397 may name low-margin products.
+  if (!canPricing && next.aiBriefing?.includesProductMargins) {
+    next = { ...next, aiBriefing: null };
+    redactedSections.push("earlier briefing");
   }
 
   return { data: next, redactedSections };
@@ -484,9 +490,15 @@ export async function getLatestOpportunityAnalysis(opportunityId: string) {
 
 // -----------------------------------------------------------------------------
 
-export async function listRecentAiOutputs(opts: { module?: string; limit?: number } = {}) {
+/** `userId` narrows the list to one author's output (output-access.ts). */
+export async function listRecentAiOutputs(
+  opts: { module?: string; limit?: number; userId?: string } = {},
+) {
   return prisma.aiOutput.findMany({
-    where: opts.module ? { module: opts.module } : undefined,
+    where: {
+      ...(opts.module ? { module: opts.module } : {}),
+      ...(opts.userId !== undefined ? { userId: opts.userId } : {}),
+    },
     orderBy: { createdAt: "desc" },
     take: opts.limit ?? 10,
     include: {

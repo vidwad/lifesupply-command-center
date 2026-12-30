@@ -71,6 +71,9 @@ describe("cost visibility", () => {
     expect(page).toContain("const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW)");
     everyOccurrenceGated(page, '<TH align="right">Cost</TH>', "maySeeCost");
     everyOccurrenceGated(page, "formatCurrency(sp.cost", "maySeeCost");
+    // The 90-day spend is a sum of line costs (2026-12-29).
+    everyOccurrenceGated(page, 'label="90-day spend"', "maySeeCost");
+    everyOccurrenceGated(page, "supplier.metrics.ninetyDaySpend", "maySeeCost");
   });
 
   it("the guard fails a cost in the else branch or outside any branch", () => {

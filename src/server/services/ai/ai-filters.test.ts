@@ -129,6 +129,37 @@ describe("filterDashboardForAi", () => {
     expect(result.data.topProducts.length).toBe(1);
   });
 
+  it("drops a briefing that carried product margins without pricing.view", () => {
+    const old = {
+      ...makeDashboard(),
+      aiBriefing: {
+        id: "b",
+        output: "Low margin: Cane 20%",
+        createdAt: "2026-12-29T12:00:00.000Z",
+        modelName: "m",
+        status: "generated",
+        includesProductMargins: true,
+      },
+    };
+    const without = filterDashboardForAi(old, [
+      "ai.use_financial_context",
+      "ai.use_customer_context",
+    ]);
+    expect(without.data.aiBriefing).toBeNull();
+    expect(without.redactedSections).toContain("earlier briefing");
+    const withPricing = filterDashboardForAi(old, [
+      "ai.use_financial_context",
+      "ai.use_customer_context",
+      "pricing.view",
+    ]);
+    expect(withPricing.data.aiBriefing?.id).toBe("b");
+    const clean = { ...old, aiBriefing: { ...old.aiBriefing, includesProductMargins: false } };
+    expect(
+      filterDashboardForAi(clean, ["ai.use_financial_context", "ai.use_customer_context"]).data
+        .aiBriefing?.id,
+    ).toBe("b");
+  });
+
   it("the shared briefing's data carries no per-product margins", () => {
     const data = makeDashboard();
     const stripped = withoutProductMargins(data);

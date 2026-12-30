@@ -9,6 +9,7 @@ import { formatDateTime } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { listAgents } from "@/server/services/ai/agents/registry";
 import { listAgentRuns } from "@/server/services/ai/agents/runner";
+import { agentRunReaderWhere } from "@/server/services/ai/output-access";
 import { requirePermission } from "@/server/permissions";
 
 import { AgentRunForm } from "./agent-run-form";
@@ -25,7 +26,8 @@ const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive" | "ou
 export default async function AgentsPage() {
   const user = await requirePermission(PERMISSIONS.AI_USE);
   const agents = listAgents();
-  const runs = await listAgentRuns(25);
+  // Another person's run is readable only with pricing.view (output-access.ts).
+  const runs = await listAgentRuns(25, agentRunReaderWhere(user));
 
   return (
     <div>

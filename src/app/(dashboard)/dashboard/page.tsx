@@ -30,6 +30,7 @@ import { formatCurrency, formatPercent } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getDashboardData } from "@/server/services/dashboard";
 import { requirePermission, userHasPermission } from "@/server/permissions";
+import { mayReadSharedBriefing } from "@/server/services/ai/output-access";
 
 export const metadata = { title: "Executive Summary" };
 // Always rebuild on request — the dashboard reads live operating counts.
@@ -53,6 +54,10 @@ export default async function DashboardPage() {
   // Per-product margins are pricing figures: the low-margin board is shown
   // only to pricing.view (owner decision, 2026-12-29).
   const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
+  // A briefing generated before PR #397 may name low-margin products; it is
+  // shown only to pricing.view holders (output-access.ts).
+  const briefing =
+    data.aiBriefing && mayReadSharedBriefing(user, data.aiBriefing) ? data.aiBriefing : null;
 
   const sales = data.storeSales;
   const windowCaption = `vs. prior ${sales.windowDays} days`;
@@ -231,11 +236,12 @@ export default async function DashboardPage() {
               in full: the page scrolls. With no briefing there is nothing
               long to hold back, and the empty card is left to size itself:
               pinned, its notice spilled past the card at narrow widths. */}
-          <div className={data.aiBriefing ? "lg:relative lg:min-h-[24rem]" : undefined}>
+          <div className={briefing ? "lg:relative lg:min-h-[24rem]" : undefined}>
             <AiBriefingPanel
-              briefing={data.aiBriefing}
+              briefing={briefing}
+              withheld={data.aiBriefing != null && briefing == null}
               canRegenerate={canRegenerateBriefing}
-              className={data.aiBriefing ? "lg:absolute lg:inset-0 lg:h-auto" : undefined}
+              className={briefing ? "lg:absolute lg:inset-0 lg:h-auto" : undefined}
             />
           </div>
           <ExceptionList exceptions={data.exceptions} />

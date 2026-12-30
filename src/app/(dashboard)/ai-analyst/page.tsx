@@ -8,6 +8,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { formatDateTime } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { listRecentAiOutputs } from "@/server/services/ai";
+import { aiOutputReaderWhere } from "@/server/services/ai/output-access";
 import { requirePermission } from "@/server/permissions";
 
 import { AnalystChat } from "./analyst-chat";
@@ -47,8 +48,9 @@ const MODULE_BADGE: Record<string, "secondary" | "outline" | "warning"> = {
 };
 
 export default async function AiAnalystPage() {
-  await requirePermission(PERMISSIONS.AI_USE);
-  const recent = await listRecentAiOutputs({ limit: 12 });
+  const user = await requirePermission(PERMISSIONS.AI_USE);
+  // Other people's output is listed only with pricing.view (output-access.ts).
+  const recent = await listRecentAiOutputs({ limit: 12, ...aiOutputReaderWhere(user) });
 
   return (
     <div>

@@ -11,6 +11,7 @@ import { findAcceptedTasks } from "@/server/services/ai/agents/accept";
 import { agentOutputSchema } from "@/server/services/ai/agents/output-schema";
 import { getAgent } from "@/server/services/ai/agents/registry";
 import { getAgentRun } from "@/server/services/ai/agents/runner";
+import { mayReadAiOutput } from "@/server/services/ai/output-access";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 
 import { AcceptRecommendationButton } from "./accept-button";
@@ -31,7 +32,8 @@ export default async function AgentRunDetailPage({ params }: Props) {
   const canCreateTasks = userHasPermission(user, PERMISSIONS.TASKS_CREATE);
   const { id } = await params;
   const run = await getAgentRun(id);
-  if (!run) notFound();
+  // Another person's run is readable only with pricing.view (output-access.ts).
+  if (!run || !mayReadAiOutput(user, run.triggeredById)) notFound();
 
   const agent = getAgent(run.agentKey);
   const acceptedIndices = new Set(

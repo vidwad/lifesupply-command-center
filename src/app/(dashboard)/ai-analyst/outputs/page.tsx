@@ -10,6 +10,7 @@ import { listAiOutputModules, listAiOutputsForReview } from "@/server/services/a
 import { requirePermission, userHasPermission } from "@/server/permissions";
 
 import { ReviewForm } from "./review-form";
+import { aiOutputReaderWhere } from "@/server/services/ai/output-access";
 
 export const metadata = { title: "AI output review" };
 export const dynamic = "force-dynamic";
@@ -38,6 +39,8 @@ export default async function AiOutputReviewPage({ searchParams }: { searchParam
     listAiOutputsForReview({
       module: params.module || undefined,
       status: status as never,
+      // Other people's output is listed only with pricing.view (output-access.ts).
+      ...aiOutputReaderWhere(user),
     }),
   ]);
 

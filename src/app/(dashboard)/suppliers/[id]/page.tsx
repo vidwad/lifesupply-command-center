@@ -198,7 +198,12 @@ export default async function SupplierDetailPage({ params }: Props) {
               <dl className="space-y-2 text-sm">
                 <Row label="Active orders" value={String(supplier.metrics.activeOrderCount)} />
                 <Row label="Completed (90d)" value={String(supplier.metrics.completedOrderCount)} />
-                <Row label="90-day spend" value={formatCurrency(supplier.metrics.ninetyDaySpend)} />
+                {maySeeCost ? (
+                  <Row
+                    label="90-day spend"
+                    value={formatCurrency(supplier.metrics.ninetyDaySpend)}
+                  />
+                ) : null}
                 <Row label="Mapped products" value={String(supplier.metrics.productMappingCount)} />
                 <Row
                   label="Preferred mappings"

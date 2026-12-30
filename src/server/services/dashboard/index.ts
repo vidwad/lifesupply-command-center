@@ -19,6 +19,7 @@ import { countOpenExceptions } from "@/server/services/orders/open-exceptions";
 import { LIVE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 
 import { loadStoreSales, type StoreSalesSummary } from "./store-sales";
+import { briefingIncludesProductMargins } from "@/server/services/ai/output-access";
 
 // -----------------------------------------------------------------------------
 // Type-safe shape returned to the page. Numbers are coerced to plain `number`
@@ -116,6 +117,7 @@ export type DashboardData = {
     createdAt: string;
     modelName: string;
     status: string;
+    includesProductMargins: boolean;
   } | null;
 
   campaigns: {
@@ -527,6 +529,9 @@ async function loadDashboardData(): Promise<DashboardData> {
         createdAt: briefing.createdAt.toISOString(),
         modelName: briefing.modelName,
         status: briefing.status,
+        // Read from its own prompt: a briefing from before PR #397 may name
+        // low-margin products, which need pricing.view (output-access.ts).
+        includesProductMargins: briefingIncludesProductMargins(briefing.prompt),
       }
     : null;
 
