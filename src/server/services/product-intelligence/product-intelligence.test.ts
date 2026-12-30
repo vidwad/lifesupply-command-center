@@ -1,0 +1,200 @@
+/**
+ * Product Intelligence, phase 1 (product owner, 2026-12-30).
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  classifyProduct,
+  coreThresholdOf,
+  parsePeriod,
+  summarize,
+  unitCostOf,
+  type ProductFacts,
+  type SalesFigures,
+} from "./classify";
+
+const facts = (over: Partial<ProductFacts> = {}): ProductFacts => ({
+  productId: "p",
+  name: "Nitrile gloves",
+  sku: "NGL-1",
+  categoryName: "Gloves",
+  removed: false,
+  imageCount: 4,
+  descriptionLength: 900,
+  price: 20,
+  storeCost: null,
+  sheetCost: 10,
+  sheetRawCost: 10,
+  previousSheetCost: null,
+  sheetApproved: true,
+  studioPublished: true,
+  ...over,
+});
+const sales = (over: Partial<SalesFigures> = {}): SalesFigures => ({
+  revenue: 1000,
+  units: 50,
+  priorRevenue: 1000,
+  priorUnits: 50,
+  yearRevenue: 4000,
+  yearUnits: 200,
+  customers: 30,
+  lastSoldAt: new Date(),
+  ...over,
+});
+const classify = (f = facts(), s = sales(), coreThreshold = 0) =>
+  classifyProduct({ facts: f, sales: s, coreThreshold, targetMargin: 0.3 });
+
+describe("cost", () => {
+  it("prefers the store's cost, then the supplier sheet, and is never zero when unknown", () => {
+    expect(unitCostOf({ storeCost: 8, sheetCost: 10 })).toEqual({
+      unitCost: 8,
+      costSource: "store",
+    });
+    expect(unitCostOf({ storeCost: null, sheetCost: 10 })).toEqual({
+      unitCost: 10,
+      costSource: "supplier_sheet",
+    });
+    expect(unitCostOf({ storeCost: 0, sheetCost: 0 })).toEqual({
+      unitCost: null,
+      costSource: "unknown",
+    });
+  });
+
+  it("an unknown cost gives no margin and no gross profit, and is classified as such", () => {
+    const row = classify(facts({ sheetCost: null }));
+    expect(row.margin).toBeNull();
+    expect(row.grossProfit).toBeNull();
+    expect(row.classifications).toContain("cost_unknown");
+  });
+
+  it("margin from a known cost: revenue less units at cost", () => {
+    const row = classify();
+    expect(row.grossProfit).toBe(500);
+    expect(row.margin).toBe(0.5);
+  });
+});
+
+describe("classifications", () => {
+  it("growth: up 20% with 5 units and margin at target", () => {
+    expect(
+      classify(facts(), sales({ revenue: 1300, priorRevenue: 1000 })).classifications,
+    ).toContain("growth");
+    expect(
+      classify(facts(), sales({ revenue: 1300, priorRevenue: 1000, units: 4 })).classifications,
+    ).not.toContain("growth");
+    // Below target margin: not a growth opportunity, a margin risk.
+    const thin = classify(
+      facts({ sheetCost: 18 }),
+      sales({ revenue: 1300, priorRevenue: 1000, units: 65 }),
+    );
+    expect(thin.classifications).not.toContain("growth");
+    expect(thin.classifications).toContain("margin_risk");
+  });
+
+  it("declining, emerging, lapsed and core", () => {
+    expect(
+      classify(facts(), sales({ revenue: 600, priorRevenue: 1000 })).classifications,
+    ).toContain("declining");
+    expect(
+      classify(facts(), sales({ revenue: 100, priorRevenue: 150, units: 5 })).classifications,
+    ).not.toContain("declining");
+    expect(
+      classify(facts(), sales({ priorRevenue: 0, priorUnits: 0, units: 3, revenue: 60 }))
+        .classifications,
+    ).toContain("emerging");
+    expect(classify(facts(), sales({ revenue: 0, units: 0 })).classifications).toEqual(["lapsed"]);
+    expect(classify(facts(), sales(), 900).classifications).toContain("core");
+    expect(
+      classify(facts(), sales({ revenue: 600, priorRevenue: 1000 }), 500).classifications,
+    ).not.toContain("core");
+  });
+
+  it("a heavy-item fee is not a cost rise: the rise compares cost before the fee", () => {
+    const row = classify(facts({ sheetCost: 12, sheetRawCost: 10, previousSheetCost: 10 }));
+    expect(row.costRise).toBe(0);
+    expect(row.classifications).not.toContain("margin_risk");
+    expect(row.unitCost).toBe(12);
+  });
+
+  it("a cost from a draft sheet is marked so", () => {
+    expect(classify(facts({ sheetApproved: false })).costFromDraft).toBe(true);
+    expect(classify(facts({ storeCost: 8, sheetApproved: false })).costFromDraft).toBe(false);
+  });
+
+  it("a supplier cost rise of 5% is a margin risk even at a good margin", () => {
+    expect(
+      classify(facts({ sheetCost: 10.5, sheetRawCost: 10.5, previousSheetCost: 10 }))
+        .classifications,
+    ).toContain("margin_risk");
+    expect(
+      classify(facts({ sheetCost: 10.4, sheetRawCost: 10.4, previousSheetCost: 10 }))
+        .classifications,
+    ).not.toContain("margin_risk");
+  });
+
+  it("listing gap: sold, thin listing, nothing from Studio", () => {
+    expect(classify(facts({ imageCount: 1, studioPublished: false })).classifications).toContain(
+      "listing_gap",
+    );
+    expect(classify(facts({ imageCount: 1, studioPublished: true })).classifications).not.toContain(
+      "listing_gap",
+    );
+    expect(
+      classify(facts({ descriptionLength: 120, studioPublished: false })).classifications,
+    ).toContain("listing_gap");
+  });
+
+  it("several at once, most pressing first, and its action", () => {
+    const row = classify(
+      facts({ sheetCost: 18, imageCount: 0, studioPublished: false }),
+      sales({ revenue: 500, priorRevenue: 1000, units: 25 }),
+    );
+    expect(row.classifications.slice(0, 3)).toEqual(["margin_risk", "declining", "listing_gap"]);
+    expect(row.action).toBe("Review the price or the supplier");
+  });
+});
+
+describe("summary", () => {
+  it("margin covers only revenue with a known cost, and says how much that is", () => {
+    const rows = [classify(), classify(facts({ productId: "q", sheetCost: null }))];
+    const summary = summarize(rows);
+    expect(summary.revenue).toBe(2000);
+    expect(summary.costedRevenue).toBe(1000);
+    expect(summary.margin).toBe(0.5);
+    expect(summary.costCoverage).toEqual({ store: 0, supplier_sheet: 0.5, unknown: 0.5 });
+    expect(summary.counts.cost_unknown).toBe(1);
+    expect(summary.needingAttention).toBe(1);
+  });
+
+  it("the core threshold is the top 10% of sellers' revenue", () => {
+    expect(coreThresholdOf([100, 90, 80, 70, 60, 50, 40, 30, 20, 10, 0])).toBe(100);
+    expect(coreThresholdOf(Array.from({ length: 20 }, (_, i) => 20 - i))).toBe(19);
+    expect(coreThresholdOf([])).toBe(0);
+  });
+
+  it("an unknown period falls back to 90 days", () => {
+    expect(parsePeriod("bogus").days).toBe(90);
+    expect(parsePeriod("365d").days).toBe(365);
+  });
+});
+
+describe("boundaries", () => {
+  it("reads only, counts sales through the shared sale rule, and calls no store or model", () => {
+    const source = readFileSync(join(__dirname, "index.ts"), "utf8");
+    expect(source).not.toMatch(/\.(create|update|upsert|delete|deleteMany|updateMany)\(/);
+    expect(source).not.toMatch(/integrations\/|getOpenAiClient|fetch\(/);
+    expect(source).toContain("NON_SALE_ORDER_STATUSES");
+    expect(source).toContain("NON_SALE_PAYMENT_STATUSES");
+    expect(source).toContain(`o."deletedAt" IS NULL`);
+    expect(source).toContain(`<> 'seed'`);
+    expect(source).not.toMatch(/\$executeRaw/);
+    // Sheet lines a price was proposed from; approved before draft; a single parameter for ids.
+    expect(source).toContain(`i.status::text NOT IN ('blocked', 'excluded')`);
+    expect(source).toContain(`i.kind::text = 'price_update'`);
+    expect(source).toContain(`(status = 'approved') DESC`);
+    expect(source).toContain("= ANY(${ids}::text[])");
+  });
+});
