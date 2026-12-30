@@ -128,38 +128,84 @@ type FactsRow = {
   studioPublished: boolean;
 };
 
-async function readFacts(productIds: readonly string[]): Promise<FactsRow[]> {
+/**
+ * The facts for the products sold: four set queries, one after another,
+ * each reading its table once (2026-12-30: one query with per-product
+ * lookups timed out on production, the supplier sheet table having no
+ * index on its product).
+ */
+async function readFacts(storeId: string, productIds: readonly string[]): Promise<FactsRow[]> {
   if (productIds.length === 0) return [];
-  return prisma.$queryRaw<FactsRow[]>`
+  const ids = Prisma.join(productIds.map((id) => Prisma.sql`${id}`));
+  const products = await prisma.$queryRaw<
+    {
+      productId: string;
+      name: string;
+      sku: string | null;
+      categoryName: string | null;
+      deletedAt: Date | null;
+      imageCount: number;
+      descriptionLength: number;
+    }[]
+  >`
     SELECT p.id AS "productId", p.name, p.sku, c.name AS "categoryName", p."deletedAt",
-      p."imageCount", p."descriptionLength",
-      v.price, v."pricedVariants", v."costedVariants", v."averageCost",
-      s."sheetCost", s."previousSheetCost",
-      EXISTS (
-        SELECT 1 FROM product_studio_publish_logs l
-        WHERE l."productId" = p.id AND l.status = 'succeeded'
-          AND COALESCE(l."requestPayload"->>'restore', '') <> 'true'
-      ) AS "studioPublished"
-    FROM products p
-    LEFT JOIN categories c ON c.id = p."categoryId"
-    LEFT JOIN LATERAL (
-      SELECT min(pv.price)::float8 AS price,
-             count(*) FILTER (WHERE pv.price > 0)::int AS "pricedVariants",
-             count(*) FILTER (WHERE pv.price > 0 AND pv."costPrice" > 0)::int AS "costedVariants",
-             avg(pv."costPrice") FILTER (WHERE pv."costPrice" > 0)::float8 AS "averageCost"
-      FROM product_variants pv WHERE pv."productId" = p.id
-    ) v ON true
-    LEFT JOIN LATERAL (
-      SELECT (i."costPrice" + COALESCE(i."heavyFee", 0))::float8 AS "sheetCost",
-             i."previousCost"::float8 AS "previousSheetCost"
-      FROM supplier_price_update_items i
-      JOIN supplier_price_updates u ON u.id = i."supplierPriceUpdateId"
-      WHERE i."productId" = p.id AND i."costPrice" > 0 AND u.status <> 'cancelled'
-      ORDER BY u."createdAt" DESC
-      LIMIT 1
-    ) s ON true
-    WHERE p.id IN (${Prisma.join(productIds.map((id) => Prisma.sql`${id}`))})
+           p."imageCount", p."descriptionLength"
+    FROM products p LEFT JOIN categories c ON c.id = p."categoryId"
+    WHERE p.id IN (${ids})
   `;
+  const variants = await prisma.$queryRaw<
+    {
+      productId: string;
+      price: number | null;
+      pricedVariants: number;
+      costedVariants: number;
+      averageCost: number | null;
+    }[]
+  >`
+    SELECT pv."productId",
+           min(pv.price)::float8 AS price,
+           count(*) FILTER (WHERE pv.price > 0)::int AS "pricedVariants",
+           count(*) FILTER (WHERE pv.price > 0 AND pv."costPrice" > 0)::int AS "costedVariants",
+           avg(pv."costPrice") FILTER (WHERE pv."costPrice" > 0)::float8 AS "averageCost"
+    FROM product_variants pv
+    WHERE pv."productId" IN (${ids})
+    GROUP BY pv."productId"
+  `;
+  const sheets = await prisma.$queryRaw<
+    { productId: string; sheetCost: number | null; previousSheetCost: number | null }[]
+  >`
+    SELECT DISTINCT ON (i."productId") i."productId",
+           (i."costPrice" + COALESCE(i."heavyFee", 0))::float8 AS "sheetCost",
+           i."previousCost"::float8 AS "previousSheetCost"
+    FROM supplier_price_update_items i
+    JOIN supplier_price_updates u ON u.id = i."supplierPriceUpdateId"
+    WHERE u."storeId" = ${storeId} AND u.status <> 'cancelled'
+      AND i."productId" IS NOT NULL AND i."costPrice" > 0
+    ORDER BY i."productId", u."createdAt" DESC
+  `;
+  const published = await prisma.$queryRaw<{ productId: string }[]>`
+    SELECT DISTINCT l."productId"
+    FROM product_studio_publish_logs l
+    WHERE l."productId" IN (${ids}) AND l.status = 'succeeded'
+      AND COALESCE(l."requestPayload"->>'restore', '') <> 'true'
+  `;
+  const variantBy = new Map(variants.map((row) => [row.productId, row]));
+  const sheetBy = new Map(sheets.map((row) => [row.productId, row]));
+  const publishedIds = new Set(published.map((row) => row.productId));
+  return products.map((product) => {
+    const v = variantBy.get(product.productId);
+    const sheet = sheetBy.get(product.productId);
+    return {
+      ...product,
+      price: v?.price ?? null,
+      pricedVariants: v?.pricedVariants ?? 0,
+      costedVariants: v?.costedVariants ?? 0,
+      averageCost: v?.averageCost ?? null,
+      sheetCost: sheet?.sheetCost ?? null,
+      previousSheetCost: sheet?.previousSheetCost ?? null,
+      studioPublished: publishedIds.has(product.productId),
+    };
+  });
 }
 
 const num = (value: unknown): number => {
@@ -216,7 +262,10 @@ export async function loadProductIntelligence(
   });
   // One heavy read at a time (docs/44): sales, then facts, then quality.
   const sales = await readSales(storeId, start, priorStart, yearStart);
-  const facts = await readFacts(sales.map((row) => row.productId));
+  const facts = await readFacts(
+    storeId,
+    sales.map((row) => row.productId),
+  );
   const quality = await readQuality(storeId, start, end);
   const rule = await getTargetMargin();
   const targetMargin = rule ?? DEFAULT_TARGET_MARGIN;
