@@ -14,6 +14,7 @@ import {
   Gauge,
   Globe,
   LayoutDashboard,
+  Lightbulb,
   LineChart,
   ListChecks,
   Megaphone,
@@ -82,6 +83,13 @@ export const PRIMARY_NAV: NavItem[] = [
     label: "Products & Catalog",
     href: "/products",
     icon: Boxes,
+    permission: PERMISSIONS.PRODUCTS_VIEW,
+  },
+  {
+    // Which products to focus on, and why (product owner, 2026-12-30).
+    label: "Product Intelligence",
+    href: "/products/intelligence",
+    icon: Lightbulb,
     permission: PERMISSIONS.PRODUCTS_VIEW,
   },
   {
@@ -234,7 +242,7 @@ export type NavGroup = { label: string; items: NavItem[] };
 const GROUP_HREFS: ReadonlyArray<readonly [label: string, hrefs: readonly string[]]> = [
   ["Overview", ["/dashboard", "/operations"]],
   ["Commerce", ["/orders", "/customers", "/clinic"]],
-  ["Products", ["/products", "/products/studio"]],
+  ["Products", ["/products", "/products/intelligence", "/products/studio"]],
   [
     "Pricing",
     [
