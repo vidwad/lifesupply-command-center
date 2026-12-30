@@ -94,7 +94,7 @@ async function readCandidates(
           AND a.action = 'product_studio.twin_publish_refused'
           AND a."afterData"->>'twinProductId' = t.id
           AND coalesce(a."afterData"->>'refusedBecause', '') NOT IN
-            ('feature_disabled', 'missing_permission', 'in_progress', 'missing_credentials')
+            ('feature_disabled', 'missing_permission', 'in_progress', 'missing_credentials', 'busy', 'pre_write_read_failed', 'not_approved')
           AND a."createdAt" > pub."lastPublishedAt"
       )
       -- Exactly one live listing of the SKU on the target store.

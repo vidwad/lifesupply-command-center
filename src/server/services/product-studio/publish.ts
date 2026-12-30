@@ -1817,6 +1817,14 @@ export async function copyTwinBacklog(args: {
     );
   }
   runningBacklogStores.add(store.id);
+  // A row when a batch starts, so a merge can see one is running (CLAUDE.md).
+  await writeAudit({
+    actorUserId: args.actorUserId,
+    action: "product_studio.twin_backlog_batch_started",
+    entityType: "Store",
+    entityId: store.id,
+    afterData: { limit: args.limit },
+  });
   const limit = Math.min(Math.max(1, Math.trunc(args.limit) || 0), MAX_TWIN_BACKLOG_BATCH);
   const deadline = Date.now() + TWIN_BACKLOG_TIME_BUDGET_MS;
   const items: TwinBacklogItem[] = [];
@@ -1896,6 +1904,9 @@ export async function copyTwinBacklog(args: {
       }
     }
     return { items, stoppedBecause };
+  } catch (error) {
+    stoppedBecause = "error";
+    throw error;
   } finally {
     runningBacklogStores.delete(store.id);
     await writeAudit({
