@@ -41,8 +41,8 @@ describe("linking a project to a catalogue product", () => {
     const detail = page("products", "studio", "[id]", "page.tsx");
     // Linked: the store listings card (2026-12-29); not linked: the panel.
     const flat = detail.replace(/\s+/g, " ");
-    expect(flat).toContain(
-      "{project.product ? ( <Suspense fallback={null}> <StoreListingsCard projectId={project.id} productId={project.product.id} mayPublish={mayPublish} /> </Suspense> ) : ( <LinkProductPanel projectId={project.id} query={linkQuery} /> )}",
+    expect(flat).toMatch(
+      /\{project\.product \? \( <Suspense fallback=\{null\}> <StoreListingsCard [^>]*\/> <\/Suspense> \) : \( <LinkProductPanel projectId=\{project\.id\} query=\{linkQuery\} \/> \)\}/,
     );
   });
 

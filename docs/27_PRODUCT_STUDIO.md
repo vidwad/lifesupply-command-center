@@ -142,6 +142,15 @@ not agree with the linked listing's is flagged for a person to check. What Studi
 counts distinct images since the last restore of the listing, and a description since the last
 restore of it. `store-listings.ts` reads only.
 
+**Compact layout and the wrong-listing warning (owner, 2026-12-30).** The card names the product and
+SKU once, gives one row per store (price, photos at the last sync, description, what Studio
+published, a status: main listing, up to date, items to send, or Link), and shows the publish
+controls under the table only when a linked listing has something to receive. When the project's
+main listing no longer looks like the product the project was made for (by its recorded or
+researched title; five projects on December 30, 2026, left by the store mix-up DAT-01j fixed), the
+card says so, offers no linking, the store photos panel offers nothing, and the twin publish
+refuses; the main publish already refused. The remedy is a new project from the right product.
+
 ## 2.5.2 Store photos brought into a project (product owner, 2026-12-29)
 
 Instead of copying store photos from one store to another, a linked project's **Store photos** panel
