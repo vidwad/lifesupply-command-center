@@ -41,7 +41,13 @@ const SERVICE = "src/server/services/product-studio/publish.ts";
 /** The publish path, without the restore that follows it (DAT-01n). */
 const publishSection = (code: string) => code.slice(0, code.indexOf("export type RestoreStep"));
 /** The restore (DAT-01n): undoes a publish from its before-snapshot. */
-const restoreSection = (code: string) => code.slice(code.indexOf("export type RestoreStep"));
+const restoreSection = (code: string) =>
+  code.slice(
+    code.indexOf("export type RestoreStep"),
+    code.indexOf("export type TwinPublishResult"),
+  );
+/** Publishing to a linked listing on another store (2026-12-29). */
+const twinSection = (code: string) => code.slice(code.indexOf("export type TwinPublishResult"));
 const RULES = "src/server/services/product-studio/publish-eligibility.ts";
 const READ_ONLY = "src/server/services/product-studio/publish-read.ts";
 const CLIENT = "src/server/integrations/bigcommerce/catalog-publish.ts";
@@ -75,6 +81,8 @@ describe("only one module can send Product Studio content to a store", () => {
       SERVICE,
       RULES,
       "src/server/integrations/bigcommerce/catalog-publish.test.ts",
+      // Mocks the client so the linked-listing publish runs with no store (2026-12-29).
+      "src/server/services/product-studio/twin-publish.test.ts",
     ]);
     const offenders: string[] = [];
     for (const file of allSource()) {
@@ -128,7 +136,7 @@ describe("only one module can send Product Studio content to a store", () => {
       code.indexOf("export type PublishItemResult"),
     );
     expect(mark).toContain("descriptionNeedsPublish({");
-    expect(mark).toContain("lastPublishedDescriptionHtml(project.id)");
+    expect(mark).toContain("lastPublishedDescriptionHtml(project.id, project.productId)");
     expect(mark).not.toContain("its mark is part of the record");
   });
 
@@ -191,7 +199,8 @@ describe("the publish service is gated, logged and single-shot", () => {
   });
 
   it("takes a 404 on that read as the store's word: the product is retired, the publish refused (2026-11-11)", () => {
-    const code = stripComments(read(SERVICE));
+    // The main publish; the linked-listing publish has its own check below.
+    const code = publishSection(stripComments(read(SERVICE)));
     expect(code).toContain("if (!before.ok && before.status === 404) {");
     expect(code).toContain('noticedBy: "publish_read_404"');
     expect(code).toContain('reason: "listing_removed"');
@@ -282,10 +291,11 @@ describe("the publish service is gated, logged and single-shot", () => {
   it("every publish action requires the Super Admin-only permission at the boundary", () => {
     const code = stripComments(read(ACTIONS));
     expect(code).toContain("requirePermission(PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE)");
-    // Mark an image, mark the description, choose the main image, publish.
+    // Mark an image, mark the description, choose the main image, publish,
+    // and since 2026-12-29 publish to a linked listing on another store.
     const actions = code.match(/export async function \w+Action/g) ?? [];
-    expect(actions.length).toBe(4);
-    expect(code.match(/await requirePublisher\(\)/g)?.length).toBe(4);
+    expect(actions.length).toBe(5);
+    expect(code.match(/await requirePublisher\(\)/g)?.length).toBe(5);
     const panel = stripComments(read(PANEL));
     expect(panel).toContain('variant="destructive"');
     expect(panel).toContain("Super Admin only");
@@ -341,5 +351,47 @@ describe("the restore undoes one project's publish and nothing else (DAT-01n)", 
     );
     expect(script).toContain("restoreProductStudioListing({");
     expect(script).not.toContain("publishProductStudioProject");
+  });
+});
+
+describe("publishing to a linked listing on another store (2026-12-29)", () => {
+  it("is gated like publishing, needs the link and an approval, and reads the listing before writing", () => {
+    const code = twinSection(stripComments(read(SERVICE)));
+    expect(code).toContain("requirePublishPermission(args.actorPermissions)");
+    expect(code).toContain("flagsBlockingPublish()");
+    expect(code).toContain("prisma.productStudioListing.findUnique(");
+    expect(code).toMatch(/refuse\(\s*"not_linked"/);
+    expect(code).toMatch(/refuse\(\s*"not_approved"/);
+    const firstRead = code.indexOf("readBigCommerceProductContent(");
+    expect(firstRead).toBeGreaterThan(0);
+    expect(code.indexOf("productStudioPublishLog.create(")).toBeGreaterThan(firstRead);
+    expect(code).toContain("listingMatchesProject(before.snapshot.name, main.name)");
+    expect(code).toContain("retireProductsRemovedFromStore(");
+  });
+
+  it("writes each log row before its request, removes only its own earlier copy, and stops at the first failure", () => {
+    const code = twinSection(stripComments(read(SERVICE)));
+    const loop = code.slice(code.indexOf("for (const [index, item] of plan.images.entries())"));
+    expect(loop.indexOf("productStudioPublishLog.create(")).toBeLessThan(
+      loop.indexOf("uploadBigCommerceProductImage("),
+    );
+    expect(code.match(/deleteBigCommerceProductImage\(\{/g)?.length).toBe(1);
+    expect(loop.indexOf("uploadBigCommerceProductImage(")).toBeLessThan(
+      loop.indexOf("deleteBigCommerceProductImage("),
+    );
+    expect(code.match(/\bbreak;/g)?.length).toBe(1);
+    // It never changes the main listing's own publish marks, nor any price.
+    expect(code).not.toContain("publishedAt: writtenAt");
+    expect(code).not.toMatch(/price/i);
+  });
+
+  it("the main listing's description and restore read only that listing's rows", () => {
+    const readOnly = stripComments(read(READ_ONLY));
+    expect(readOnly).toContain(
+      'where: { projectId, productId, kind: "description", status: "succeeded" }',
+    );
+    const restore = restoreSection(stripComments(read(SERVICE)));
+    expect(restore).toContain('productId: targetProductId, status: "succeeded"');
+    expect(restore).toContain("if (ok && restoringMain) {");
   });
 });

@@ -6,10 +6,17 @@ export type LabelledLog = {
   kind: string;
   restoreStep: string | null;
   bigCommerceImageId: number | null;
-  asset: { compositionSlot: number | null; revision: number } | null;
+  asset: { compositionSlot: number | null; revision: number; kind?: string } | null;
+  /** Set when the row was written to a linked listing on another store. */
+  otherListingStore?: string | null;
 };
 
 export function publishLogLabel(log: LabelledLog): string {
+  const label = baseLabel(log);
+  return log.otherListingStore ? `${log.otherListingStore}: ${label}` : label;
+}
+
+function baseLabel(log: LabelledLog): string {
   if (log.restoreStep != null) {
     if (log.restoreStep === "thumbnail")
       return `Restore: original thumbnail image #${log.bigCommerceImageId ?? "?"}`;
@@ -19,6 +26,11 @@ export function publishLogLabel(log: LabelledLog): string {
     return "Restore";
   }
   if (log.kind === "description") return "Full description";
+  if (log.asset && log.asset.kind && log.asset.kind !== "generated") {
+    return (
+      "Store photo" + (log.bigCommerceImageId != null ? ` → image #${log.bigCommerceImageId}` : "")
+    );
+  }
   return (
     "Composition " +
     String(log.asset?.compositionSlot ?? "?") +

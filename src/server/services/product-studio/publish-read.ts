@@ -37,12 +37,20 @@ export async function publishFlagState(): Promise<{ enabled: boolean; disabledFl
  * The eligibility rules compare it with the current text to decide whether
  * an edited description needs publishing again (2026-10-26).
  */
-export async function lastPublishedDescriptionHtml(projectId: string): Promise<string | null> {
+export async function lastPublishedDescriptionHtml(
+  projectId: string,
+  /**
+   * The listing it was written to (2026-12-29): a project can also publish to
+   * linked listings on other stores, whose rows must not be taken for the
+   * main listing's. Callers pass the project's own product.
+   */
+  productId: string | null,
+): Promise<string | null> {
   // A restore (DAT-01n) writes description logs too; they are not publishes.
   // Ten rows is ample: a restore writes at most one description log, and a
   // second restore of the same listing has nothing left to write.
   const logs = await prisma.productStudioPublishLog.findMany({
-    where: { projectId, kind: "description", status: "succeeded" },
+    where: { projectId, productId, kind: "description", status: "succeeded" },
     orderBy: { writtenAt: "desc" },
     take: 10,
     select: { requestPayload: true },
@@ -56,26 +64,39 @@ export async function lastPublishedDescriptionHtml(projectId: string): Promise<s
 
 /** Publish history for one project, newest first, for the project page; restore steps flagged. */
 export async function listPublishLogs(projectId: string) {
-  const rows = await prisma.productStudioPublishLog.findMany({
-    where: { projectId },
-    orderBy: { createdAt: "desc" },
-    select: {
-      id: true,
-      kind: true,
-      status: true,
-      assetId: true,
-      bigCommerceImageId: true,
-      errorMessage: true,
-      writtenAt: true,
-      createdAt: true,
-      writtenBy: { select: { id: true, name: true, email: true } },
-      asset: { select: { compositionSlot: true, revision: true, fileName: true } },
-      requestPayload: true,
-    },
-  });
-  return rows.map(({ requestPayload, ...row }) => ({
+  const [project, rows] = await Promise.all([
+    prisma.productStudioProject.findUnique({
+      where: { id: projectId },
+      select: { productId: true },
+    }),
+    prisma.productStudioPublishLog.findMany({
+      where: { projectId },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        kind: true,
+        status: true,
+        assetId: true,
+        bigCommerceImageId: true,
+        errorMessage: true,
+        writtenAt: true,
+        createdAt: true,
+        writtenBy: { select: { id: true, name: true, email: true } },
+        asset: { select: { compositionSlot: true, revision: true, fileName: true, kind: true } },
+        requestPayload: true,
+        productId: true,
+        store: { select: { name: true } },
+      },
+    }),
+  ]);
+  return rows.map(({ requestPayload, productId, store, ...row }) => ({
     ...row,
     restoreStep: restoreStepOf(requestPayload),
+    // A row written to a linked listing on another store (2026-12-29).
+    otherListingStore:
+      productId && project?.productId && productId !== project.productId
+        ? (store?.name ?? "another store")
+        : null,
   }));
 }
 

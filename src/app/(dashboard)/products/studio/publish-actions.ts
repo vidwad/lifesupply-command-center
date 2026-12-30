@@ -17,6 +17,7 @@ import { requirePermission } from "@/server/permissions";
 import { ProductStudioInputError } from "@/server/services/product-studio";
 import {
   publishProductStudioProject,
+  publishToTwinListing,
   setAssetUploadMark,
   setDescriptionUploadMark,
   setMainImage,
@@ -112,6 +113,34 @@ export async function publishProjectAction(
     return result.status === "succeeded"
       ? { ok: result.message, items: result.items }
       : { error: result.message, items: result.items };
+  } catch (error) {
+    return actionError(error);
+  }
+}
+
+/**
+ * Sends the project's approved content to a linked listing of the same
+ * product on another store (2026-12-29). The ticked box records the Super
+ * Admin's approval of the same content there, once.
+ */
+export async function publishToTwinAction(
+  _previous: PublishActionState,
+  formData: FormData,
+): Promise<PublishActionState> {
+  const user = await requirePublisher();
+  const projectId = String(formData.get("projectId") ?? "");
+  try {
+    const result = await publishToTwinListing({
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      projectId,
+      productId: String(formData.get("productId") ?? ""),
+      approve: formData.get("approve") === "on",
+    });
+    revalidatePath(`/products/studio/${projectId}`);
+    return result.status === "failed"
+      ? { error: result.message, items: result.items }
+      : { ok: result.message, items: result.items };
   } catch (error) {
     return actionError(error);
   }

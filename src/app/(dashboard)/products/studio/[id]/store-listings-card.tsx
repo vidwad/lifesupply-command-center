@@ -9,6 +9,8 @@ import {
   type ListingRow,
 } from "@/server/services/product-studio/store-listings";
 
+import { TwinControls } from "./twin-controls";
+
 /**
  * The store listings this project belongs to (product owner, 2026-12-29):
  * the linked listing and the same SKU on the other stores, compared. Reads
@@ -17,9 +19,12 @@ import {
 export async function StoreListingsCard({
   projectId,
   productId,
+  mayPublish = false,
 }: {
   projectId: string;
   productId: string;
+  /** A Super Admin: may approve and publish to a linked listing. */
+  mayPublish?: boolean;
 }): Promise<React.JSX.Element | null> {
   const rows = await getStoreListings({ projectId, productId });
   const linked = rows[0];
@@ -83,6 +88,7 @@ export async function StoreListingsCard({
           ))}
         </ul>
       ) : null}
+      {twins.length > 0 ? <TwinControls projectId={projectId} mayPublish={mayPublish} /> : null}
     </section>
   );
 }

@@ -119,14 +119,17 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
   // The publishing card is for Super Admin only, so its history and flag
   // state are not even queried for anyone else.
   const mayPublish = canUserPublish(user);
-  const [project, flags, publishFlags, publishLogs, publishedDescriptionHtml] = await Promise.all([
+  const [project, flags, publishFlags, publishLogs] = await Promise.all([
     getProductStudioProject(id),
     getFeatureFlags([FEATURE_FLAGS.PRODUCT_STUDIO, FEATURE_FLAGS.PRODUCT_STUDIO_IMAGE_GENERATION]),
     mayPublish ? publishFlagState() : Promise.resolve(null),
     mayPublish ? listPublishLogs(id) : Promise.resolve([]),
-    mayPublish ? lastPublishedDescriptionHtml(id) : Promise.resolve(null),
   ]);
   if (!project) notFound();
+  // The main listing's description only; a linked listing's rows are its own.
+  const publishedDescriptionHtml = mayPublish
+    ? await lastPublishedDescriptionHtml(id, project.productId)
+    : null;
 
   // Shown and published without links or citations (2026-10-26), whatever
   // the stored text holds, so what the owner reads is what the store gets.
@@ -296,7 +299,11 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
 
       {project.product ? (
         <Suspense fallback={null}>
-          <StoreListingsCard projectId={project.id} productId={project.product.id} />
+          <StoreListingsCard
+            projectId={project.id}
+            productId={project.product.id}
+            mayPublish={mayPublish}
+          />
         </Suspense>
       ) : (
         <LinkProductPanel projectId={project.id} query={linkQuery} />

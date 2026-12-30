@@ -176,6 +176,50 @@ an enum value it does not know), so a project holding one would fail to open. Be
 past it, remove those rows (`DELETE FROM product_studio_assets WHERE kind = 'kept'`, a production
 write the owner decides) or roll forward instead.
 
+## 2.5.3 One project, the same product on several stores (product owner, 2026-12-29)
+
+A project keeps its own product as its **main listing**. The same SKU on another store can be
+**linked** to it from the Store listings card (any Studio user; linking writes nothing, and a twin
+whose name differs from the main listing's cannot be linked). For a linked listing the card shows
+what it would receive and what it already has:
+
+- each composition currently on the main listing (latest revision of a slot, approved and published
+  there);
+- each store photo kept for the product that came from the main listing or from a listing whose SKU
+  and name agree with it, except one from that listing itself (a photo kept from a listing that may be
+  another product is never sent);
+- the description last published to the main listing.
+
+**Publish to {store}** (Super Admin only) sends those to the linked listing: `publishToTwinListing`
+in `publish.ts`, beside the main publish in the one module that changes a listing's images or
+description. It needs the three publish switches, the publish permission, the link, and an approval
+of the same content on that listing. The approval covers the content it was given for: the link
+records a fingerprint of the images and description (`approvedFingerprint`), and new content (a
+revision published to the main listing, a newly kept photo, an edited description) asks for the box
+to be ticked again. The card shows thumbnails of the images that would go. The approval is recorded
+only once every check has passed, just before the first write. A publish holds the link
+(`publishingUntil`, ten minutes at most) so a second press waits, and a listing with a Studio
+project of its own is refused, since two projects would overwrite each other's description. It reads the listing first (a 404 retires it, as for the main listing), refuses a listing that
+is not on another store, does not share the SKU, or whose live name or SKU does not agree with the
+main listing's, writes each log row (with that listing's `productId`) before its request, adds images
+after the store's own, replaces only its own earlier copy of a composition that a newer revision
+replaces, writes the description, and stops at the first failure. Prices, name, SKU, stock,
+visibility and the thumbnail are never changed, and the main listing's publish marks are untouched.
+An item already sent is not sent again; publishing a new revision to the main listing makes it due
+for the linked one.
+
+It runs under the existing publish switches and permission, like making a published listing visible
+(§5.5.2), rather than a switch of its own (whether it should have its own switch, off by default, is
+open for the owner); turning `product_studio.publish` or `external.writebacks`
+off stops it with the main publish. Not verified against BigCommerce: whether the store makes the
+first uploaded image the thumbnail of a listing that had none (this path never asks it to). A kept
+photo from the main listing may duplicate a supplier image the linked listing already shows; the
+thumbnails let the approver see that before pressing Publish.
+
+The main listing's description check and the restore now read only that listing's rows, and the
+restore takes a listing (`productId`), so `pnpm catalog:restore-studio-listing` can undo a linked
+listing's copy as well; restoring a linked listing leaves the main listing's marks alone.
+
 ## 2.6 A seller's image as the reference when there is no photograph (product owner, 2026-10-28)
 
 A product the store has no image of, and nobody has photographed, could not start: research is
