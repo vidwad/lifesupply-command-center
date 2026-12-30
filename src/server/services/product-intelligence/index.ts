@@ -82,23 +82,16 @@ type SalesRow = {
   yearRevenue: number;
   yearUnits: number;
   customers: number;
+  repeatCustomers: number;
+  yearCustomers: number;
   lastSoldAt: Date | null;
 };
 
 async function readSales(storeId: string, start: Date, priorStart: Date, yearStart: Date) {
   const since = priorStart < yearStart ? priorStart : yearStart;
   return prisma.$queryRaw<SalesRow[]>`
-    SELECT x.pid AS "productId",
-      COALESCE(sum(x.sub) FILTER (WHERE x.d >= ${start}), 0)::float8 AS revenue,
-      COALESCE(sum(x.qty) FILTER (WHERE x.d >= ${start}), 0)::float8 AS units,
-      COALESCE(sum(x.sub) FILTER (WHERE x.d >= ${priorStart} AND x.d < ${start}), 0)::float8 AS "priorRevenue",
-      COALESCE(sum(x.qty) FILTER (WHERE x.d >= ${priorStart} AND x.d < ${start}), 0)::float8 AS "priorUnits",
-      COALESCE(sum(x.sub) FILTER (WHERE x.d >= ${yearStart}), 0)::float8 AS "yearRevenue",
-      COALESCE(sum(x.qty) FILTER (WHERE x.d >= ${yearStart}), 0)::float8 AS "yearUnits",
-      count(DISTINCT x.cid) FILTER (WHERE x.d >= ${start})::int AS customers,
-      max(x.d) AS "lastSoldAt"
-    FROM (
-      SELECT i."productId" AS pid, o."orderDate" AS d, i."lineSubtotal" AS sub,
+    WITH x AS (
+      SELECT i."productId" AS pid, o.id AS oid, o."orderDate" AS d, i."lineSubtotal" AS sub,
              i.quantity AS qty, o."customerId" AS cid
       FROM order_items i
       JOIN orders o ON o.id = i."orderId"
@@ -109,7 +102,30 @@ async function readSales(storeId: string, start: Date, priorStart: Date, yearSta
         AND COALESCE(o."sourceSystem", '') <> 'seed'
         AND i."productId" IS NOT NULL
       OFFSET 0
-    ) x
+    ),
+    -- Customers who bought the product in two or more orders over the year.
+    repeat AS (
+      SELECT c.pid, count(*) FILTER (WHERE c.orders >= 2)::int AS "repeatCustomers",
+             count(*)::int AS "yearCustomers"
+      FROM (
+        SELECT pid, cid, count(DISTINCT oid) AS orders
+        FROM x WHERE d >= ${yearStart} AND cid IS NOT NULL
+        GROUP BY pid, cid
+      ) c
+      GROUP BY c.pid
+    )
+    SELECT x.pid AS "productId",
+      COALESCE(sum(x.sub) FILTER (WHERE x.d >= ${start}), 0)::float8 AS revenue,
+      COALESCE(sum(x.qty) FILTER (WHERE x.d >= ${start}), 0)::float8 AS units,
+      COALESCE(sum(x.sub) FILTER (WHERE x.d >= ${priorStart} AND x.d < ${start}), 0)::float8 AS "priorRevenue",
+      COALESCE(sum(x.qty) FILTER (WHERE x.d >= ${priorStart} AND x.d < ${start}), 0)::float8 AS "priorUnits",
+      COALESCE(sum(x.sub) FILTER (WHERE x.d >= ${yearStart}), 0)::float8 AS "yearRevenue",
+      COALESCE(sum(x.qty) FILTER (WHERE x.d >= ${yearStart}), 0)::float8 AS "yearUnits",
+      count(DISTINCT x.cid) FILTER (WHERE x.d >= ${start})::int AS customers,
+      COALESCE(max(r."repeatCustomers"), 0)::int AS "repeatCustomers",
+      COALESCE(max(r."yearCustomers"), 0)::int AS "yearCustomers",
+      max(x.d) AS "lastSoldAt"
+    FROM x LEFT JOIN repeat r ON r.pid = x.pid
     GROUP BY x.pid
   `;
 }
@@ -131,6 +147,11 @@ type FactsRow = {
   previousSheetCost: number | null;
   sheetApproved: boolean;
   studioPublished: boolean;
+  supplierTag: string | null;
+  studioProjectId: string | null;
+  studioStatus: string | null;
+  marketMedian: number | null;
+  marketObservations: number;
 };
 
 /**
@@ -152,10 +173,11 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
       deletedAt: Date | null;
       imageCount: number;
       descriptionLength: number;
+      supplierTag: string | null;
     }[]
   >`
     SELECT p.id AS "productId", p.name, p.sku, c.name AS "categoryName", p."deletedAt",
-           p."imageCount", p."descriptionLength"
+           p."imageCount", p."descriptionLength", p."supplierTag"
     FROM products p LEFT JOIN categories c ON c.id = p."categoryId"
     WHERE p.id = ANY(${ids}::text[])
   `;
@@ -217,6 +239,30 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
     WHERE l."productId" = ANY(${ids}::text[]) AND l.status = 'succeeded'
       AND COALESCE(l."requestPayload"->>'restore', '') <> 'true'
   `;
+  // The listing's live Studio project, most recently worked on.
+  const projects = await prisma.$queryRaw<{ productId: string; id: string; status: string }[]>`
+    SELECT DISTINCT ON (p."productId") p."productId", p.id, p.status::text AS status
+    FROM product_studio_projects p
+    WHERE p."productId" = ANY(${ids}::text[]) AND p.status::text NOT IN ('failed', 'archived')
+    ORDER BY p."productId", p."updatedAt" DESC, p.id
+  `;
+  // The median CAD asking price in each project's research: the stores sell
+  // in CAD, and a price in another currency is not comparable.
+  const projectIds = projects.map((row) => row.id);
+  const markets =
+    projectIds.length > 0
+      ? await prisma.$queryRaw<{ projectId: string; median: number | null; n: number }[]>`
+          SELECT o."projectId",
+                 percentile_cont(0.5) WITHIN GROUP (ORDER BY o.price)::float8 AS median,
+                 count(*)::int AS n
+          FROM product_studio_price_observations o
+          WHERE o."projectId" = ANY(${projectIds}::text[]) AND upper(o.currency) = 'CAD'
+            AND o.price > 0
+          GROUP BY o."projectId"
+        `
+      : [];
+  const projectBy = new Map(projects.map((row) => [row.productId, row]));
+  const marketBy = new Map(markets.map((row) => [row.projectId, row]));
   const variantBy = new Map(variants.map((row) => [row.productId, row]));
   const sheetBy = new Map(sheets.map((row) => [row.productId, row]));
   const publishedIds = new Set(published.map((row) => row.productId));
@@ -235,6 +281,16 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
       previousSheetCost: sheet && sheet.low === sheet.high ? sheet.previous : null,
       sheetApproved: Boolean(sheet?.approved),
       studioPublished: publishedIds.has(product.productId),
+      studioProjectId: projectBy.get(product.productId)?.id ?? null,
+      studioStatus: projectBy.get(product.productId)?.status ?? null,
+      marketMedian: (() => {
+        const project = projectBy.get(product.productId);
+        return project ? (marketBy.get(project.id)?.median ?? null) : null;
+      })(),
+      marketObservations: (() => {
+        const project = projectBy.get(product.productId);
+        return project ? (marketBy.get(project.id)?.n ?? 0) : 0;
+      })(),
     };
   });
 }
@@ -331,6 +387,11 @@ export async function loadProductIntelligence(
       previousSheetCost: numOrNull(fact.previousSheetCost),
       sheetApproved: Boolean(fact.sheetApproved),
       studioPublished: Boolean(fact.studioPublished),
+      studioProjectId: fact.studioProjectId,
+      studioStatus: fact.studioStatus,
+      marketMedian: numOrNull(fact.marketMedian),
+      marketObservations: num(fact.marketObservations),
+      supplierTag: fact.supplierTag,
     };
     const figures: SalesFigures = {
       revenue: num(sale.revenue),
@@ -340,6 +401,8 @@ export async function loadProductIntelligence(
       yearRevenue: num(sale.yearRevenue),
       yearUnits: num(sale.yearUnits),
       customers: num(sale.customers),
+      repeatCustomers: num(sale.repeatCustomers),
+      yearCustomers: num(sale.yearCustomers),
       lastSoldAt: sale.lastSoldAt ?? null,
     };
     rows.push(

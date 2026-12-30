@@ -45,12 +45,33 @@ const TONE: Record<Classification, "destructive" | "outline" | "secondary"> = {
   emerging: "secondary",
   core: "secondary",
   lapsed: "outline",
+  above_market: "destructive",
+  room_to_raise: "secondary",
+  repeat_purchase: "secondary",
 };
+
+/**
+ * Classifications that reveal a cost, a margin or a market price: pricing
+ * data, shown only with pricing.view, as costs are.
+ */
+const PRICING_BASED: Classification[] = [
+  "margin_risk",
+  "cost_unknown",
+  "above_market",
+  "room_to_raise",
+];
+
+const VIEWS = [
+  { key: "products", label: "Products" },
+  { key: "categories", label: "By category" },
+  { key: "costs", label: "Costs to find" },
+] as const;
+type ViewKey = (typeof VIEWS)[number]["key"];
 
 export default async function ProductIntelligencePage({
   searchParams,
 }: {
-  searchParams: Promise<{ store?: string; period?: string; c?: string }>;
+  searchParams: Promise<{ store?: string; period?: string; c?: string; view?: string }>;
 }) {
   const user = await requirePermission(PERMISSIONS.PRODUCTS_VIEW);
   // Costs and margins are pricing data: shown to those who may see pricing.
@@ -59,11 +80,15 @@ export default async function ProductIntelligencePage({
   const stores = await listIntelligenceStores();
   const store = stores.find((s) => s.id === params.store) ?? stores[0];
   const period = parsePeriod(params.period);
-  // Classifications that reveal a margin are pricing data, as costs are.
-  const COST_BASED: Classification[] = ["margin_risk", "cost_unknown"];
+  const maySeeStudio =
+    userHasPermission(user, PERMISSIONS.PRODUCTS_UPDATE) &&
+    userHasPermission(user, PERMISSIONS.AI_USE);
   const requested = parseClassification(params.c);
   const filter =
-    requested && (maySeeCost || !COST_BASED.includes(requested)) ? requested : undefined;
+    requested && (maySeeCost || !PRICING_BASED.includes(requested)) ? requested : undefined;
+  const requestedView = VIEWS.find((v) => v.key === params.view)?.key ?? "products";
+  // The costs view is pricing data too.
+  const view: ViewKey = requestedView === "costs" && !maySeeCost ? "products" : requestedView;
   if (!store) {
     return (
       <div>
@@ -74,12 +99,14 @@ export default async function ProductIntelligencePage({
   const data = await getProductIntelligence(store.id, period.key);
   const { summary, quality } = data;
   const rows = filter ? data.rows.filter((row) => row.classifications.includes(filter)) : data.rows;
-  const href = (next: { store?: string; period?: string; c?: string | null }) => {
+  const href = (next: { store?: string; period?: string; c?: string | null; view?: ViewKey }) => {
     const qs = new URLSearchParams();
     qs.set("store", next.store ?? store.id);
     qs.set("period", next.period ?? period.key);
+    const nextView = next.view ?? view;
+    if (nextView !== "products") qs.set("view", nextView);
     const c = next.c === undefined ? filter : next.c;
-    if (c) qs.set("c", c);
+    if (c && nextView === "products") qs.set("c", c);
     return `/products/intelligence?${qs.toString()}`;
   };
   const lineCoverage = quality.orders > 0 ? quality.ordersWithLines / quality.orders : null;
@@ -183,13 +210,13 @@ export default async function ProductIntelligencePage({
           <Pill href={href({ c: null })} active={!filter}>
             All · {data.rows.length.toLocaleString()}
           </Pill>
-          {CLASSIFICATION_KEYS.filter(
-            (key) => maySeeCost || (key !== "margin_risk" && key !== "cost_unknown"),
-          ).map((key) => (
-            <Pill key={key} href={href({ c: key })} active={filter === key}>
-              {CLASSIFICATIONS[key].label} · {summary.counts[key].toLocaleString()}
-            </Pill>
-          ))}
+          {CLASSIFICATION_KEYS.filter((key) => maySeeCost || !PRICING_BASED.includes(key)).map(
+            (key) => (
+              <Pill key={key} href={href({ c: key })} active={filter === key}>
+                {CLASSIFICATIONS[key].label} · {summary.counts[key].toLocaleString()}
+              </Pill>
+            ),
+          )}
         </nav>
 
         {filter ? (
@@ -200,35 +227,69 @@ export default async function ProductIntelligencePage({
           </p>
         ) : null}
 
-        <div className="relative overflow-x-auto rounded-lg border">
-          <table className="w-full min-w-[900px] text-sm">
-            <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
-              <tr>
-                <th className="px-3 py-2 font-medium">Product</th>
-                <th className="px-3 py-2 text-right font-medium">Revenue</th>
-                <th className="px-3 py-2 text-right font-medium">Units</th>
-                <th className="px-3 py-2 text-right font-medium">Trend</th>
-                <th className="px-3 py-2 text-right font-medium">Avg price</th>
-                {maySeeCost ? <th className="px-3 py-2 text-right font-medium">Margin</th> : null}
-                <th className="px-3 py-2 font-medium">Classification</th>
-                <th className="px-3 py-2 font-medium">Recommended action</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.slice(0, SHOWN).map((row) => (
-                <Row key={row.productId} row={row} maySeeCost={maySeeCost} />
-              ))}
-            </tbody>
-          </table>
-          {rows.length === 0 ? (
-            <p className="px-4 py-6 text-center text-sm text-muted-foreground">No products here.</p>
-          ) : null}
-          {rows.length > SHOWN ? (
-            <p className="border-t px-4 py-2 text-xs text-muted-foreground">
-              Showing the {SHOWN} with the most revenue of {rows.length.toLocaleString()}.
-            </p>
-          ) : null}
-        </div>
+        <nav aria-label="View" className="flex flex-wrap gap-1 border-b">
+          {VIEWS.filter((v) => maySeeCost || v.key !== "costs").map((v) => (
+            <Link
+              key={v.key}
+              href={href({ view: v.key, c: null })}
+              aria-current={v.key === view ? "page" : undefined}
+              className={
+                v.key === view
+                  ? "-mb-px border-b-2 border-primary px-3 py-2 text-sm font-semibold"
+                  : "-mb-px border-b-2 border-transparent px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
+              }
+            >
+              {v.label}
+            </Link>
+          ))}
+        </nav>
+
+        {view === "categories" ? (
+          <CategoryTable rows={data.rows} maySeeCost={maySeeCost} />
+        ) : view === "costs" ? (
+          <CostsTable rows={data.rows} storeRevenue={summary.revenue} />
+        ) : (
+          <div className="relative overflow-x-auto rounded-lg border">
+            <table className="w-full min-w-[1000px] text-sm">
+              <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+                <tr>
+                  <th className="px-3 py-2 font-medium">Product</th>
+                  <th className="px-3 py-2 text-right font-medium">Revenue</th>
+                  <th className="px-3 py-2 text-right font-medium">Units</th>
+                  <th className="px-3 py-2 text-right font-medium">Trend</th>
+                  <th className="px-3 py-2 text-right font-medium">Avg price</th>
+                  {maySeeCost ? <th className="px-3 py-2 text-right font-medium">Margin</th> : null}
+                  {maySeeCost ? (
+                    <th className="px-3 py-2 text-right font-medium">vs market</th>
+                  ) : null}
+                  <th className="px-3 py-2 font-medium">Studio</th>
+                  <th className="px-3 py-2 font-medium">Classification</th>
+                  <th className="px-3 py-2 font-medium">Recommended action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.slice(0, SHOWN).map((row) => (
+                  <Row
+                    key={row.productId}
+                    row={row}
+                    maySeeCost={maySeeCost}
+                    maySeeStudio={maySeeStudio}
+                  />
+                ))}
+              </tbody>
+            </table>
+            {rows.length === 0 ? (
+              <p className="px-4 py-6 text-center text-sm text-muted-foreground">
+                No products here.
+              </p>
+            ) : null}
+            {rows.length > SHOWN ? (
+              <p className="border-t px-4 py-2 text-xs text-muted-foreground">
+                Showing the {SHOWN} with the most revenue of {rows.length.toLocaleString()}.
+              </p>
+            ) : null}
+          </div>
+        )}
 
         <details className="rounded-md border px-4 py-3 text-xs">
           <summary className="cursor-pointer font-medium">
@@ -267,10 +328,18 @@ export default async function ProductIntelligencePage({
   );
 }
 
-function Row({ row, maySeeCost }: { row: ProductRow; maySeeCost: boolean }) {
+function Row({
+  row,
+  maySeeCost,
+  maySeeStudio,
+}: {
+  row: ProductRow;
+  maySeeCost: boolean;
+  maySeeStudio: boolean;
+}) {
   const classifications = maySeeCost
     ? row.classifications
-    : row.classifications.filter((key) => key !== "margin_risk" && key !== "cost_unknown");
+    : row.classifications.filter((key) => !PRICING_BASED.includes(key));
   return (
     <tr className="border-t align-top">
       <td className="px-3 py-2">
@@ -315,6 +384,45 @@ function Row({ row, maySeeCost }: { row: ProductRow; maySeeCost: boolean }) {
           </span>
         </td>
       ) : null}
+      {maySeeCost ? (
+        <td
+          className={`px-3 py-2 text-right tabular-nums ${
+            row.priceVsMarket == null
+              ? "text-muted-foreground"
+              : row.priceVsMarket > 0
+                ? "text-destructive"
+                : "text-success"
+          }`}
+          title={
+            row.marketMedian != null
+              ? `Median CAD asking price ${formatCurrency(row.marketMedian)}`
+              : undefined
+          }
+        >
+          {row.priceVsMarket == null
+            ? "—"
+            : `${row.priceVsMarket >= 0 ? "+" : ""}${(row.priceVsMarket * 100).toFixed(0)}%`}
+        </td>
+      ) : null}
+      <td className="px-3 py-2 text-xs">
+        {row.studioProjectId ? (
+          <Link
+            href={`/products/studio/${row.studioProjectId}`}
+            className="text-primary hover:underline"
+          >
+            {(row.studioStatus ?? "project").replaceAll("_", " ")}
+          </Link>
+        ) : maySeeStudio ? (
+          <Link
+            href={`/products/studio/new?productId=${row.productId}`}
+            className="text-primary hover:underline"
+          >
+            Start
+          </Link>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        )}
+      </td>
       <td className="px-3 py-2">
         <span className="flex flex-wrap gap-1">
           {classifications.map((key) => (
@@ -370,5 +478,172 @@ function Pill({
     >
       {children}
     </Link>
+  );
+}
+
+/** Products grouped by their store category, largest revenue first. */
+function CategoryTable({ rows, maySeeCost }: { rows: readonly ProductRow[]; maySeeCost: boolean }) {
+  type Group = {
+    name: string;
+    products: number;
+    revenue: number;
+    prior: number;
+    costedRevenue: number;
+    grossProfit: number;
+    growth: number;
+    attention: number;
+  };
+  const groups = new Map<string, Group>();
+  for (const row of rows) {
+    if (row.units <= 0 && row.priorRevenue <= 0) continue;
+    const name = row.categoryName ?? "No category";
+    const g = groups.get(name) ?? {
+      name,
+      products: 0,
+      revenue: 0,
+      prior: 0,
+      costedRevenue: 0,
+      grossProfit: 0,
+      growth: 0,
+      attention: 0,
+    };
+    if (row.units > 0) g.products += 1;
+    g.revenue += row.revenue;
+    g.prior += row.priorRevenue;
+    if (row.grossProfit != null) {
+      g.costedRevenue += row.revenue;
+      g.grossProfit += row.grossProfit;
+    }
+    if (row.classifications.includes("growth")) g.growth += 1;
+    if (
+      row.classifications.some((key) =>
+        (maySeeCost
+          ? ["margin_risk", "declining", "listing_gap", "cost_unknown"]
+          : ["declining", "listing_gap"]
+        ).includes(key),
+      )
+    ) {
+      g.attention += 1;
+    }
+    groups.set(name, g);
+  }
+  const list = [...groups.values()].sort((a, b) => b.revenue - a.revenue);
+  return (
+    <div className="relative overflow-x-auto rounded-lg border">
+      <table className="w-full min-w-[760px] text-sm">
+        <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+          <tr>
+            <th className="px-3 py-2 font-medium">Category</th>
+            <th className="px-3 py-2 text-right font-medium">Products sold</th>
+            <th className="px-3 py-2 text-right font-medium">Revenue</th>
+            <th className="px-3 py-2 text-right font-medium">Trend</th>
+            {maySeeCost ? (
+              <th className="px-3 py-2 text-right font-medium">Margin (est.)</th>
+            ) : null}
+            <th className="px-3 py-2 text-right font-medium">Growth opportunities</th>
+            <th className="px-3 py-2 text-right font-medium">Needing attention</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((g) => {
+            const trend = g.prior > 0 ? (g.revenue - g.prior) / g.prior : null;
+            return (
+              <tr key={g.name} className="border-t">
+                <td className="px-3 py-2 font-medium">{g.name}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{g.products}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(g.revenue)}</td>
+                <td
+                  className={`px-3 py-2 text-right tabular-nums ${
+                    trend == null
+                      ? "text-muted-foreground"
+                      : trend >= 0
+                        ? "text-success"
+                        : "text-destructive"
+                  }`}
+                >
+                  {trend == null ? "new" : `${trend >= 0 ? "+" : ""}${(trend * 100).toFixed(0)}%`}
+                </td>
+                {maySeeCost ? (
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {g.costedRevenue > 0 ? pct(g.grossProfit / g.costedRevenue) : "—"}
+                    <span className="block text-[11px] text-muted-foreground">
+                      on {pct(g.revenue > 0 ? g.costedRevenue / g.revenue : 0)} of revenue
+                    </span>
+                  </td>
+                ) : null}
+                <td className="px-3 py-2 text-right tabular-nums">{g.growth}</td>
+                <td className="px-3 py-2 text-right tabular-nums">{g.attention}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+/**
+ * Products sold with no known cost, largest revenue first, with how much of
+ * the store's revenue each would bring into the margin figures.
+ */
+function CostsTable({ rows, storeRevenue }: { rows: readonly ProductRow[]; storeRevenue: number }) {
+  const missing = rows.filter((row) => row.units > 0 && row.costSource === "unknown");
+  const total = missing.reduce((sum, row) => sum + row.revenue, 0);
+  // Running revenue down the list, worked out before rendering.
+  const running = missing.reduce<number[]>((acc, row) => {
+    acc.push((acc[acc.length - 1] ?? 0) + row.revenue);
+    return acc;
+  }, []);
+  return (
+    <div className="space-y-2">
+      <p className="text-xs text-muted-foreground">
+        {missing.length.toLocaleString()} products sold this period have no known cost:{" "}
+        {pct(storeRevenue > 0 ? total / storeRevenue : 0)} of revenue. Costs found for the first
+        rows bring the most revenue into the margin figures: a supplier&rsquo;s price sheet uploaded
+        under Supplier price updates fills them for every listing it matches.
+      </p>
+      <div className="relative overflow-x-auto rounded-lg border">
+        <table className="w-full min-w-[700px] text-sm">
+          <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
+            <tr>
+              <th className="px-3 py-2 font-medium">Product</th>
+              <th className="px-3 py-2 font-medium">Supplier marker</th>
+              <th className="px-3 py-2 text-right font-medium">Revenue</th>
+              <th className="px-3 py-2 text-right font-medium">Share of revenue</th>
+              <th className="px-3 py-2 text-right font-medium">Running share</th>
+            </tr>
+          </thead>
+          <tbody>
+            {missing.slice(0, SHOWN).map((row, index) => {
+              return (
+                <tr key={row.productId} className="border-t">
+                  <td className="px-3 py-2">
+                    <Link
+                      href={`/products/${row.productId}`}
+                      className="line-clamp-1 hover:underline"
+                    >
+                      {row.name}
+                    </Link>
+                    {row.sku ? (
+                      <span className="font-mono text-xs text-muted-foreground">{row.sku}</span>
+                    ) : null}
+                  </td>
+                  <td className="px-3 py-2 font-mono text-xs">{row.supplierTag ?? "—"}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {formatCurrency(row.revenue)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {pct(storeRevenue > 0 ? row.revenue / storeRevenue : 0, 1)}
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums">
+                    {pct(storeRevenue > 0 ? (running[index] ?? 0) / storeRevenue : 0, 1)}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
   );
 }

@@ -1,6 +1,6 @@
 # 47 — Product Intelligence
 
-**Status:** Phase 1 built (owner's request of December 30, 2026). Reads only.
+**Status:** Phases 1 and 2 built (owner's requests of December 30, 2026). Reads only.
 
 ## 1. Purpose
 
@@ -58,6 +58,9 @@ risk, then declining, listing gap, growth, cost unknown, emerging, core, lapsed)
 | Listing gap | Sold, fewer than 2 photos or under 300 characters, nothing from Studio | Improve in Product Studio |
 | Lapsed | Sold in the last year, not this period | Reactivate or retire |
 | Cost unknown | Sold, no store or supplier sheet cost | Find its cost |
+| Above market (phase 2) | Store price 25%+ above the median CAD asking price of 3+ sellers in its Studio research | Compare with those sellers |
+| Room to raise (phase 2) | Store price 25%+ below that median, margin at target where known | Test a higher price |
+| Repeat purchase (phase 2) | 3+ customers bought it in two or more orders over the year, a quarter or more of its buyers | Consider a replenishment reminder |
 
 The target margin is the enabled pricing rule's (from its minimum cost multiplier), else 30%.
 
@@ -69,11 +72,32 @@ products' facts, one after another (variants, the store's supplier sheets, Studi
 result is shared per store and period for thirty minutes and served stale while the next load runs;
 it is not warmed at start.
 
-## 5. Next phases
+## 5. Phase 2 (built December 30, 2026)
 
-1. **Phase 2:** links from each row to its Product Studio project, Pricing Intelligence and supplier
-   costs; an intelligence view on the product page; a push to raise cost coverage.
-2. **Phase 3:** product-level traffic, conversion and advertising, once GA4 item data and the Ads
+Measured first on production: of the 4,100 products sold in the past year, 712 have a market median
+from their Product Studio research (366 projects in CAD, comparable with the stores' prices; 432 in
+USD, which are not compared); Pricing Intelligence has no runs yet; and only 30 carry a positive
+stock level, the stores being fulfilled by suppliers, so stock is not used.
+
+- **Market price:** each product's store price against the median CAD asking price in its live
+  Studio project's research (at least three CAD prices), with the Above market and Room to raise
+  classifications and a "vs market" column.
+- **Repeat purchase:** buyers who bought the product in two or more orders over the year, counted in
+  the same sales read, and the Repeat purchase classification for replenishment reminders.
+- **Studio:** each row links to the product's live Studio project with its status, or offers to
+  start one (for those who may use the Studio).
+- **By category:** a view rolling products up by store category: products sold, revenue, trend,
+  estimated margin with its coverage, growth opportunities and products needing attention.
+- **Costs to find:** a view of the products sold with no known cost, largest revenue first, with the
+  supplier marker and the share of revenue each would bring into the margin figures.
+- **Product page:** a Product Intelligence card on each product's page, from the same figures (90
+  days), in its own Suspense boundary.
+
+The market, margin and cost views and classifications are shown only with `pricing.view`.
+
+## 6. Next phases
+
+1. **Phase 3:** product-level traffic, conversion and advertising, once GA4 item data and the Ads
    data are connected; conversion-issue and advertising-return classifications.
-3. **Phase 4:** alerts, tasks for recommended actions through the existing workflow and approvals,
+2. **Phase 4:** alerts, tasks for recommended actions through the existing workflow and approvals,
    and a timeline of price, cost, listing and campaign changes against results.
