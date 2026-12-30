@@ -25,6 +25,22 @@ export type ListingIdentity = {
   matched: number;
 };
 
+/**
+ * Whether a listing still looks like the product a project was started for,
+ * by the project's recorded title or its researched (confirmed) title, as
+ * the publish checks it. Five projects failed this on December 30, 2026: their
+ * product row had switched to another product before DAT-01j (2026-12-29 owner
+ * report: a Labstix project pointing at a SECA 354 scale).
+ */
+export function projectMatchesListing(
+  project: { title: string; confirmedTitle: string | null },
+  listingName: string | null | undefined,
+): boolean {
+  return [project.title, project.confirmedTitle]
+    .filter((name): name is string => Boolean(name))
+    .some((name) => listingMatchesProject(listingName, name).ok);
+}
+
 function significantWords(text: string): string[] {
   const words = text
     .toLowerCase()

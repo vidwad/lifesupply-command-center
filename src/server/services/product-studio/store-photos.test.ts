@@ -23,6 +23,7 @@ const db = vi.hoisted(() => ({
   fetched: [] as string[],
   audits: [] as string[],
   wmSameName: true,
+  mainName: "Dynarex oral swabsticks box of 250",
 }));
 
 const img = (id: number, host = "cdn11.bigcommerce.com", thumb = false) => ({
@@ -76,7 +77,13 @@ vi.mock("@/server/inngest/client", () => ({ inngest: { send: vi.fn() } }));
 vi.mock("@/server/services/feature-flags", () => ({ requireFeature: vi.fn() }));
 vi.mock("./store-listings", () => ({
   getStoreListings: async () => [
-    { productId: "ls", storeName: "LifeSupply.ca", linked: true, sameName: true },
+    {
+      productId: "ls",
+      storeName: "LifeSupply.ca",
+      linked: true,
+      sameName: true,
+      name: db.mainName,
+    },
     { productId: "wm", storeName: "WellmartMedical.com", linked: false, sameName: db.wmSameName },
   ],
 }));
@@ -113,6 +120,7 @@ beforeEach(() => {
   db.fetched = [];
   db.audits = [];
   db.wmSameName = true;
+  db.mainName = "Dynarex oral swabsticks box of 250";
 });
 
 describe("the photos offered", () => {
@@ -299,6 +307,13 @@ describe("guards added after review", () => {
     const keep = source.indexOf('origin: "store", keepForListing: true');
     expect(keep).toBeGreaterThan(0);
     expect(keep).toBeLessThan(source.indexOf("deleteMany"));
+  });
+});
+
+describe("a project whose listing is now another product (2026-12-30)", () => {
+  it("is offered no store photos at all", async () => {
+    db.mainName = "SECA 354 digital baby and infant convertible scale";
+    expect(await listStorePhotos("p")).toEqual([]);
   });
 });
 

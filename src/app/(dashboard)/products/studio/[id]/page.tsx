@@ -302,6 +302,8 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
           <StoreListingsCard
             projectId={project.id}
             productId={project.product.id}
+            projectTitle={project.title}
+            confirmedTitle={project.confirmedTitle}
             mayPublish={mayPublish}
           />
         </Suspense>

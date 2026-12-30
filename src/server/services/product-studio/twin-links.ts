@@ -11,6 +11,7 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 
 import { ProductStudioInputError } from "./index";
+import { projectMatchesListing } from "./listing-identity";
 import { lastPublishedDescriptionHtml } from "./publish-read";
 import { getStoreListings } from "./store-listings";
 import { planTwinPublish, type TwinPlan } from "./twin-publish-plan";
@@ -106,13 +107,15 @@ export async function getTwinPanel(projectId: string): Promise<TwinPanelRow[]> {
       approvedAt: link?.approvedAt ?? null,
       needsApproval:
         !link?.approvedAt || (plan != null && link.approvedFingerprint !== plan.contentFingerprint),
-      blockedBecause: main.removed
-        ? "The main listing has been removed from its store."
-        : !twin.sameName
-          ? "Its name differs from the main listing's, so it may not be the same product."
-          : twin.otherProjectId
-            ? "It has a Studio project of its own. Finish one project and delete the other before using one for both."
-            : null,
+      blockedBecause: !projectMatchesListing(project, main.name)
+        ? "This project's main listing is now a different product, so nothing is sent from it."
+        : main.removed
+          ? "The main listing has been removed from its store."
+          : !twin.sameName
+            ? "Its name differs from the main listing's, so it may not be the same product."
+            : twin.otherProjectId
+              ? "It has a Studio project of its own. Finish one project and delete the other before using one for both."
+              : null,
       plan,
     };
   });

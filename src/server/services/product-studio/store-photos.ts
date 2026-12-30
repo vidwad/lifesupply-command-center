@@ -24,6 +24,7 @@ import { requireFeature } from "@/server/services/feature-flags";
 import { fetchStoreImage, isStoreImageHost } from "./bulk";
 import { prepareProductStudioIntake, ProductStudioInputError } from "./index";
 import { MAX_SOURCE_PHOTOS, sourcePhotosLocked } from "./source-photos";
+import { projectMatchesListing } from "./listing-identity";
 import { getStoreListings } from "./store-listings";
 
 /** The most photos one project keeps that are not also source photographs. */
@@ -109,6 +110,8 @@ export async function listStorePhotos(projectId: string): Promise<StorePhotoList
     select: {
       id: true,
       productId: true,
+      title: true,
+      confirmedTitle: true,
       assets: {
         where: { origin: "store" },
         select: {
@@ -124,6 +127,9 @@ export async function listStorePhotos(projectId: string): Promise<StorePhotoList
   if (!project?.productId) return [];
   const listings = await getStoreListings({ projectId, productId: project.productId });
   if (listings.length === 0) return [];
+  // A project whose main listing is now another product is offered none of
+  // its photos, nor its twins'.
+  if (!projectMatchesListing(project, listings[0]!.name)) return [];
   const products = await prisma.product.findMany({
     where: { id: { in: listings.map((l) => l.productId) } },
     select: { id: true, metadata: true },

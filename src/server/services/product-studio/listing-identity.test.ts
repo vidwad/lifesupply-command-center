@@ -9,7 +9,31 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { listingMatchesProject } from "./listing-identity";
+import { listingMatchesProject, projectMatchesListing } from "./listing-identity";
+
+describe("projectMatchesListing (2026-12-30)", () => {
+  it("fails the Labstix project whose listing became a SECA scale, and passes on either title", () => {
+    const labstix = {
+      title: "BX/100 LABSTIX URINE TEST STRIPS",
+      confirmedTitle: "Labstix Reagent Strips — 5-parameter urinalysis, 100 strips per bottle",
+    };
+    expect(
+      projectMatchesListing(
+        labstix,
+        "SECA 354 - EA/1 DIGITAL BABY AND INFANT CONVERTIBLE SCALE 44LBS OR 20 KG CAPACITY",
+      ),
+    ).toBe(false);
+    expect(
+      projectMatchesListing(labstix, "Siemens - 2181 - BX/100 LABSTIX URINE TEST STRIPS"),
+    ).toBe(true);
+    expect(
+      projectMatchesListing(
+        { title: "x", confirmedTitle: "Labstix urine strips" },
+        "Labstix urine test strips",
+      ),
+    ).toBe(true);
+  });
+});
 
 describe("listingMatchesProject", () => {
   it("refuses the six listings that received another product's content", () => {

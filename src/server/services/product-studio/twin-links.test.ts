@@ -86,6 +86,18 @@ describe("linking a twin listing", () => {
     expect(db.audits).toEqual(["product_studio.twin_linked", "product_studio.twin_unlinked"]);
   });
 
+  it("nothing can be linked when the project's main listing is now another product", async () => {
+    db.listings = [
+      listing("ls", { name: "SECA 354 digital baby and infant convertible scale" }),
+      listing("wm"),
+    ];
+    const [row] = await getTwinPanel("p");
+    expect(row?.blockedBecause).toMatch(/different product/);
+    await expect(
+      linkTwinListing({ projectId: "p", productId: "wm", actorUserId: "u" }),
+    ).rejects.toThrow(/different product/);
+  });
+
   it("a listing another project already linked cannot be linked again", async () => {
     db.taken = 1;
     await expect(

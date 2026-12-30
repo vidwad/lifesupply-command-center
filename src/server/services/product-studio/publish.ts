@@ -57,7 +57,7 @@
  * module. Only the publish server actions, autopilot-publish.ts and that
  * restore script may import this file.
  */
-import { listingMatchesProject } from "./listing-identity";
+import { listingMatchesProject, projectMatchesListing } from "./listing-identity";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import {
@@ -1329,6 +1329,13 @@ export async function publishToTwinListing(args: {
   const main = row.product;
   if (!main || main.deletedAt) {
     return refuse("main_listing_missing", "The main listing is missing or removed from its store.");
+  }
+  // The main listing must still be the product this project was made for.
+  if (!projectMatchesListing(row, main.name)) {
+    return refuse(
+      "main_listing_mismatch",
+      "This project's main listing is now a different product, so nothing is sent from it.",
+    );
   }
   const twin = await prisma.product.findUnique({
     where: { id: args.productId },

@@ -438,6 +438,17 @@ describe("publishing to a linked listing", () => {
     expect(db.uploads).toEqual([]);
   });
 
+  it("refuses when the project's own main listing is now another product", async () => {
+    const name = main.name;
+    main.name = "SECA 354 digital baby and infant convertible scale";
+    try {
+      await expect(run()).rejects.toThrow(/main listing is now a different product/);
+    } finally {
+      main.name = name;
+    }
+    expect(db.uploads).toEqual([]);
+  });
+
   it("refuses when the live listing's name or SKU no longer matches, recording no approval", async () => {
     db.liveName = "Walker wheel replacement kit";
     await expect(run()).rejects.toThrow(/does not look like/);
