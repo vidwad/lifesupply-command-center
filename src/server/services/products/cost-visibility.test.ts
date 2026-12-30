@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 /**
  * Cost and margin are pricing figures, shown only to pricing.view (owner
- * decision, 2026-12-30): on the product page, the products list and the
+ * decision, 2026-12-29): on the product page, the products list and the
  * products CSV export. Every place a cost, margin or gross profit is labelled
  * must sit under the permission check.
  */
@@ -28,6 +28,15 @@ function everyOccurrenceGated(source: string, label: string, guard: string) {
     expect(between, `${label} at ${at}: ${guard} branch closed before it`).not.toMatch(
       /:\s*(null|\[\])\s*\}?\)?/,
     );
+    // And the branch it sits in closes as `: null` / `: []` before any later
+    // guard opens, so a cost in the else branch (`guard ? x : cost`) fails.
+    const after = source.slice(at);
+    const close = after.search(/:\s*(null|\[\])/);
+    const nextOpen = after.search(new RegExp(`${guard}\\s*\\?`));
+    expect(close, `${label} at ${at}: ${guard} branch never closes with null`).toBeGreaterThan(-1);
+    if (nextOpen !== -1) {
+      expect(close, `${label} at ${at}: not inside the ${guard} branch`).toBeLessThan(nextOpen);
+    }
     count += 1;
     at = source.indexOf(label, at + 1);
   }
@@ -55,6 +64,37 @@ describe("cost visibility", () => {
     everyOccurrenceGated(page, '<TH align="right">Margin</TH>', "maySeeCost");
     everyOccurrenceGated(page, "formatCurrency(p.cost)", "maySeeCost");
     everyOccurrenceGated(page, "formatPercent(p.margin", "maySeeCost");
+  });
+
+  it("supplier page: the mapping Cost column needs pricing.view", () => {
+    const page = read("src/app/(dashboard)/suppliers/[id]/page.tsx");
+    expect(page).toContain("const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW)");
+    everyOccurrenceGated(page, '<TH align="right">Cost</TH>', "maySeeCost");
+    everyOccurrenceGated(page, "formatCurrency(sp.cost", "maySeeCost");
+  });
+
+  it("the guard fails a cost in the else branch or outside any branch", () => {
+    expect(() =>
+      everyOccurrenceGated(
+        '{maySeeCost ? "hidden" : formatCurrency(sp.cost)}',
+        "formatCurrency(sp.cost",
+        "maySeeCost",
+      ),
+    ).toThrow();
+    expect(() =>
+      everyOccurrenceGated(
+        "{maySeeCost ? <TH>Cost</TH> : null}<TD>{formatCurrency(sp.cost)}</TD>",
+        "formatCurrency(sp.cost",
+        "maySeeCost",
+      ),
+    ).toThrow();
+    expect(
+      everyOccurrenceGated(
+        "{maySeeCost ? (<TD>{formatCurrency(sp.cost)}</TD>) : null}",
+        "formatCurrency(sp.cost",
+        "maySeeCost",
+      ),
+    ).toBe(1);
   });
 
   it("products CSV export: the cost column needs pricing.view", () => {

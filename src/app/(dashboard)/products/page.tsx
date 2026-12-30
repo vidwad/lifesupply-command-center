@@ -76,7 +76,7 @@ export default async function ProductsPage({
   const canExport = userHasPermission(user, PERMISSIONS.PRODUCTS_EXPORT);
   const canSync = userHasPermission(user, PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
   // Cost and margin are pricing figures: shown only to pricing.view (owner
-  // decision, 2026-12-30), as on the product page and Product Intelligence.
+  // decision, 2026-12-29), as on the product page and Product Intelligence.
   const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
   // The same two permissions Product Studio itself requires.
   const canStudio =

@@ -26,6 +26,9 @@ export async function generateMetadata({ params }: Props) {
 export default async function SupplierDetailPage({ params }: Props) {
   const user = await requirePermission(PERMISSIONS.SUPPLIERS_VIEW);
   const canCreateTasks = userHasPermission(user, PERMISSIONS.TASKS_CREATE);
+  // Supplier cost is a pricing figure: shown only to pricing.view (owner
+  // decision, 2026-12-29), as on the products pages.
+  const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
   const { id } = await params;
   const supplier = await getSupplierById(id);
   if (!supplier) notFound();
@@ -123,7 +126,7 @@ export default async function SupplierDetailPage({ params }: Props) {
                     <tr>
                       <TH>Product</TH>
                       <TH>Supplier SKU</TH>
-                      <TH align="right">Cost</TH>
+                      {maySeeCost ? <TH align="right">Cost</TH> : null}
                       <TH>Availability</TH>
                       <TH>Preferred</TH>
                       <TH>Last checked</TH>
@@ -150,9 +153,11 @@ export default async function SupplierDetailPage({ params }: Props) {
                           )}
                         </TD>
                         <TD className="font-mono text-xs">{sp.supplierSku}</TD>
-                        <TD align="right" className="tabular-nums">
-                          {formatCurrency(sp.cost, sp.currency)}
-                        </TD>
+                        {maySeeCost ? (
+                          <TD align="right" className="tabular-nums">
+                            {formatCurrency(sp.cost, sp.currency)}
+                          </TD>
+                        ) : null}
                         <TD className="text-muted-foreground">{sp.availabilityStatus}</TD>
                         <TD>
                           {sp.isPreferred ? (

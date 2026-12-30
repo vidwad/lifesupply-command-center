@@ -13,7 +13,7 @@ const VALID_STATUSES = new Set<string>(Object.values(ProductStatus));
 export async function GET(req: Request) {
   const actor = await requirePermission(PERMISSIONS.PRODUCTS_EXPORT);
   // Cost is a pricing figure: the column is included only for pricing.view
-  // (owner decision, 2026-12-30), as on the products list and product page.
+  // (owner decision, 2026-12-29), as on the products list and product page.
   const maySeeCost = userHasPermission(actor, PERMISSIONS.PRICING_VIEW);
   const { searchParams } = new URL(req.url);
   const statusParam = searchParams.get("status");
@@ -34,10 +34,10 @@ export async function GET(req: Request) {
       store: { select: { name: true } },
       category: { select: { name: true } },
       variants: {
-        select: { sku: true, price: true, costPrice: true, stockLevel: true, status: true },
+        select: { sku: true, price: true, costPrice: maySeeCost, stockLevel: true, status: true },
       },
       supplierProducts: {
-        select: { supplier: { select: { code: true, name: true } }, supplierSku: true, cost: true },
+        select: { supplier: { select: { code: true, name: true } }, supplierSku: true },
       },
     },
     take: 10000,
@@ -98,7 +98,7 @@ export async function GET(req: Request) {
     actorUserId: actor.id,
     action: "export.products.csv",
     entityType: "product",
-    afterData: { rows: products.length, status, storeId },
+    afterData: { rows: products.length, status, storeId, includesCost: maySeeCost },
   });
 
   return csvResponse(`products-${new Date().toISOString().slice(0, 10)}.csv`, csv);
