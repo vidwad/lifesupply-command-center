@@ -55,6 +55,9 @@ export async function lastPublishedDescriptionHtml(
     take: 10,
     select: { requestPayload: true },
   });
+  // A restore newer than the last publish put the store's own description
+  // back (2026-12-30): nothing of Studio's is on the listing now.
+  if (logs[0] && isRestorePayload(logs[0].requestPayload)) return null;
   const log = logs.find((row) => !isRestorePayload(row.requestPayload));
   const payload = log?.requestPayload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;

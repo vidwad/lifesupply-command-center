@@ -142,6 +142,25 @@ not agree with the linked listing's is flagged for a person to check. What Studi
 counts distinct images since the last restore of the listing, and a description since the last
 restore of it. `store-listings.ts` reads only.
 
+**The backlog (owner, 2026-12-30).** `/products/studio/copy-to-store` ("Copy to other store" on
+the Studio list) lists the projects whose content was published to their main listing and never
+copied to the same SKU on another store: 325 to WellmartMedical.com and 7 to LifeSupply.ca on December
+30, 2026. A candidate's main listing is live and has had a publish (a restore is not one), the other
+store lists the same SKU live, that listing has received nothing from the project, has no Studio
+project of its own and is not linked to another project, and the names agree (`twin-backlog.ts`,
+reads only). Also left out: a project whose main listing was restored after its last publish, a
+copy that already failed or was refused for a reason of its own since that publish (it waits for a
+person), and a SKU listed more than once on the target store. A Super Admin ticks the approval and
+presses a batch of 5 or 10: `copyTwinBacklog`
+in `publish.ts` links each listing and sends it through `publishToTwinListing`, so every gate above
+applies to each project; the switches are read again before each one; a refusal is noted, the link
+the batch made for it is removed, and the batch goes on; a write that fails, a switch turned off or
+an unexpected error stops it. One batch per store at a time; no schedule and no worker; a batch
+stops starting new projects after ten minutes. A project partly sent before a failure leaves the
+backlog and is finished from its own page. The last published description now reads as none when a
+restore is newer than it, which also keeps the single twin publish from sending restored content. Audited per
+project, and once per batch as `product_studio.twin_backlog_batch`.
+
 **Compact layout and the wrong-listing warning (owner, 2026-12-30).** The card names the product and
 SKU once, gives one row per store (price, photos at the last sync, description, what Studio
 published, a status: main listing, up to date, items to send, or Link), and shows the publish

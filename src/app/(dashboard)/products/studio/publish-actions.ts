@@ -16,8 +16,10 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission } from "@/server/permissions";
 import { ProductStudioInputError } from "@/server/services/product-studio";
 import {
+  copyTwinBacklog,
   publishProductStudioProject,
   publishToTwinListing,
+  type TwinBacklogResult,
   setAssetUploadMark,
   setDescriptionUploadMark,
   setMainImage,
@@ -143,5 +145,47 @@ export async function publishToTwinAction(
       : { ok: result.message, items: result.items };
   } catch (error) {
     return actionError(error);
+  }
+}
+
+export type TwinBacklogActionState =
+  | { error?: string; ok?: string; result?: TwinBacklogResult }
+  | undefined;
+
+/**
+ * Copies the next batch of the backlog to the target store (2026-12-30): each
+ * project published to one store and never copied to its listing there. A
+ * Super Admin presses each batch and ticks the approval.
+ */
+export async function copyTwinBacklogAction(
+  _previous: TwinBacklogActionState,
+  formData: FormData,
+): Promise<TwinBacklogActionState> {
+  const user = await requirePublisher();
+  try {
+    const result = await copyTwinBacklog({
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      targetStoreId: String(formData.get("storeId") ?? ""),
+      limit: Number(formData.get("limit")),
+      approve: formData.get("approve") === "on",
+    });
+    revalidatePath("/products/studio/copy-to-store");
+    const sent = result.items.filter((i) => i.status === "sent").length;
+    const summary =
+      `${sent} sent, ${result.items.length - sent} not sent.` +
+      ({
+        done: "",
+        write_failed: " Stopped at a write that failed; nothing after it was tried.",
+        time: " Stopped at the time limit; press again for the rest.",
+        switched_off: " Stopped: a publish switch was turned off.",
+        error: " Stopped on an unexpected error; nothing after it was tried.",
+      }[result.stoppedBecause] ?? "");
+    return result.stoppedBecause === "done" || result.stoppedBecause === "time"
+      ? { ok: summary, result }
+      : { error: summary, result };
+  } catch (error) {
+    if (error instanceof ProductStudioInputError) return { error: error.message };
+    throw error;
   }
 }

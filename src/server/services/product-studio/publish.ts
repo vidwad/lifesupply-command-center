@@ -53,6 +53,12 @@
  * a composition that a newer revision replaces, and never changes the
  * thumbnail, name, price, SKU, stock or visibility.
  *
+ * copyTwinBacklog (2026-12-30) works through the projects whose content was
+ * published to one store and never copied to the same product on another, a
+ * batch a Super Admin presses at a time: each project is linked and sent
+ * through publishToTwinListing, so every gate above applies to each one, and
+ * the batch stops at the first write that fails. No schedule, no worker.
+ *
  * READ-ONLY helpers live in publish-read.ts so a page render never loads this
  * module. Only the publish server actions, autopilot-publish.ts and that
  * restore script may import this file.
@@ -89,6 +95,7 @@ import {
   selectPublishItems,
   type PublishCandidate,
   type PublishTarget,
+  MAX_TWIN_BACKLOG_BATCH,
 } from "./publish-eligibility";
 import { flagsBlockingPublish, lastPublishedDescriptionHtml } from "./publish-read";
 import {
@@ -97,6 +104,8 @@ import {
   type RestorePlan,
   type RestoreSource,
 } from "./restore-plan";
+import { listTwinBacklog } from "./twin-backlog";
+import { linkTwinListing } from "./twin-links";
 import { planTwinPublish } from "./twin-publish-plan";
 import { isWorkflowBusy } from "./workflow-progress";
 import { looseSkuKey } from "@/lib/sku-match";
@@ -1387,89 +1396,8 @@ export async function publishToTwinListing(args: {
     return refuse("busy", "Wait for the worker to finish with this project.");
   }
 
-  const twinAssets = await prisma.productStudioAsset.findMany({
-    where: { projectId: row.id },
-    select: { ...ASSET_SELECT, origin: true, storeProductId: true, keepForListing: true },
-  });
-  // A kept photo is sent only if it came from the main listing or from a
-  // listing that is plainly the same product: the same SKU, an agreeing name.
-  const photoSourceIds = [
-    ...new Set(
-      twinAssets
-        .map((asset) => asset.storeProductId)
-        .filter((id): id is string => !!id && id !== main.id),
-    ),
-  ];
-  const photoSources =
-    photoSourceIds.length > 0
-      ? await prisma.product.findMany({
-          // Live listings only, as the project page counts them.
-          where: { id: { in: photoSourceIds }, deletedAt: null },
-          select: { id: true, name: true, sku: true },
-        })
-      : [];
-  const trustedPhotoSources = new Set([
-    main.id,
-    ...photoSources
-      .filter(
-        (source) =>
-          looseSkuKey(source.sku) === looseSkuKey(main.sku) &&
-          listingMatchesProject(source.name, main.name).ok,
-      )
-      .map((source) => source.id),
-  ]);
-  const plan = planTwinPublish({
-    twinProductId: twin.id,
-    title: row.confirmedTitle ?? row.title,
-    assets: twinAssets,
-    compositions: row.compositions,
-    mainDescriptionHtml: await lastPublishedDescriptionHtml(row.id, main.id),
-    twinLogs: await prisma.productStudioPublishLog.findMany({
-      where: { projectId: row.id, productId: twin.id, status: "succeeded" },
-      orderBy: { createdAt: "asc" },
-      select: { kind: true, assetId: true, bigCommerceImageId: true, requestPayload: true },
-    }),
-    trustedPhotoSources,
-  });
-  // An approval covers the content it was given for; new content asks again.
-  const approvalNeeded = !link.approvedAt || link.approvedFingerprint !== plan.contentFingerprint;
-  if (approvalNeeded && !args.approve) {
-    return refuse(
-      "not_approved",
-      link.approvedAt
-        ? "The content has changed since it was approved for that listing. Tick the box to approve it again."
-        : "Tick the box to approve the same images and description on that listing.",
-    );
-  }
-  if (plan.images.length === 0 && !plan.descriptionHtml) {
-    return {
-      status: "nothing_to_send",
-      items: [],
-      message:
-        "That listing already has everything published to the main listing and every kept photo.",
-    };
-  }
-
-  const context = {
-    projectId: row.id,
-    twinProductId: twin.id,
-    storeId: target.storeId,
-    sku: target.sku,
-    bigCommerceProductId: target.sourceProductId,
-  };
-  await writeAudit({
-    actorUserId: args.actorUserId,
-    action: "product_studio.twin_publish_requested",
-    entityType: "ProductStudioProject",
-    entityId: row.id,
-    afterData: {
-      ...context,
-      images: plan.images.map((item) => ({ assetId: item.assetId, source: item.source })),
-      description: plan.descriptionHtml != null,
-    },
-  });
-
-  // One publish to a listing at a time: a second press finds it held.
+  // One publish to a listing at a time: a second press finds it held. Taken
+  // before the plan is read, so a run that just finished is seen in the plan.
   const holdUntil = new Date(Date.now() + TWIN_PUBLISH_HOLD_MS);
   const claimed = await prisma.productStudioListing.updateMany({
     where: {
@@ -1485,6 +1413,88 @@ export async function publishToTwinListing(args: {
     );
   }
   try {
+    const twinAssets = await prisma.productStudioAsset.findMany({
+      where: { projectId: row.id },
+      select: { ...ASSET_SELECT, origin: true, storeProductId: true, keepForListing: true },
+    });
+    // A kept photo is sent only if it came from the main listing or from a
+    // listing that is plainly the same product: the same SKU, an agreeing name.
+    const photoSourceIds = [
+      ...new Set(
+        twinAssets
+          .map((asset) => asset.storeProductId)
+          .filter((id): id is string => !!id && id !== main.id),
+      ),
+    ];
+    const photoSources =
+      photoSourceIds.length > 0
+        ? await prisma.product.findMany({
+            // Live listings only, as the project page counts them.
+            where: { id: { in: photoSourceIds }, deletedAt: null },
+            select: { id: true, name: true, sku: true },
+          })
+        : [];
+    const trustedPhotoSources = new Set([
+      main.id,
+      ...photoSources
+        .filter(
+          (source) =>
+            looseSkuKey(source.sku) === looseSkuKey(main.sku) &&
+            listingMatchesProject(source.name, main.name).ok,
+        )
+        .map((source) => source.id),
+    ]);
+    const plan = planTwinPublish({
+      twinProductId: twin.id,
+      title: row.confirmedTitle ?? row.title,
+      assets: twinAssets,
+      compositions: row.compositions,
+      mainDescriptionHtml: await lastPublishedDescriptionHtml(row.id, main.id),
+      twinLogs: await prisma.productStudioPublishLog.findMany({
+        where: { projectId: row.id, productId: twin.id, status: "succeeded" },
+        orderBy: { createdAt: "asc" },
+        select: { kind: true, assetId: true, bigCommerceImageId: true, requestPayload: true },
+      }),
+      trustedPhotoSources,
+    });
+    // An approval covers the content it was given for; new content asks again.
+    const approvalNeeded = !link.approvedAt || link.approvedFingerprint !== plan.contentFingerprint;
+    if (approvalNeeded && !args.approve) {
+      return refuse(
+        "not_approved",
+        link.approvedAt
+          ? "The content has changed since it was approved for that listing. Tick the box to approve it again."
+          : "Tick the box to approve the same images and description on that listing.",
+      );
+    }
+    if (plan.images.length === 0 && !plan.descriptionHtml) {
+      return {
+        status: "nothing_to_send",
+        items: [],
+        message:
+          "That listing already has everything published to the main listing and every kept photo.",
+      };
+    }
+
+    const context = {
+      projectId: row.id,
+      twinProductId: twin.id,
+      storeId: target.storeId,
+      sku: target.sku,
+      bigCommerceProductId: target.sourceProductId,
+    };
+    await writeAudit({
+      actorUserId: args.actorUserId,
+      action: "product_studio.twin_publish_requested",
+      entityType: "ProductStudioProject",
+      entityId: row.id,
+      afterData: {
+        ...context,
+        images: plan.images.map((item) => ({ assetId: item.assetId, source: item.source })),
+        description: plan.descriptionHtml != null,
+      },
+    });
+
     const credentialOutcome = await resolveStoreCredentials(target.storeId);
     if (!credentialOutcome.ok) return refuse("missing_credentials", credentialOutcome.reason);
     const credentials = credentialOutcome.credentials;
@@ -1730,6 +1740,195 @@ export async function publishToTwinListing(args: {
     await prisma.productStudioListing.updateMany({
       where: { id: link.id, publishingUntil: holdUntil },
       data: { publishingUntil: null },
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// The backlog of content never copied to the other store (2026-12-30).
+// ---------------------------------------------------------------------------
+
+export { TWIN_BACKLOG_BATCH_SIZES } from "./publish-eligibility";
+
+/** A batch stops starting new projects after this long. */
+const TWIN_BACKLOG_TIME_BUDGET_MS = 10 * 60_000;
+
+export type TwinBacklogItem = {
+  projectId: string;
+  title: string;
+  sku: string;
+  status: "sent" | "nothing_to_send" | "refused" | "failed";
+  message: string;
+};
+
+export type TwinBacklogResult = {
+  items: TwinBacklogItem[];
+  stoppedBecause: "done" | "write_failed" | "time" | "switched_off" | "error";
+};
+
+/** One batch per target store at a time, in this process (one web instance). */
+const runningBacklogStores = new Set<string>();
+
+/**
+ * Links and publishes the next `limit` backlog projects to their listing on
+ * the target store, one after another. The ticked box is the Super Admin's
+ * approval of each project's content on its listing there, recorded per link
+ * as publishToTwinListing records it. A refusal (a name check, a twin with
+ * its own project) is noted, the link this batch made for it is removed, and
+ * the batch goes on; a write that fails, the publish switches turning off,
+ * or an unexpected error stops it. The batch audit is written whatever
+ * happened.
+ */
+export async function copyTwinBacklog(args: {
+  actorUserId: string;
+  actorPermissions: readonly string[];
+  targetStoreId: string;
+  limit: number;
+  approve: boolean;
+}): Promise<TwinBacklogResult> {
+  if (!requirePublishPermission(args.actorPermissions)) {
+    throw new ProductStudioInputError(
+      "Copying to another store needs the same permission as publishing.",
+    );
+  }
+  if (!args.approve) {
+    throw new ProductStudioInputError(
+      "Tick the box to approve each project's content on its listing in that store.",
+    );
+  }
+  const store = args.targetStoreId
+    ? await prisma.store.findUnique({
+        where: { id: args.targetStoreId },
+        select: { id: true, platform: true },
+      })
+    : null;
+  if (!store || store.platform !== "bigcommerce") {
+    throw new ProductStudioInputError("Choose the store to copy to.");
+  }
+  const off = await flagsBlockingPublish();
+  if (off.length > 0) {
+    throw new ProductStudioInputError(
+      "Publishing is disabled. These flags must all be on: " + off.join(", ") + ".",
+    );
+  }
+  if (runningBacklogStores.has(store.id)) {
+    throw new ProductStudioInputError(
+      "A batch to that store is already running. Wait for it to finish.",
+    );
+  }
+  runningBacklogStores.add(store.id);
+  // A row when a batch starts, so a merge can see one is running (CLAUDE.md).
+  await writeAudit({
+    actorUserId: args.actorUserId,
+    action: "product_studio.twin_backlog_batch_started",
+    entityType: "Store",
+    entityId: store.id,
+    afterData: { limit: args.limit },
+  });
+  const limit = Math.min(Math.max(1, Math.trunc(args.limit) || 0), MAX_TWIN_BACKLOG_BATCH);
+  const deadline = Date.now() + TWIN_BACKLOG_TIME_BUDGET_MS;
+  const items: TwinBacklogItem[] = [];
+  let stoppedBecause: TwinBacklogResult["stoppedBecause"] = "done";
+  try {
+    const candidates = (await listTwinBacklog(store.id)).slice(0, limit);
+    for (const candidate of candidates) {
+      if (Date.now() > deadline) {
+        stoppedBecause = "time";
+        break;
+      }
+      // The kill switch is read before each project, not only once.
+      if ((await flagsBlockingPublish()).length > 0) {
+        stoppedBecause = "switched_off";
+        break;
+      }
+      const base = {
+        projectId: candidate.projectId,
+        title: candidate.projectTitle,
+        sku: candidate.sku,
+      };
+      const hadLink = await prisma.productStudioListing.findUnique({
+        where: {
+          projectId_productId: {
+            projectId: candidate.projectId,
+            productId: candidate.twinProductId,
+          },
+        },
+        select: { id: true },
+      });
+      try {
+        await linkTwinListing({
+          projectId: candidate.projectId,
+          productId: candidate.twinProductId,
+          actorUserId: args.actorUserId,
+        });
+        const result = await publishToTwinListing({
+          actorUserId: args.actorUserId,
+          actorPermissions: args.actorPermissions,
+          projectId: candidate.projectId,
+          productId: candidate.twinProductId,
+          approve: true,
+        });
+        items.push({
+          ...base,
+          status:
+            result.status === "succeeded"
+              ? "sent"
+              : result.status === "nothing_to_send"
+                ? "nothing_to_send"
+                : "failed",
+          message: result.message,
+        });
+        if (result.status === "failed") {
+          stoppedBecause = "write_failed";
+          break;
+        }
+      } catch (error) {
+        if (!(error instanceof ProductStudioInputError)) {
+          items.push({
+            ...base,
+            status: "failed",
+            message: error instanceof Error ? error.message : "Unexpected error.",
+          });
+          stoppedBecause = "error";
+          logger.error({ err: error, ...base }, "twin backlog batch stopped on an error");
+          break;
+        }
+        items.push({ ...base, status: "refused", message: error.message });
+        // A link this batch made for a project it then could not send is
+        // removed, so it neither shows as chosen nor blocks another project.
+        if (!hadLink) {
+          await prisma.productStudioListing.deleteMany({
+            where: { projectId: candidate.projectId, productId: candidate.twinProductId },
+          });
+        }
+      }
+    }
+    return { items, stoppedBecause };
+  } catch (error) {
+    stoppedBecause = "error";
+    throw error;
+  } finally {
+    runningBacklogStores.delete(store.id);
+    await writeAudit({
+      actorUserId: args.actorUserId,
+      action: "product_studio.twin_backlog_batch",
+      entityType: "Store",
+      entityId: store.id,
+      afterData: {
+        limit,
+        stoppedBecause,
+        counts: {
+          sent: items.filter((i) => i.status === "sent").length,
+          nothingToSend: items.filter((i) => i.status === "nothing_to_send").length,
+          refused: items.filter((i) => i.status === "refused").length,
+          failed: items.filter((i) => i.status === "failed").length,
+        },
+        projects: items.map((i) => ({
+          projectId: i.projectId,
+          status: i.status,
+          message: i.status === "sent" ? null : i.message.slice(0, 300),
+        })),
+      },
     });
   }
 }
