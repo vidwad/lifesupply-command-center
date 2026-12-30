@@ -23,6 +23,7 @@ import { getAutomationDashboard } from "@/server/services/automation";
 import { requirePermission } from "@/server/permissions";
 
 import { StuckSyncReapButton } from "./stuck-sync-reap-button";
+import { maySeeOthersAiOutput } from "@/server/services/ai/output-access";
 
 export const metadata = { title: "Automation Center" };
 export const dynamic = "force-dynamic";
@@ -53,7 +54,9 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 export default async function AutomationPage() {
-  await requirePermission(PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
+  const user = await requirePermission(PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
+  // Other people's AI prompts are shown only with pricing.view (output-access.ts).
+  const maySeeAiText = maySeeOthersAiOutput(user);
   const data = await getAutomationDashboard();
 
   return (
@@ -330,7 +333,7 @@ export default async function AutomationPage() {
                           : "—"}
                       </TD>
                       <TD className="max-w-md truncate text-xs text-muted-foreground">
-                        {a.promptPreview}
+                        {maySeeAiText ? a.promptPreview : "—"}
                       </TD>
                     </TR>
                   ))}

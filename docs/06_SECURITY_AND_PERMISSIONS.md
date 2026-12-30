@@ -484,7 +484,11 @@ Stored AI output follows the same rule (owner decision, the same day; `ai/output
 run, analyst answer or assistant reply is written with its author's permissions, so it is readable by
 its author and by others only with `pricing.view`: the agent run list and detail, turning another
 person's recommendation into a task, the AI Analyst's recent outputs and AI output review all apply
-it. The shared dashboard briefing has carried no per-product margins since PR #397; one generated
-before then is shown, on the page and in the AI dashboard snapshot, only to `pricing.view` holders.
-The supplier page's 90-day spend, a sum of line costs, needs `pricing.view` too.
+it, and the automation centre shows other people's prompt previews only with it. The shared
+dashboard briefing has carried no per-product margins since PR #397; whether a stored one did is read
+from its own prompt (the low-margin section heading), and such a briefing is shown, on the page and in
+the AI dashboard snapshot, only to `pricing.view` holders. The supplier page's 90-day spend, a sum of
+line costs, needs `pricing.view` too. Two consequences for the owner: a role with `ai.view_logs` but
+not `pricing.view` (the seed Developer / Technical Admin) sees only its own output in AI output
+review, and recommendation text a person turns into a task is readable by every `tasks.view` holder.
 `ai/output-access.test.ts` holds each reader.

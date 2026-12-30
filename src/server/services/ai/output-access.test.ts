@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import { PERMISSIONS } from "@/lib/permissions";
 
 import {
-  BRIEFING_WITHOUT_MARGINS_SINCE,
+  LOW_MARGIN_BRIEFING_HEADING,
+  briefingIncludesProductMargins,
   agentRunReaderWhere,
   aiOutputReaderWhere,
   mayReadAiOutput,
@@ -34,12 +35,21 @@ describe("stored AI output access (2026-12-29)", () => {
     expect(agentRunReaderWhere(marketing)).toEqual({ triggeredById: "m" });
   });
 
-  it("shows an earlier shared briefing only to pricing.view", () => {
-    const before = new Date(BRIEFING_WITHOUT_MARGINS_SINCE.getTime() - 60_000);
-    const after = new Date(BRIEFING_WITHOUT_MARGINS_SINCE.getTime() + 60_000);
-    expect(mayReadSharedBriefing(pricing, before)).toBe(true);
-    expect(mayReadSharedBriefing(marketing, before.toISOString())).toBe(false);
-    expect(mayReadSharedBriefing(marketing, after.toISOString())).toBe(true);
+  it("shows a shared briefing that carried margins only to pricing.view", () => {
+    expect(
+      briefingIncludesProductMargins(`Context\n${LOW_MARGIN_BRIEFING_HEADING} (<35%)\n- Cane`),
+    ).toBe(true);
+    expect(briefingIncludesProductMargins("Context\n## Top products (last 90d)\n- Cane")).toBe(
+      false,
+    );
+    expect(mayReadSharedBriefing(pricing, { includesProductMargins: true })).toBe(true);
+    expect(mayReadSharedBriefing(marketing, { includesProductMargins: true })).toBe(false);
+    expect(mayReadSharedBriefing(marketing, { includesProductMargins: false })).toBe(true);
+  });
+
+  it("the briefing context still writes the heading the check looks for", () => {
+    const ai = readFileSync(path.join(process.cwd(), "src/server/services/ai/index.ts"), "utf8");
+    expect(ai).toContain("lines.push(`${LOW_MARGIN_BRIEFING_HEADING} (<35%, last 90d)`)");
   });
 });
 
@@ -68,17 +78,29 @@ describe("every reader of stored AI output applies it", () => {
       "...aiOutputReaderWhere(user)",
     );
     expect(read("src/server/services/ai/review.ts")).toContain(
-      "if (filters.userId) where.userId = filters.userId;",
+      "if (filters.userId !== undefined) where.userId = filters.userId;",
+    );
+    expect(read("src/server/services/ai/index.ts")).toContain(
+      "...(opts.userId !== undefined ? { userId: opts.userId } : {})",
     );
   });
 
   it("the dashboard briefing, on the page and in the AI snapshot", () => {
     const page = read("src/app/(dashboard)/dashboard/page.tsx");
-    expect(page).toContain("mayReadSharedBriefing(user, data.aiBriefing.createdAt)");
+    expect(page).toContain("mayReadSharedBriefing(user, data.aiBriefing)");
     expect(page).toContain("briefing={briefing}");
     expect(page).not.toContain("briefing={data.aiBriefing}");
     expect(read("src/server/services/ai/index.ts")).toContain(
-      "BRIEFING_WITHOUT_MARGINS_SINCE.getTime()",
+      "!canPricing && next.aiBriefing?.includesProductMargins",
+    );
+    expect(read("src/server/services/dashboard/index.ts")).toContain(
+      "includesProductMargins: briefingIncludesProductMargins(briefing.prompt)",
+    );
+  });
+
+  it("the automation centre shows other people's AI prompts only with pricing.view", () => {
+    expect(read("src/app/(dashboard)/automation/page.tsx")).toContain(
+      'maySeeAiText ? a.promptPreview : "—"',
     );
   });
 });

@@ -288,7 +288,8 @@ export const AGENT_TOOLS: Record<string, AgentTool> = {
             modelName: true,
             status: true,
             createdAt: true,
-            warnings: true,
+            // No warnings: an agent's are model-written and can name a margin
+            // (output-access.ts, 2026-12-29).
           },
         }),
         prisma.featureFlag.findMany({

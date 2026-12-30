@@ -9,8 +9,10 @@
  * another person's recommendation into a task all apply this.
  *
  * The shared dashboard briefing is read by everyone with dashboard.view. It
- * has carried no per-product margins since PR #397 (deployed by 2026-12-30 05:25
- * UTC); one generated before then is shown only to pricing.view holders.
+ * has carried no per-product margins since PR #397; whether a stored one did
+ * is read from its own prompt, which holds the low-margin section heading
+ * exactly when the margins were sent. Such a briefing is shown only to
+ * pricing.view holders.
  *
  * Pure: no database, so it is tested directly.
  */
@@ -38,11 +40,18 @@ export function agentRunReaderWhere(viewer: Viewer): { triggeredById?: string } 
   return maySeeOthersAiOutput(viewer) ? {} : { triggeredById: viewer.id };
 }
 
-/** Briefings generated from this moment carry no per-product margins (PR #397). */
-export const BRIEFING_WITHOUT_MARGINS_SINCE = new Date("2026-12-30T05:25:00Z");
+/** The heading the briefing context gives the low-margin products (ai/index.ts). */
+export const LOW_MARGIN_BRIEFING_HEADING = "## Low-margin products";
 
-/** True when the viewer may read the shared dashboard briefing created at `createdAt`. */
-export function mayReadSharedBriefing(viewer: Viewer, createdAt: Date | string): boolean {
-  if (maySeeOthersAiOutput(viewer)) return true;
-  return new Date(createdAt).getTime() >= BRIEFING_WITHOUT_MARGINS_SINCE.getTime();
+/** True when a stored briefing prompt carried per-product margins. */
+export function briefingIncludesProductMargins(prompt: string): boolean {
+  return prompt.includes(LOW_MARGIN_BRIEFING_HEADING);
+}
+
+/** True when the viewer may read the shared dashboard briefing. */
+export function mayReadSharedBriefing(
+  viewer: Viewer,
+  briefing: { includesProductMargins: boolean },
+): boolean {
+  return maySeeOthersAiOutput(viewer) || !briefing.includesProductMargins;
 }

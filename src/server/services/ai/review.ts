@@ -34,7 +34,7 @@ export async function listAiOutputsForReview(filters: ListReviewFilters = {}) {
   const where: Prisma.AiOutputWhereInput = {};
   if (filters.module) where.module = filters.module;
   if (filters.status) where.status = filters.status;
-  if (filters.userId) where.userId = filters.userId;
+  if (filters.userId !== undefined) where.userId = filters.userId;
   return prisma.aiOutput.findMany({
     where,
     orderBy: { createdAt: "desc" },

@@ -13,7 +13,7 @@ import {
 } from "@/server/services/dashboard";
 
 import { aiCall } from "./call";
-import { BRIEFING_WITHOUT_MARGINS_SINCE } from "@/server/services/ai/output-access";
+import { LOW_MARGIN_BRIEFING_HEADING } from "@/server/services/ai/output-access";
 
 export { AiNotConfiguredError, AiProviderNotConfiguredError } from "./errors";
 
@@ -79,7 +79,7 @@ export function buildBriefingContext(
 
   if (data.lowMarginProducts.length > 0) {
     lines.push("");
-    lines.push("## Low-margin products (<35%, last 90d)");
+    lines.push(`${LOW_MARGIN_BRIEFING_HEADING} (<35%, last 90d)`);
     for (const p of data.lowMarginProducts.slice(0, 3)) {
       lines.push(`- ${p.name}: ${pct(p.marginPct)} margin on ${fmt(p.revenue)}`);
     }
@@ -186,11 +186,7 @@ export function filterDashboardForAi(
     redactedSections.push("product margins");
   }
   // A briefing generated before PR #397 may name low-margin products.
-  if (
-    !canPricing &&
-    next.aiBriefing &&
-    new Date(next.aiBriefing.createdAt).getTime() < BRIEFING_WITHOUT_MARGINS_SINCE.getTime()
-  ) {
+  if (!canPricing && next.aiBriefing?.includesProductMargins) {
     next = { ...next, aiBriefing: null };
     redactedSections.push("earlier briefing");
   }
@@ -501,7 +497,7 @@ export async function listRecentAiOutputs(
   return prisma.aiOutput.findMany({
     where: {
       ...(opts.module ? { module: opts.module } : {}),
-      ...(opts.userId ? { userId: opts.userId } : {}),
+      ...(opts.userId !== undefined ? { userId: opts.userId } : {}),
     },
     orderBy: { createdAt: "desc" },
     take: opts.limit ?? 10,

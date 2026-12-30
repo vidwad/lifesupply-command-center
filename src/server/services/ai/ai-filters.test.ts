@@ -129,7 +129,7 @@ describe("filterDashboardForAi", () => {
     expect(result.data.topProducts.length).toBe(1);
   });
 
-  it("drops a briefing generated before the margin change without pricing.view", () => {
+  it("drops a briefing that carried product margins without pricing.view", () => {
     const old = {
       ...makeDashboard(),
       aiBriefing: {
@@ -138,6 +138,7 @@ describe("filterDashboardForAi", () => {
         createdAt: "2026-12-29T12:00:00.000Z",
         modelName: "m",
         status: "generated",
+        includesProductMargins: true,
       },
     };
     const without = filterDashboardForAi(old, [
@@ -152,12 +153,9 @@ describe("filterDashboardForAi", () => {
       "pricing.view",
     ]);
     expect(withPricing.data.aiBriefing?.id).toBe("b");
-    const fresh = {
-      ...old,
-      aiBriefing: { ...old.aiBriefing, createdAt: "2026-12-31T00:00:00.000Z" },
-    };
+    const clean = { ...old, aiBriefing: { ...old.aiBriefing, includesProductMargins: false } };
     expect(
-      filterDashboardForAi(fresh, ["ai.use_financial_context", "ai.use_customer_context"]).data
+      filterDashboardForAi(clean, ["ai.use_financial_context", "ai.use_customer_context"]).data
         .aiBriefing?.id,
     ).toBe("b");
   });

@@ -17,11 +17,18 @@ type Props = {
     status: string;
   } | null;
   canRegenerate?: boolean;
+  /** A briefing exists but carries product margins the reader may not see. */
+  withheld?: boolean;
   /** Added to the card, so a page can size it (the dashboard pins it to its row). */
   className?: string;
 };
 
-export function AiBriefingPanel({ briefing, canRegenerate = false, className }: Props) {
+export function AiBriefingPanel({
+  briefing,
+  canRegenerate = false,
+  withheld = false,
+  className,
+}: Props) {
   if (!briefing) {
     return (
       <Card className={cn("flex h-full flex-col", className)}>
@@ -34,8 +41,12 @@ export function AiBriefingPanel({ briefing, canRegenerate = false, className }: 
         <CardContent className="flex flex-1 items-center">
           <EmptyState
             icon={Bot}
-            title="No AI briefings yet"
-            description="Once an OpenAI API key is configured, click Regenerate to produce a fresh briefing from today's data."
+            title={withheld ? "Briefing not shown" : "No AI briefings yet"}
+            description={
+              withheld
+                ? "The latest briefing includes product margins, which need pricing access. A newly generated briefing leaves them out."
+                : "Once an OpenAI API key is configured, click Regenerate to produce a fresh briefing from today's data."
+            }
             className="w-full"
           />
         </CardContent>

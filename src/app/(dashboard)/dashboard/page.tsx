@@ -57,9 +57,7 @@ export default async function DashboardPage() {
   // A briefing generated before PR #397 may name low-margin products; it is
   // shown only to pricing.view holders (output-access.ts).
   const briefing =
-    data.aiBriefing && mayReadSharedBriefing(user, data.aiBriefing.createdAt)
-      ? data.aiBriefing
-      : null;
+    data.aiBriefing && mayReadSharedBriefing(user, data.aiBriefing) ? data.aiBriefing : null;
 
   const sales = data.storeSales;
   const windowCaption = `vs. prior ${sales.windowDays} days`;
@@ -241,6 +239,7 @@ export default async function DashboardPage() {
           <div className={briefing ? "lg:relative lg:min-h-[24rem]" : undefined}>
             <AiBriefingPanel
               briefing={briefing}
+              withheld={data.aiBriefing != null && briefing == null}
               canRegenerate={canRegenerateBriefing}
               className={briefing ? "lg:absolute lg:inset-0 lg:h-auto" : undefined}
             />
