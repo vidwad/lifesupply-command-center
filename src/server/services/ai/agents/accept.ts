@@ -67,8 +67,13 @@ export async function acceptAgentRecommendation(args: {
   runId: string;
   recommendationIndex: number;
   actorUserId: string;
+  /** The actor holds pricing.view and so may read other people's runs (output-access.ts). */
+  actorMaySeeOthers: boolean;
 }): Promise<{ taskId: string }> {
   const run = await prisma.agentRun.findUniqueOrThrow({ where: { id: args.runId } });
+  if (!args.actorMaySeeOthers && run.triggeredById !== args.actorUserId) {
+    throw new Error("No such agent run.");
+  }
   if (run.status !== "succeeded" || !run.outputJson) {
     throw new Error("Only successful agent runs have recommendations to accept.");
   }

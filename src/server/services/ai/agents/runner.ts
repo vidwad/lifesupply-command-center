@@ -201,8 +201,10 @@ export async function runAgent(input: RunAgentInput): Promise<RunAgentResult> {
 // Queries for the UI
 // ---------------------------------------------------------------------------
 
-export async function listAgentRuns(limit = 25) {
+/** `where` narrows the list to what the reader may see (output-access.ts). */
+export async function listAgentRuns(limit = 25, where: Prisma.AgentRunWhereInput = {}) {
   return prisma.agentRun.findMany({
+    where,
     orderBy: { startedAt: "desc" },
     take: limit,
     include: { triggeredBy: { select: { name: true, email: true } } },

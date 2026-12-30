@@ -8,6 +8,7 @@ import { acceptAgentRecommendation } from "@/server/services/ai/agents/accept";
 import { getAgent } from "@/server/services/ai/agents/registry";
 import { AgentRunError, runAgent } from "@/server/services/ai/agents/runner";
 import { requirePermission } from "@/server/permissions";
+import { maySeeOthersAiOutput } from "@/server/services/ai/output-access";
 
 export type AgentActionState = { error?: string; ok?: string } | undefined;
 
@@ -59,6 +60,7 @@ export async function acceptRecommendationAction(
       runId,
       recommendationIndex: index,
       actorUserId: actor.id,
+      actorMaySeeOthers: maySeeOthersAiOutput(actor),
     });
     revalidatePath(`/ai-analyst/agents/${runId}`);
     revalidatePath("/tasks");

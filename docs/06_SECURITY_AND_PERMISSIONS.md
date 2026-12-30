@@ -480,8 +480,11 @@ payloads, which carry cost), the AI dashboard snapshots, the agents' `low_margin
 tool tests hold each of them. Company-level financial figures keep their own
 `ai.use_financial_context` and finance permissions.
 
-Still open, for the owner: AI output already written is readable beyond its author. Agent runs and
-the AI Analyst's recent outputs are listed to every `ai.use` holder and Output review to
-`ai.view_logs`, so a run or answer produced for a `pricing.view` holder can show margins to someone
-without it, and briefings generated before this change may still name low-margin products until the
-next is generated. The supplier page's 90-day spend is a sum of line costs and is not gated.
+Stored AI output follows the same rule (owner decision, the same day; `ai/output-access.ts`). An agent
+run, analyst answer or assistant reply is written with its author's permissions, so it is readable by
+its author and by others only with `pricing.view`: the agent run list and detail, turning another
+person's recommendation into a task, the AI Analyst's recent outputs and AI output review all apply
+it. The shared dashboard briefing has carried no per-product margins since PR #397; one generated
+before then is shown, on the page and in the AI dashboard snapshot, only to `pricing.view` holders.
+The supplier page's 90-day spend, a sum of line costs, needs `pricing.view` too.
+`ai/output-access.test.ts` holds each reader.

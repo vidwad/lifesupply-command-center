@@ -13,6 +13,7 @@ import {
 } from "@/server/services/dashboard";
 
 import { aiCall } from "./call";
+import { BRIEFING_WITHOUT_MARGINS_SINCE } from "@/server/services/ai/output-access";
 
 export { AiNotConfiguredError, AiProviderNotConfiguredError } from "./errors";
 
@@ -183,6 +184,15 @@ export function filterDashboardForAi(
   } else if (!canPricing && next.lowMarginProducts.length > 0) {
     next = { ...next, lowMarginProducts: [] };
     redactedSections.push("product margins");
+  }
+  // A briefing generated before PR #397 may name low-margin products.
+  if (
+    !canPricing &&
+    next.aiBriefing &&
+    new Date(next.aiBriefing.createdAt).getTime() < BRIEFING_WITHOUT_MARGINS_SINCE.getTime()
+  ) {
+    next = { ...next, aiBriefing: null };
+    redactedSections.push("earlier briefing");
   }
 
   return { data: next, redactedSections };
@@ -484,9 +494,15 @@ export async function getLatestOpportunityAnalysis(opportunityId: string) {
 
 // -----------------------------------------------------------------------------
 
-export async function listRecentAiOutputs(opts: { module?: string; limit?: number } = {}) {
+/** `userId` narrows the list to one author's output (output-access.ts). */
+export async function listRecentAiOutputs(
+  opts: { module?: string; limit?: number; userId?: string } = {},
+) {
   return prisma.aiOutput.findMany({
-    where: opts.module ? { module: opts.module } : undefined,
+    where: {
+      ...(opts.module ? { module: opts.module } : {}),
+      ...(opts.userId ? { userId: opts.userId } : {}),
+    },
     orderBy: { createdAt: "desc" },
     take: opts.limit ?? 10,
     include: {
