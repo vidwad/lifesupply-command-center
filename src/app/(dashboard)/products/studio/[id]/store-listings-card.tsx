@@ -76,14 +76,14 @@ export async function StoreListingsCard({
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" aria-hidden />
           <p>
             <span className="font-semibold">
-              This project&rsquo;s listing is now a different product.
+              This project&rsquo;s listing does not look like its product.
             </span>{" "}
             The project was made for &ldquo;{confirmedTitle ?? projectTitle}&rdquo;, but the listing
-            it points at is &ldquo;{main.name}&rdquo;. This happened before the December 10 fix that
-            stopped the two stores&rsquo; product records overwriting each other. Nothing can be
-            published from this project, and its listing&rsquo;s photos are not offered. Start a new
-            project from the right product (its research and images here can guide it), then delete
-            this one.
+            it points at is &ldquo;{main.name}&rdquo;. A listing can change products this way
+            through the store mix-up fixed on December 10, or a project can have been linked to the
+            wrong product. Nothing can be published from this project, and its listing&rsquo;s
+            photos are not offered. Start a new project from the right product (its research and
+            images here can guide it), then delete this one.
           </p>
         </div>
       ) : null}
@@ -236,7 +236,7 @@ function StatusCell({
                 href={`/products/studio/${row.otherProjectId}`}
                 className="text-primary hover:underline"
               >
-                Open it
+                Open that project
               </Link>
             </>
           ) : null}
