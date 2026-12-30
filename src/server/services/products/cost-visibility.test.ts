@@ -161,6 +161,34 @@ describe("cost visibility", () => {
 
     const route = read("src/app/api/product-studio/report/route.ts");
     expect(route).toContain("const showCost = userHasPermission(actor, PERMISSIONS.PRICING_VIEW)");
-    expect(route).toContain("ProductStudioReportDocument({ report, showCost })");
+    expect(route).toContain("ProductStudioReportDocument({ report: readable, showCost })");
+  });
+
+  it("Product Studio: market asking prices need pricing.view, on the page and in the PDF", () => {
+    const page = read("src/app/(dashboard)/products/studio/[id]/page.tsx");
+    // Low, high and any future median read: every project.market* figure.
+    expect(everyOccurrenceGated(page, "project.market", "maySeeCost")).toBeGreaterThanOrEqual(4);
+    expect(page).not.toContain("project.marketMedian");
+    everyOccurrenceGated(page, "describeStorePrice(storePrice)", "maySeeCost");
+    expect(page).toContain("(maySeeCost ? project.priceObservations : []).map(");
+    // The observations are read nowhere else on the page.
+    expect(page.split("project.priceObservations").length - 1).toBe(1);
+    expect(page).toContain("warningsForReader(project.warnings, maySeeCost)");
+    expect(page).not.toContain("project.warnings.map(");
+    expect(page).toContain("noteForReader(source.notes, maySeeCost)");
+    // Model-written notes about the benchmark listing can name its price.
+    expect(page).not.toContain("String(benchmark.whyStrong");
+    expect(page.match(/noteForReader\(\s*typeof benchmark\.whyStrong/g)).toHaveLength(2);
+
+    const pdf = read("src/server/services/product-studio/report-document.tsx");
+    everyOccurrenceGated(pdf, "money(market.low", "showCost");
+    everyOccurrenceGated(pdf, "money(market.median", "showCost");
+    everyOccurrenceGated(pdf, "describeStorePrice(market.store)", "showCost");
+    expect(pdf).toContain("showCost && market.observations.length > 0");
+
+    // The route strips the figures from the data, not only from the layout.
+    const route = read("src/app/api/product-studio/report/route.ts");
+    expect(route).toContain("const readable = showCost ? report : reportWithoutPricing(report)");
+    expect(route).toContain("includesMarketPrices: showCost");
   });
 });

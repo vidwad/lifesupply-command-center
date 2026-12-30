@@ -7,6 +7,7 @@ import {
   buildProductStudioReport,
   MAX_REPORT_PROJECTS,
 } from "@/server/services/product-studio/report";
+import { reportWithoutPricing } from "@/server/services/product-studio/market-access";
 import { ProductStudioReportDocument } from "@/server/services/product-studio/report-document";
 
 export const dynamic = "force-dynamic";
@@ -37,9 +38,12 @@ export async function GET(request: Request) {
   if (report.projects.length === 0) {
     return new Response("None of the selected projects were found.", { status: 404 });
   }
-  // The store's cost and margin need pricing.view (owner decision, 2026-12-29).
+  // The store's cost and margin (owner decision, 2026-12-29) and market asking
+  // prices (2026-12-30) need pricing.view. Without it the figures are removed
+  // from the data before rendering, not only hidden by the document.
   const showCost = userHasPermission(actor, PERMISSIONS.PRICING_VIEW);
-  const buffer = await renderToBuffer(ProductStudioReportDocument({ report, showCost }));
+  const readable = showCost ? report : reportWithoutPricing(report);
+  const buffer = await renderToBuffer(ProductStudioReportDocument({ report: readable, showCost }));
 
   await writeAudit({
     actorUserId: actor.id,
@@ -50,6 +54,7 @@ export async function GET(request: Request) {
       missing: report.missing,
       bytes: buffer.length,
       includesCost: showCost,
+      includesMarketPrices: showCost,
     },
   });
 

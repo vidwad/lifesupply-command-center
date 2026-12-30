@@ -40,6 +40,25 @@ export function agentRunReaderWhere(viewer: Viewer): { triggeredById?: string } 
   return maySeeOthersAiOutput(viewer) ? {} : { triggeredById: viewer.id };
 }
 
+/**
+ * AI output modules whose stored text carries market (competitor) asking
+ * prices (owner decision, 2026-12-30). Product Studio research is written
+ * with every observed seller's price whoever asked for it, so its content is
+ * shown only to pricing.view holders, its author included.
+ */
+export const MARKET_PRICE_OUTPUT_MODULES: ReadonlySet<string> = new Set([
+  "product_studio_research",
+]);
+
+/** True when the viewer may read the content (text and warnings) of an output of `module`. */
+export function mayReadAiOutputContent(viewer: Viewer, module: string | null | undefined): boolean {
+  return maySeeOthersAiOutput(viewer) || !MARKET_PRICE_OUTPUT_MODULES.has(module ?? "");
+}
+
+/** Shown in place of an output whose content the viewer may not read. */
+export const WITHHELD_MARKET_OUTPUT_NOTE =
+  "Product research output. It carries market prices and is shown to people with pricing access.";
+
 /** The heading the briefing context gives the low-margin products (ai/index.ts). */
 export const LOW_MARGIN_BRIEFING_HEADING = "## Low-margin products";
 

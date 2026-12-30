@@ -8,7 +8,11 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { formatDateTime } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { listRecentAiOutputs } from "@/server/services/ai";
-import { aiOutputReaderWhere } from "@/server/services/ai/output-access";
+import {
+  aiOutputReaderWhere,
+  mayReadAiOutputContent,
+  WITHHELD_MARKET_OUTPUT_NOTE,
+} from "@/server/services/ai/output-access";
 import { requirePermission } from "@/server/permissions";
 
 import { AnalystChat } from "./analyst-chat";
@@ -143,8 +147,13 @@ export default async function AiAnalystPage() {
                         <Clock className="h-2.5 w-2.5" /> {formatDateTime(o.createdAt)}
                       </span>
                     </div>
-                    <p className="text-xs font-medium">
-                      {o.module === "analyst_query" ? o.prompt : o.output.split("\n")[0]}
+                    <p className="line-clamp-3 text-xs font-medium">
+                      {o.module === "analyst_query"
+                        ? o.prompt
+                        : // Research output carries market prices (output-access.ts).
+                          mayReadAiOutputContent(user, o.module)
+                          ? o.output.split("\n")[0]
+                          : WITHHELD_MARKET_OUTPUT_NOTE}
                     </p>
                     {o.module === "analyst_query" && (
                       <p className="line-clamp-2 text-xs text-muted-foreground">

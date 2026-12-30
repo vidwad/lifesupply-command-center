@@ -10,7 +10,11 @@ import { listAiOutputModules, listAiOutputsForReview } from "@/server/services/a
 import { requirePermission, userHasPermission } from "@/server/permissions";
 
 import { ReviewForm } from "./review-form";
-import { aiOutputReaderWhere } from "@/server/services/ai/output-access";
+import {
+  aiOutputReaderWhere,
+  mayReadAiOutputContent,
+  WITHHELD_MARKET_OUTPUT_NOTE,
+} from "@/server/services/ai/output-access";
 
 export const metadata = { title: "AI output review" };
 export const dynamic = "force-dynamic";
@@ -126,11 +130,16 @@ export default async function AiOutputReviewPage({ searchParams }: { searchParam
                   <Badge variant={STATUS_VARIANT[o.status] ?? "outline"}>{o.status}</Badge>
                 </CardHeader>
                 <CardContent className="space-y-2">
-                  <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-relaxed">
-                    {o.output.slice(0, 2000)}
-                    {o.output.length > 2000 ? "\n…(truncated)" : ""}
-                  </pre>
-                  {o.warnings.length > 0 && (
+                  {/* Research output carries market prices (output-access.ts). */}
+                  {mayReadAiOutputContent(user, o.module) ? (
+                    <pre className="max-h-40 overflow-auto whitespace-pre-wrap rounded bg-muted p-2 text-[11px] leading-relaxed">
+                      {o.output.slice(0, 2000)}
+                      {o.output.length > 2000 ? "\n…(truncated)" : ""}
+                    </pre>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">{WITHHELD_MARKET_OUTPUT_NOTE}</p>
+                  )}
+                  {mayReadAiOutputContent(user, o.module) && o.warnings.length > 0 && (
                     <p className="text-[10px] text-warning-foreground">
                       Warnings: {o.warnings.join(" · ")}
                     </p>

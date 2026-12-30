@@ -7,10 +7,12 @@ import { PERMISSIONS } from "@/lib/permissions";
 
 import {
   LOW_MARGIN_BRIEFING_HEADING,
+  MARKET_PRICE_OUTPUT_MODULES,
   briefingIncludesProductMargins,
   agentRunReaderWhere,
   aiOutputReaderWhere,
   mayReadAiOutput,
+  mayReadAiOutputContent,
   mayReadSharedBriefing,
   maySeeOthersAiOutput,
 } from "./output-access";
@@ -53,6 +55,24 @@ describe("stored AI output access (2026-12-29)", () => {
   });
 });
 
+describe("AI output that carries market prices (2026-12-30)", () => {
+  it("shows Product Studio research content only to pricing.view, its author included", () => {
+    expect(MARKET_PRICE_OUTPUT_MODULES.has("product_studio_research")).toBe(true);
+    expect(mayReadAiOutputContent(pricing, "product_studio_research")).toBe(true);
+    expect(mayReadAiOutputContent(marketing, "product_studio_research")).toBe(false);
+    expect(mayReadAiOutputContent(marketing, "analyst_query")).toBe(true);
+    expect(mayReadAiOutputContent(marketing, null)).toBe(true);
+  });
+
+  it("the module name is the one research writes", () => {
+    const jobs = readFileSync(
+      path.join(process.cwd(), "src/server/services/product-studio/jobs.ts"),
+      "utf8",
+    );
+    expect(jobs).toContain('module: "product_studio_research"');
+  });
+});
+
 describe("every reader of stored AI output applies it", () => {
   const read = (file: string) => readFileSync(path.join(process.cwd(), file), "utf8");
 
@@ -77,6 +97,13 @@ describe("every reader of stored AI output applies it", () => {
     expect(read("src/app/(dashboard)/ai-analyst/outputs/page.tsx")).toContain(
       "...aiOutputReaderWhere(user)",
     );
+    // Content of a market-price module is withheld in both lists.
+    const analyst = read("src/app/(dashboard)/ai-analyst/page.tsx");
+    expect(analyst).toContain("mayReadAiOutputContent(user, o.module)");
+    expect(analyst.split("o.output").length - 1).toBe(2); // the query answer, and the gated line
+    const review = read("src/app/(dashboard)/ai-analyst/outputs/page.tsx");
+    expect(review.split("mayReadAiOutputContent(user, o.module)").length - 1).toBe(2);
+    expect(review).toContain("mayReadAiOutputContent(user, o.module) && o.warnings.length > 0");
     expect(read("src/server/services/ai/review.ts")).toContain(
       "if (filters.userId !== undefined) where.userId = filters.userId;",
     );
