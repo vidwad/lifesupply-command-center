@@ -4,10 +4,15 @@
  * the markup; the assistant's order tools return data, so they pass it
  * through these first.
  *
+ * It also drops each row's `metadata`: the order sync keeps the store's raw
+ * payload there (`metadata.bcRaw`), and a line's raw payload carries its
+ * cost (`cost_price_inc_tax`).
+ *
  * Pure: no database, so it is tested directly.
  */
 
 type OrderLineCost = {
+  metadata?: unknown;
   unitCost?: unknown;
   estimatedGrossProfit?: unknown;
   estimatedGrossMargin?: unknown;
@@ -16,6 +21,7 @@ type OrderLineCost = {
 };
 
 type OrderCost = {
+  metadata?: unknown;
   estimatedGrossProfit?: unknown;
   estimatedGrossMargin?: unknown;
   items?: OrderLineCost[];
@@ -30,6 +36,7 @@ export function withoutOrderCost<T extends OrderCost>(order: T): T {
     ...order,
     ...("estimatedGrossProfit" in order ? { estimatedGrossProfit: null } : {}),
     ...("estimatedGrossMargin" in order ? { estimatedGrossMargin: null } : {}),
+    ...("metadata" in order ? { metadata: null } : {}),
     ...(order.items
       ? {
           items: order.items.map((item) => {
@@ -39,6 +46,7 @@ export function withoutOrderCost<T extends OrderCost>(order: T): T {
               estimatedGrossProfit: null,
               estimatedGrossMargin: null,
               supplierCost: null,
+              metadata: null,
             };
             if (item.supplierProduct) {
               const { cost: _cost, ...rest } = item.supplierProduct;

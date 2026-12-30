@@ -242,7 +242,13 @@ export default async function DashboardPage() {
         </section>
 
         {/* Row 4: products and campaigns */}
-        <section className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <section
+          className={
+            maySeeCost
+              ? "grid grid-cols-1 gap-4 lg:grid-cols-3"
+              : "grid grid-cols-1 gap-4 lg:grid-cols-2"
+          }
+        >
           <ProductLeaderboard
             title="Top products"
             description="By revenue, last 90 days"

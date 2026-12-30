@@ -49,7 +49,7 @@ export type AssistantTool = {
   description: string;
   /** Every listed permission is required. */
   permissions: PermissionKey[];
-  /** The SQL tools: the three AI context permissions, which together grant whole-data visibility. */
+  /** The SQL tools: the three AI context permissions and pricing.view, which together grant whole-data visibility. */
   requiresDatabaseAccess?: true;
   parameters: Record<string, unknown>;
   run: (args: Record<string, unknown>, ctx: ToolContext) => Promise<unknown>;
@@ -66,6 +66,9 @@ const DATABASE_ACCESS: PermissionKey[] = [
   PERMISSIONS.AI_USE_FINANCIAL_CONTEXT,
   PERMISSIONS.AI_USE_CUSTOMER_CONTEXT,
   PERMISSIONS.AI_USE_INVESTOR_CONTEXT,
+  // The database holds every cost and margin, which need pricing.view
+  // (owner decision, 2026-12-29).
+  PERMISSIONS.PRICING_VIEW,
 ];
 
 export function canQueryDatabase(permissions: string[]): boolean {
@@ -926,7 +929,12 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
     name: "bigcommerce_read",
     description:
       "Read a storefront's BigCommerce API directly (GET only) for what is live right now: /v2/orders, /v2/orders/{id}, /v2/orders/{id}/products, /v2/orders/count, /v3/catalog/products, /v3/catalog/products/{id}, /v3/catalog/products/{id}/variants, /v3/catalog/categories, /v3/catalog/brands, /v3/customers, /v3/inventory/items, /v3/promotions, /v2/store. Pages are capped at 50; pass BigCommerce's own query parameters (e.g. status_id, min_date_created, keyword, sku, page).",
-    permissions: [PERMISSIONS.ORDERS_VIEW, PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS],
+    // The store's records carry cost prices, which need pricing.view (2026-12-29).
+    permissions: [
+      PERMISSIONS.ORDERS_VIEW,
+      PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS,
+      PERMISSIONS.PRICING_VIEW,
+    ],
     parameters: {
       type: "object",
       properties: {

@@ -97,7 +97,9 @@ export const AGENT_TOOLS: Record<string, AgentTool> = {
   low_margin_products: {
     key: "low_margin_products",
     description: "Lowest-margin products over the last 90 days of order items.",
-    permission: PERMISSIONS.PRODUCTS_VIEW,
+    // Per-product margins need pricing.view (owner decision, 2026-12-29); the
+    // runner records the tool as skipped for anyone without it.
+    permission: PERMISSIONS.PRICING_VIEW,
     readonly: true,
     collect: async (ctx) => {
       const raw = await getDashboardData();
