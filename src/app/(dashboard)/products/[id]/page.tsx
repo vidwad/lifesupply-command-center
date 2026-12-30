@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Camera, ShieldAlert, Star } from "lucide-react";
@@ -12,6 +13,8 @@ import { formatCurrency, formatDate, formatPercent } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getProductById } from "@/server/services/products";
 import { requirePermission, userHasPermission } from "@/server/permissions";
+
+import { ProductIntelligenceCard } from "./intelligence-card";
 
 export const dynamic = "force-dynamic";
 
@@ -211,6 +214,19 @@ export default async function ProductDetailPage({ params }: Props) {
         </div>
 
         <div className="space-y-6">
+          {!removed && product.store?.id ? (
+            <Suspense fallback={null}>
+              <ProductIntelligenceCard
+                productId={product.id}
+                storeId={product.store.id}
+                maySeeCost={userHasPermission(user, PERMISSIONS.PRICING_VIEW)}
+                maySeeStudio={
+                  userHasPermission(user, PERMISSIONS.PRODUCTS_UPDATE) &&
+                  userHasPermission(user, PERMISSIONS.AI_USE)
+                }
+              />
+            </Suspense>
+          ) : null}
           <Card>
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Sales — last 90 days</CardTitle>

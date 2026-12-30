@@ -31,6 +31,11 @@ const facts = (over: Partial<ProductFacts> = {}): ProductFacts => ({
   previousSheetCost: null,
   sheetApproved: true,
   studioPublished: true,
+  studioProjectId: null,
+  studioStatus: null,
+  marketMedian: null,
+  marketObservations: 0,
+  supplierTag: "BBM01",
   ...over,
 });
 const sales = (over: Partial<SalesFigures> = {}): SalesFigures => ({
@@ -41,6 +46,8 @@ const sales = (over: Partial<SalesFigures> = {}): SalesFigures => ({
   yearRevenue: 4000,
   yearUnits: 200,
   customers: 30,
+  repeatCustomers: 2,
+  yearCustomers: 40,
   lastSoldAt: new Date(),
   ...over,
 });
@@ -157,6 +164,60 @@ describe("classifications", () => {
   });
 });
 
+describe("phase 2: market price and repeat purchase", () => {
+  it("above market: 25% over the median of at least 3 CAD sellers", () => {
+    const row = classify(facts({ price: 30, marketMedian: 20, marketObservations: 3 }));
+    expect(row.priceVsMarket).toBe(0.5);
+    expect(row.classifications).toContain("above_market");
+    expect(
+      classify(facts({ price: 30, marketMedian: 20, marketObservations: 2 })).priceVsMarket,
+    ).toBeNull();
+    expect(
+      classify(facts({ price: 24, marketMedian: 20, marketObservations: 5 })).classifications,
+    ).not.toContain("above_market");
+  });
+
+  it("room to raise: 25% under the median, only with a margin at target", () => {
+    expect(
+      classify(facts({ price: 14, marketMedian: 20, marketObservations: 4 })).classifications,
+    ).toContain("room_to_raise");
+    // Thin margin: not room to raise.
+    expect(
+      classify(
+        facts({
+          price: 14,
+          marketMedian: 20,
+          marketObservations: 4,
+          sheetCost: 18,
+          sheetRawCost: 18,
+        }),
+      ).classifications,
+    ).not.toContain("room_to_raise");
+  });
+
+  it("repeat purchase: 3 buyers in two or more orders, a quarter of buyers", () => {
+    expect(
+      classify(facts(), sales({ repeatCustomers: 3, yearCustomers: 10 })).classifications,
+    ).toContain("repeat_purchase");
+    expect(
+      classify(facts(), sales({ repeatCustomers: 3, yearCustomers: 20 })).classifications,
+    ).not.toContain("repeat_purchase");
+    expect(
+      classify(facts(), sales({ repeatCustomers: 2, yearCustomers: 4 })).classifications,
+    ).not.toContain("repeat_purchase");
+  });
+
+  it("carries the Studio project, the supplier marker and the price", () => {
+    const row = classify(facts({ studioProjectId: "sp1", studioStatus: "approved" }));
+    expect(row).toMatchObject({
+      studioProjectId: "sp1",
+      studioStatus: "approved",
+      supplierTag: "BBM01",
+      price: 20,
+    });
+  });
+});
+
 describe("summary", () => {
   it("margin covers only revenue with a known cost, and says how much that is", () => {
     const rows = [classify(), classify(facts({ productId: "q", sheetCost: null }))];
@@ -196,5 +257,7 @@ describe("boundaries", () => {
     expect(source).toContain(`i.kind::text = 'price_update'`);
     expect(source).toContain(`(status = 'approved') DESC`);
     expect(source).toContain("= ANY(${ids}::text[])");
+    // Market prices only in the stores' currency.
+    expect(source).toContain(`upper(o.currency) = 'CAD'`);
   });
 });

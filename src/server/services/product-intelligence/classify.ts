@@ -54,6 +54,17 @@ export type ProductFacts = {
   sheetApproved: boolean;
   /** Studio content has reached this listing. */
   studioPublished: boolean;
+  /** The listing's live Product Studio project, if it has one (phase 2). */
+  studioProjectId: string | null;
+  studioStatus: string | null;
+  /**
+   * The median asking price other sellers showed in that project's research,
+   * in CAD only (the stores' currency), and how many CAD prices it is from.
+   */
+  marketMedian: number | null;
+  marketObservations: number;
+  /** The store's supplier marker (Bin Picking Number), e.g. BBM01. */
+  supplierTag: string | null;
 };
 
 export type SalesFigures = {
@@ -64,6 +75,10 @@ export type SalesFigures = {
   yearRevenue: number;
   yearUnits: number;
   customers: number;
+  /** Customers who bought it in two or more orders over the last year. */
+  repeatCustomers: number;
+  /** Distinct customers who bought it over the last year. */
+  yearCustomers: number;
   lastSoldAt: Date | null;
 };
 
@@ -98,6 +113,21 @@ export const CLASSIFICATIONS = {
     action: "Improve the listing in Product Studio",
     rule: "Sold this period, fewer than 2 store photos or a description under 300 characters, and no Studio content published to it.",
   },
+  above_market: {
+    label: "Above market",
+    action: "Compare with the sellers in its Studio research",
+    rule: "Store price 25% or more above the median new-condition CAD asking price of at least 3 sellers in its Product Studio research; only for a product whose priced variants share one price.",
+  },
+  room_to_raise: {
+    label: "Room to raise",
+    action: "Test a higher price",
+    rule: "Store price 25% or more below that median, with a margin at or above target where the cost is known.",
+  },
+  repeat_purchase: {
+    label: "Repeat purchase",
+    action: "Consider a replenishment reminder",
+    rule: "At least 3 registered customers bought it in two or more orders over the last year, a quarter or more of its registered buyers (guest orders cannot be told apart).",
+  },
   lapsed: {
     label: "Lapsed",
     action: "Consider reactivation or retirement",
@@ -129,6 +159,10 @@ export const RULES = {
   costRisePct: 0.05,
   minImages: 2,
   minDescriptionChars: 300,
+  marketGap: 0.25,
+  marketMinObservations: 3,
+  repeatMinCustomers: 3,
+  repeatMinShare: 0.25,
 } as const;
 
 /** The margin a product is judged against when no pricing rule sets one. */
@@ -158,6 +192,14 @@ export type ProductRow = {
   action: string | null;
   lastSoldAt: Date | null;
   studioPublished: boolean;
+  studioProjectId: string | null;
+  studioStatus: string | null;
+  price: number | null;
+  marketMedian: number | null;
+  /** Store price against the market median; null when not comparable. */
+  priceVsMarket: number | null;
+  repeatCustomers: number;
+  supplierTag: string | null;
 };
 
 /** Order in which a product's classifications are listed, and its action chosen. */
@@ -165,7 +207,10 @@ const PRIORITY: Classification[] = [
   "margin_risk",
   "declining",
   "listing_gap",
+  "above_market",
   "growth",
+  "room_to_raise",
+  "repeat_purchase",
   "cost_unknown",
   "emerging",
   "core",
@@ -248,6 +293,30 @@ export function classifyProduct(args: {
     found.add("listing_gap");
   }
   if (!sold && sales.yearUnits > 0) found.add("lapsed");
+  const priceVsMarket =
+    facts.price != null &&
+    facts.price > 0 &&
+    facts.marketMedian != null &&
+    facts.marketMedian > 0 &&
+    facts.marketObservations >= RULES.marketMinObservations
+      ? (facts.price - facts.marketMedian) / facts.marketMedian
+      : null;
+  if (sold && priceVsMarket != null && priceVsMarket >= RULES.marketGap) found.add("above_market");
+  if (
+    sold &&
+    priceVsMarket != null &&
+    priceVsMarket <= -RULES.marketGap &&
+    (margin == null || margin >= args.targetMargin)
+  ) {
+    found.add("room_to_raise");
+  }
+  if (
+    sales.repeatCustomers >= RULES.repeatMinCustomers &&
+    sales.yearCustomers > 0 &&
+    sales.repeatCustomers / sales.yearCustomers >= RULES.repeatMinShare
+  ) {
+    found.add("repeat_purchase");
+  }
   if (sold && unitCost == null) found.add("cost_unknown");
 
   const classifications = PRIORITY.filter((key) => found.has(key));
@@ -272,6 +341,13 @@ export function classifyProduct(args: {
     action: classifications[0] ? CLASSIFICATIONS[classifications[0]].action : null,
     lastSoldAt: sales.lastSoldAt,
     studioPublished: facts.studioPublished,
+    studioProjectId: facts.studioProjectId,
+    studioStatus: facts.studioStatus,
+    price: facts.price,
+    marketMedian: facts.marketMedian,
+    priceVsMarket,
+    repeatCustomers: sales.repeatCustomers,
+    supplierTag: facts.supplierTag,
   };
 }
 
@@ -300,7 +376,13 @@ export type IntelligenceSummary = {
 };
 
 /** Attention: a product that needs someone to act, not one doing well. */
-const ATTENTION: Classification[] = ["margin_risk", "declining", "listing_gap", "cost_unknown"];
+const ATTENTION: Classification[] = [
+  "margin_risk",
+  "declining",
+  "listing_gap",
+  "above_market",
+  "cost_unknown",
+];
 
 export function summarize(rows: readonly ProductRow[]): IntelligenceSummary {
   const counts = Object.fromEntries(CLASSIFICATION_KEYS.map((k) => [k, 0])) as Record<
