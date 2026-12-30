@@ -1091,10 +1091,22 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                       <ExternalLink className="h-3 w-3" />
                     </a>
                     <p className="mt-2 text-xs text-muted-foreground">
-                      Copy: {String(benchmark.whyStrongDescription ?? "—")}
+                      Copy:{" "}
+                      {noteForReader(
+                        typeof benchmark.whyStrongDescription === "string"
+                          ? benchmark.whyStrongDescription
+                          : null,
+                        maySeeCost,
+                      ) ?? "—"}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
-                      Hero: {String(benchmark.whyStrongHero ?? "—")}
+                      Hero:{" "}
+                      {noteForReader(
+                        typeof benchmark.whyStrongHero === "string"
+                          ? benchmark.whyStrongHero
+                          : null,
+                        maySeeCost,
+                      ) ?? "—"}
                     </p>
                   </div>
                 ) : null}

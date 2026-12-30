@@ -8,6 +8,7 @@ import {
   warningsForReader,
 } from "./market-access";
 import type { ProductStudioReport, ProjectReport } from "./report";
+import { ProductStudioReportDocument } from "./report-document";
 
 function project(): ProjectReport {
   return {
@@ -53,7 +54,14 @@ function project(): ProjectReport {
         observedSellers: 2,
       },
     },
-    sources: [{ seller: "Seller A", title: null, url: "https://example.com/a" }],
+    sources: [
+      { seller: "Seller A", title: null, url: "https://example.com/a" },
+      {
+        seller: "Seller B",
+        title: "Thermometer – $29.99 | Seller B",
+        url: "https://example.com/b",
+      },
+    ],
     sourcePhotos: [],
     sourcePhotoCount: 0,
     sourcePhotosPending: 0,
@@ -73,13 +81,37 @@ describe("mentionsPrice", () => {
       "listed at 1,200 CAD",
       "USD 18 shipped",
       "€9 in Europe",
+      // Trailing signs, as Canadian French sources write them.
+      "59,99 $ chez un vendeur",
+      "12.99$",
+      "1 000 $",
+      "9 €",
+      // No currency marker, but plainly a price.
+      "Priced at 45.99",
+      "range from 40 to 60",
+      "Seller B (95.00) is an outlier",
+      "Median of 42.50",
+      "MSRP 129",
+      "12 CDN",
+      "CDN 12",
+      "12 euros",
+      "20 bucks",
+      "twenty dollars",
+      "30% above the median",
     ]) {
       expect(mentionsPrice(text), text).toBe(true);
     }
   });
 
   it("leaves bare numbers alone", () => {
-    for (const text of ["Pack of 12", "Model 300 only", "Two sellers disagree on size", ""]) {
+    for (const text of [
+      "Pack of 12",
+      "Model 300 only",
+      "2 x 10 mL",
+      "Two sellers disagree on size",
+      "Model number not printed on the box.",
+      "",
+    ]) {
       expect(mentionsPrice(text), text).toBe(false);
     }
     expect(mentionsPrice(null)).toBe(false);
@@ -126,10 +158,18 @@ describe("projectWithoutPricing", () => {
       cheaperSellers: null,
       observedSellers: null,
     });
-    expect(stripped.warnings).toEqual(["Model number not printed on the box."]);
+    // The withheld warning is counted, not silently dropped.
+    expect(stripped.warnings).toEqual([
+      "Model number not printed on the box.",
+      "1 warning names a price and is shown to people with pricing access.",
+    ]);
+    // A retailer title that carries a price loses it; the rest of the source stays.
+    expect(stripped.sources).toEqual([
+      { seller: "Seller A", title: null, url: "https://example.com/a" },
+      { seller: "Seller B", title: null, url: "https://example.com/b" },
+    ]);
     // Nothing else is touched.
     expect(stripped.keyDetails).toEqual(["Pack of 12"]);
-    expect(stripped.sources).toEqual(project().sources);
   });
 
   it("leaves no observed seller price anywhere in a stripped report", () => {
@@ -140,10 +180,65 @@ describe("projectWithoutPricing", () => {
       missing: [],
     };
     const json = JSON.stringify(reportWithoutPricing(report));
-    expect(json).not.toContain("Seller B");
+    expect(json).not.toContain('"seller":"Seller B","price"');
+    expect(json).not.toContain("29.99");
     expect(json).not.toContain('"median":20');
     expect(json).not.toContain("$95");
     expect(json).not.toContain('"cost":12');
     expect(json).toContain('"price":25');
+  });
+});
+
+/** Every piece of text a react-pdf element tree would print, components rendered. */
+function textOf(node: unknown): string {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join(" ");
+  if (typeof node === "object" && "props" in node) {
+    const element = node as { type: unknown; props: Record<string, unknown> };
+    if (typeof element.type === "function") {
+      return textOf((element.type as (props: unknown) => unknown)(element.props));
+    }
+    return textOf(element.props.children);
+  }
+  return "";
+}
+
+describe("Studio PDF", () => {
+  const report = (): ProductStudioReport => ({
+    generatedAt: new Date("2026-12-30T00:00:00Z"),
+    preparedBy: "tester",
+    projects: [project()],
+    missing: [],
+  });
+
+  it("prints market prices, cost and margin for a pricing.view reader", () => {
+    const text = textOf(ProductStudioReportDocument({ report: report(), showCost: true }));
+    expect(text).toContain("Seller B");
+    expect(text).toMatch(/30\.00/);
+    expect(text).toMatch(/12\.00/);
+    expect(text).toContain("52%");
+  });
+
+  it("prints none of them for a reader without it, as the route renders it", () => {
+    const text = textOf(
+      ProductStudioReportDocument({ report: reportWithoutPricing(report()), showCost: false }),
+    );
+    expect(text).toContain("25.00"); // the store's own listed price
+    expect(text).toContain("Market asking prices are shown to people with pricing access.");
+    expect(text).not.toMatch(/10\.00|20\.00|30\.00/); // low, median, high
+    expect(text).not.toMatch(/12\.00/); // cost
+    expect(text).not.toContain("52%");
+    expect(text).not.toContain("$95");
+    expect(text).not.toContain("29.99");
+    expect(text).not.toContain("researched range");
+    expect(text).not.toContain("Market figures are asking prices");
+  });
+
+  it("hides them by layout alone too, should the route ever skip the strip", () => {
+    const text = textOf(ProductStudioReportDocument({ report: report(), showCost: false }));
+    expect(text).not.toMatch(/10\.00|20\.00|30\.00/);
+    expect(text).not.toMatch(/12\.00/);
+    expect(text).not.toContain("Price observations");
   });
 });

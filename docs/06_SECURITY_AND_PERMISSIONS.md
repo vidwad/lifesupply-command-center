@@ -496,11 +496,18 @@ narrower task visibility.
 `ai/output-access.test.ts` holds each reader.
 
 Market (competitor) asking prices need `pricing.view` as well (owner decision, December 30, 2026;
-`product-studio/market-access.ts`). The Pricing pages and the assistant's `competitor_prices` tool
-already required it; Product Studio was the one place that did not. On a project page and in the
-Studio PDF, a reader without it no longer sees the researched range, median and basis, the observed
-sellers' prices and notes, or where the store's price sits against them; the store's own listed price
-stays, as it is public on the storefront. Research warnings and source notes that name an amount are
-withheld from that reader, and the page says how many. The PDF route removes the figures from the
-report data before it renders and records `includesMarketPrices` in the audit row.
-`product-studio/market-access.test.ts` and `cost-visibility.test.ts` hold it.
+`product-studio/market-access.ts`). The Pricing pages, Product Intelligence and the assistant's
+`competitor_prices` tool already required it; Product Studio and its stored research output did not.
+On a project page and in the Studio PDF, a reader without it no longer sees the researched range,
+median and basis, the observed sellers' prices and notes, or where the store's price sits against
+them; the store's own listed price stays, as it is public on the storefront. Free text the research
+wrote (warnings, source notes, the benchmark notes, retailer page titles in the PDF) is withheld from
+that reader when it names an amount or a position against the market; withheld warnings are counted
+on the page and in the PDF. The PDF route removes the figures from the report data before it renders
+and records `includesMarketPrices` in the audit row. Stored research output (`AiOutput` module
+`product_studio_research`) carries every observed price whoever ran it, so the AI Analyst's recent
+outputs and AI output review show its content only to `pricing.view` holders, its author included
+(`MARKET_PRICE_OUTPUT_MODULES` in `ai/output-access.ts`). Under the seeded roles only Super Admin and
+Product Manager can use Product Studio, and both hold `pricing.view`; the rule guards custom roles.
+`product-studio/market-access.test.ts`, `ai/output-access.test.ts` and `cost-visibility.test.ts` hold
+it.

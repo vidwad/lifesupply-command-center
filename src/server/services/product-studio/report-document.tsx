@@ -214,7 +214,7 @@ function ProjectPage({
           ) : (
             <Text style={styles.small}>
               Market asking prices are shown to people with pricing access. {project.sources.length}{" "}
-              sources.
+              source{project.sources.length === 1 ? "" : "s"}.
             </Text>
           )}
           {/* The store's own listing against the range (2026-10-26). */}
@@ -480,8 +480,11 @@ export function ProductStudioReportDocument({
           </Text>
         ))}
         <Text style={[styles.small, { marginTop: 10 }]}>
-          Internal working document. Market figures are asking prices observed during research, not
-          an appraisal. Generated images are review drafts unless shown as on the store.
+          Internal working document.{" "}
+          {showCost
+            ? "Market figures are asking prices observed during research, not an appraisal. "
+            : ""}
+          Generated images are review drafts unless shown as on the store.
         </Text>
         <Footer generatedAt={report.generatedAt} />
       </Page>

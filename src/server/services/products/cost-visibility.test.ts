@@ -166,7 +166,9 @@ describe("cost visibility", () => {
 
   it("Product Studio: market asking prices need pricing.view, on the page and in the PDF", () => {
     const page = read("src/app/(dashboard)/products/studio/[id]/page.tsx");
-    everyOccurrenceGated(page, "formatCurrency(Number(project.marketLow)", "maySeeCost");
+    // Low, high and any future median read: every project.market* figure.
+    expect(everyOccurrenceGated(page, "project.market", "maySeeCost")).toBeGreaterThanOrEqual(4);
+    expect(page).not.toContain("project.marketMedian");
     everyOccurrenceGated(page, "describeStorePrice(storePrice)", "maySeeCost");
     expect(page).toContain("(maySeeCost ? project.priceObservations : []).map(");
     // The observations are read nowhere else on the page.
@@ -174,6 +176,9 @@ describe("cost visibility", () => {
     expect(page).toContain("warningsForReader(project.warnings, maySeeCost)");
     expect(page).not.toContain("project.warnings.map(");
     expect(page).toContain("noteForReader(source.notes, maySeeCost)");
+    // Model-written notes about the benchmark listing can name its price.
+    expect(page).not.toContain("String(benchmark.whyStrong");
+    expect(page.match(/noteForReader\(\s*typeof benchmark\.whyStrong/g)).toHaveLength(2);
 
     const pdf = read("src/server/services/product-studio/report-document.tsx");
     everyOccurrenceGated(pdf, "money(market.low", "showCost");

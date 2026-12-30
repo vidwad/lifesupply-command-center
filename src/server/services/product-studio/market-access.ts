@@ -16,15 +16,30 @@ import type { ProductStudioReport, ProjectReport } from "./report";
 import type { StorePriceContext } from "./store-price";
 
 /**
- * An amount of money: a currency sign before a digit ("$12", "C$12.50",
- * "€9"), a currency code or word beside a number ("12 CAD", "USD 12",
- * "40 dollars"). A bare number ("pack of 12", "Model 300") is not a price.
+ * Text that names an amount of money, or where a price sits against the
+ * market. It errs towards withholding: a withheld warning is counted for the
+ * reader, a leaked price is not recoverable. A bare count ("pack of 12",
+ * "Model 300", "2 x 10 mL") is not a price.
  */
-const PRICE_PATTERN =
-  /[$€£]\s?\d|\b\d[\d,]*(?:\.\d+)?\s?(?:CAD|USD|EUR|GBP|dollars?|cents?)\b|\b(?:CAD|USD|EUR|GBP)\s?\d/i;
+const PRICE_PATTERNS: readonly RegExp[] = [
+  // A currency sign before or after a number: "$12", "C$12.50", "59,99 $", "9 €".
+  /[$€£]\s?\d/,
+  /\d\s?[$€£]/,
+  // A currency code or word beside a number: "12 CAD", "CDN 12", "40 dollars".
+  /\b\d[\d,.]*\s?(?:CAD|CDN|USD|EUR|GBP|dollars?|cents?|euros?|bucks)\b/i,
+  /\b(?:CAD|CDN|USD|EUR|GBP)\s?\d/i,
+  // A currency word on its own: "twenty dollars".
+  /\b(?:dollars?|euros?|bucks)\b/i,
+  // A number with two decimals, as prices are written: "45.99", "(95.00)".
+  /\b\d+[.,]\d{2}\b(?!\s?%)/,
+  // A price word shortly before a number: "priced at 45", "median of 42", "range from 40".
+  /\b(?:price[ds]?|pricing|asks?|asking|costs?|median|msrp|rrp|srp|range|cheapest|lowest|highest|outlier)\b\D{0,15}\d/i,
+  // Where a price sits against others: "30% above the median".
+  /\d\s?%\s+(?:above|below|over|under|more|less|cheaper|higher|lower)\b/i,
+];
 
 export function mentionsPrice(text: string | null | undefined): boolean {
-  return typeof text === "string" && PRICE_PATTERN.test(text);
+  return typeof text === "string" && PRICE_PATTERNS.some((pattern) => pattern.test(text));
 }
 
 /** The research warnings a reader may see, and how many were withheld. */
@@ -61,6 +76,7 @@ export function storePriceWithoutPricing(context: StorePriceContext): StorePrice
 
 /** One project's report without market figures, cost or margin. */
 export function projectWithoutPricing(project: ProjectReport): ProjectReport {
+  const { shown, withheld } = warningsForReader(project.warnings, false);
   return {
     ...project,
     market: {
@@ -73,7 +89,20 @@ export function projectWithoutPricing(project: ProjectReport): ProjectReport {
       observations: [],
       store: project.market.store ? storePriceWithoutPricing(project.market.store) : null,
     },
-    warnings: warningsForReader(project.warnings, false).shown,
+    // Retailer page titles can carry the price ("… – $29.99 | Store").
+    sources: project.sources.map((source) => ({
+      ...source,
+      title: noteForReader(source.title, false),
+    })),
+    warnings:
+      withheld > 0
+        ? [
+            ...shown,
+            `${withheld} warning${withheld === 1 ? " names" : "s name"} a price and ${
+              withheld === 1 ? "is" : "are"
+            } shown to people with pricing access.`,
+          ]
+        : shown,
   };
 }
 
