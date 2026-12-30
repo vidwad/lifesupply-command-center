@@ -364,3 +364,23 @@ describe("top_products and pricing.view (2026-12-29)", () => {
     expect(result.costHidden).toBeUndefined();
   });
 });
+
+describe("search_orders and pricing.view (2026-12-29)", () => {
+  const tool = ASSISTANT_TOOLS.find((t) => t.name === "search_orders")!;
+  const now = new Date("2026-12-29T05:00:00Z");
+
+  it("says cost is left out without pricing.view, and not with it", async () => {
+    const without = (await tool.run(
+      {},
+      { userId: "u", permissions: [PERMISSIONS.ORDERS_VIEW], now },
+    )) as {
+      costHidden?: string;
+    };
+    expect(without.costHidden).toMatch(/pricing\.view/);
+    const withPricing = (await tool.run(
+      {},
+      { userId: "u", permissions: [PERMISSIONS.ORDERS_VIEW, PERMISSIONS.PRICING_VIEW], now },
+    )) as { costHidden?: string };
+    expect(withPricing.costHidden).toBeUndefined();
+  });
+});

@@ -466,3 +466,13 @@ Supplier automation must:
 
 This matrix is a starting point and should be implemented through granular permissions.
 
+## Cost and margin visibility (December 29, 2026)
+
+Product and order cost, margin and gross profit are pricing figures and are shown only to holders of
+`pricing.view` (owner decision). That covers the product page, the products list and its CSV export,
+the supplier page, the dashboard's low-margin board, the order pages and the orders CSV export,
+Product Studio's project page and PDF, and every AI path that returns them (the assistant's
+`top_products`, `search_orders` and `order_detail` tools, the AI dashboard snapshots, and the shared
+dashboard briefing, which carries no per-product margins). `cost-visibility.test.ts`,
+`ai-filters.test.ts`, `orders/cost-redaction.test.ts` and the assistant tool tests hold each of them.
+Company-level financial figures keep their own `ai.use_financial_context` and finance permissions.

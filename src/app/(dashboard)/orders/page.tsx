@@ -80,6 +80,9 @@ export default async function OrdersPage({
   const user = await requirePermission(PERMISSIONS.ORDERS_VIEW);
   const params = await searchParams;
   const canExport = userHasPermission(user, PERMISSIONS.ORDERS_EXPORT);
+  // Margin is a pricing figure: shown only to pricing.view (owner decision,
+  // 2026-12-29).
+  const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
 
   const page = Math.max(1, Number.parseInt(params.page ?? "1", 10) || 1);
   const filters: ListOrdersFilters = {
@@ -179,7 +182,7 @@ export default async function OrdersPage({
                 <TH>Store</TH>
                 <TH>Customer</TH>
                 <TH align="right">Total</TH>
-                <TH align="right">Margin</TH>
+                {maySeeCost ? <TH align="right">Margin</TH> : null}
                 <TH>Status</TH>
                 <TH>Payment</TH>
                 <TH>Fulfillment</TH>
@@ -211,11 +214,13 @@ export default async function OrdersPage({
                   <TD align="right" className="font-medium tabular-nums">
                     {formatCurrency(o.grandTotal, o.currency)}
                   </TD>
-                  <TD align="right" className="tabular-nums">
-                    {o.estimatedGrossMargin != null
-                      ? formatPercent(o.estimatedGrossMargin, 1)
-                      : "—"}
-                  </TD>
+                  {maySeeCost ? (
+                    <TD align="right" className="tabular-nums">
+                      {o.estimatedGrossMargin != null
+                        ? formatPercent(o.estimatedGrossMargin, 1)
+                        : "—"}
+                    </TD>
+                  ) : null}
                   <TD>
                     <OrderStatusBadge status={o.status} />
                   </TD>

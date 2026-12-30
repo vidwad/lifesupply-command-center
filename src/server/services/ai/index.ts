@@ -130,6 +130,11 @@ export function buildBriefingContext(
  */
 type DashboardData = Awaited<ReturnType<typeof getDashboardData>>;
 
+/** The dashboard data without its per-product margins (the low-margin board). */
+export function withoutProductMargins(data: DashboardData): DashboardData {
+  return { ...data, lowMarginProducts: [] };
+}
+
 export function filterDashboardForAi(
   data: DashboardData,
   permissions: string[],
@@ -137,6 +142,8 @@ export function filterDashboardForAi(
   const perms = new Set(permissions);
   const canFinancial = perms.has("ai.use_financial_context");
   const canCustomer = perms.has("ai.use_customer_context");
+  // Per-product margins are pricing figures (owner decision, 2026-12-29).
+  const canPricing = perms.has("pricing.view");
   const redactedSections: string[] = [];
 
   let next = data;
@@ -173,6 +180,9 @@ export function filterDashboardForAi(
       campaigns: [],
     };
     redactedSections.push("customer / product / campaign data");
+  } else if (!canPricing && next.lowMarginProducts.length > 0) {
+    next = { ...next, lowMarginProducts: [] };
+    redactedSections.push("product margins");
   }
 
   return { data: next, redactedSections };
@@ -191,7 +201,10 @@ export async function generateDashboardBriefing(userId: string): Promise<AiOutpu
   // Reactivation counts are loaded here only: the page never shows them and
   // the candidate count scans the customers table.
   const [data, reactivation] = await Promise.all([getDashboardData(), getReactivationSummary()]);
-  const context = buildBriefingContext(data, reactivation);
+  // The briefing is shared: everyone with dashboard.view reads it, so it
+  // carries no per-product margins, which need pricing.view (owner decision,
+  // 2026-12-29).
+  const context = buildBriefingContext(withoutProductMargins(data), reactivation);
 
   const result = await aiCall("dashboard_briefing", { context }, { actorUserId: userId });
 

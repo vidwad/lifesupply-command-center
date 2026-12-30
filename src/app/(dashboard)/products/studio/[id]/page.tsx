@@ -27,7 +27,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { formatCurrency, formatDateTime } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
-import { requirePermission } from "@/server/permissions";
+import { requirePermission, userHasPermission } from "@/server/permissions";
 import { getFeatureFlags } from "@/server/services/feature-flags";
 import { getProductStudioProject } from "@/server/services/product-studio";
 import { MAX_OPERATOR_INSTRUCTIONS } from "@/server/services/product-studio/prompt-controls";
@@ -119,6 +119,9 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
   // The publishing card is for Super Admin only, so its history and flag
   // state are not even queried for anyone else.
   const mayPublish = canUserPublish(user);
+  // The store's cost and margin are pricing figures: shown only to
+  // pricing.view (owner decision, 2026-12-29).
+  const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
   const [project, flags, publishFlags, publishLogs] = await Promise.all([
     getProductStudioProject(id),
     getFeatureFlags([FEATURE_FLAGS.PRODUCT_STUDIO, FEATURE_FLAGS.PRODUCT_STUDIO_IMAGE_GENERATION]),
@@ -1121,18 +1124,22 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                       <span className="text-lg font-semibold tabular-nums">
                         {formatCurrency(storePrice.price, storePrice.currency)}
                       </span>
-                      <span className="text-xs text-muted-foreground">
-                        cost{" "}
-                        {storePrice.cost != null
-                          ? formatCurrency(storePrice.cost, storePrice.currency)
-                          : "not known"}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        margin{" "}
-                        {storePrice.margin != null
-                          ? `${Math.round(storePrice.margin * 1000) / 10}%`
-                          : "—"}
-                      </span>
+                      {maySeeCost ? (
+                        <>
+                          <span className="text-xs text-muted-foreground">
+                            cost{" "}
+                            {storePrice.cost != null
+                              ? formatCurrency(storePrice.cost, storePrice.currency)
+                              : "not known"}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            margin{" "}
+                            {storePrice.margin != null
+                              ? `${Math.round(storePrice.margin * 1000) / 10}%`
+                              : "—"}
+                          </span>
+                        </>
+                      ) : null}
                     </p>
                     <p className="mt-1 text-xs text-muted-foreground">
                       {describeStorePrice(storePrice)}

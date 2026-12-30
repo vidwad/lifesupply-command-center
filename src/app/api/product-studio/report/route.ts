@@ -2,7 +2,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 
 import { PERMISSIONS } from "@/lib/permissions";
 import { writeAudit } from "@/server/audit";
-import { requirePermission } from "@/server/permissions";
+import { requirePermission, userHasPermission } from "@/server/permissions";
 import {
   buildProductStudioReport,
   MAX_REPORT_PROJECTS,
@@ -37,7 +37,9 @@ export async function GET(request: Request) {
   if (report.projects.length === 0) {
     return new Response("None of the selected projects were found.", { status: 404 });
   }
-  const buffer = await renderToBuffer(ProductStudioReportDocument({ report }));
+  // The store's cost and margin need pricing.view (owner decision, 2026-12-29).
+  const showCost = userHasPermission(actor, PERMISSIONS.PRICING_VIEW);
+  const buffer = await renderToBuffer(ProductStudioReportDocument({ report, showCost }));
 
   await writeAudit({
     actorUserId: actor.id,
@@ -47,6 +49,7 @@ export async function GET(request: Request) {
       projectIds: report.projects.map((project) => project.id),
       missing: report.missing,
       bytes: buffer.length,
+      includesCost: showCost,
     },
   });
 

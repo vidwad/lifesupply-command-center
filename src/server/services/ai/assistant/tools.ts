@@ -24,6 +24,11 @@ import { filterDashboardForAi } from "@/server/services/ai";
 import { getDashboardData } from "@/server/services/dashboard";
 import { listExceptions } from "@/server/services/exceptions";
 import { countOrders, getOrderById, listOrders } from "@/server/services/orders";
+import {
+  COST_HIDDEN_NOTE,
+  withoutOrderCost,
+  withoutOrderListCost,
+} from "@/server/services/orders/cost-redaction";
 import { LIVE_ORDER_WHERE, SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
 import { listPricingCompetitors } from "@/server/services/pricing";
 import { getDataQualityScorecard } from "@/server/services/data-quality/scorecard";
@@ -621,7 +626,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       },
       additionalProperties: false,
     },
-    run: async (args) => {
+    run: async (args, ctx) => {
       const status = str(args.status);
       const filters = {
         status:
@@ -635,6 +640,14 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         page: int(args.page, 1, 1000),
       };
       const [orders, total] = await Promise.all([listOrders(filters), countOrders(filters)]);
+      if (!ctx.permissions.includes(PERMISSIONS.PRICING_VIEW)) {
+        return {
+          total,
+          page: filters.page,
+          orders: withoutOrderListCost(orders),
+          costHidden: COST_HIDDEN_NOTE,
+        };
+      }
       return { total, page: filters.page, orders };
     },
   },
@@ -642,14 +655,14 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
   {
     name: "order_detail",
     description:
-      "One order by id or order number: header, customer, line items with costs, shipments.",
+      "One order by id or order number: header, customer, line items with costs (left out, and said so, without pricing.view), shipments.",
     permissions: [PERMISSIONS.ORDERS_VIEW],
     parameters: {
       type: "object",
       properties: { id: { type: "string" }, orderNumber: { type: "string" } },
       additionalProperties: false,
     },
-    run: async (args) => {
+    run: async (args, ctx) => {
       const id = str(args.id);
       const orderNumber = str(args.orderNumber);
       if (!id && !orderNumber) throw new Error("Give an order id or order number.");
@@ -662,6 +675,10 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       if (!found) throw new Error("No such order.");
       const order = await getOrderById(found.id);
       if (!order) throw new Error("No such order.");
+      // Cost, margin and gross profit need pricing.view (owner decision, 2026-12-29).
+      if (!ctx.permissions.includes(PERMISSIONS.PRICING_VIEW)) {
+        return { ...withoutOrderCost(order), costHidden: COST_HIDDEN_NOTE };
+      }
       return order;
     },
   },
