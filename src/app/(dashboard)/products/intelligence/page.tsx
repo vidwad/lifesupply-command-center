@@ -211,10 +211,11 @@ export default async function ProductIntelligencePage({
         </section>
 
         <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-          <Tile
-            label="Gross product sales"
-            value={formatCurrency(summary.revenue)}
-            note="ex tax, before order discounts"
+          <FigureTile
+            label={METRICS.gross_sales.label}
+            definition={METRICS.gross_sales.formula}
+            figure={data.economics.grossSales}
+            unit={METRICS.gross_sales.unit}
           />
           {maySeeCost ? (
             <>

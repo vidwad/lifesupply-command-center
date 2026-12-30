@@ -28,6 +28,7 @@ const facts = (over: Partial<ProductFacts> = {}): ProductFacts => ({
   descriptionLength: 900,
   price: 20,
   storeCost: null,
+  storeCostsDisagree: false,
   sheetCost: 10,
   sheetRawCost: 10,
   previousSheetCost: null,
@@ -285,6 +286,8 @@ describe("boundaries", () => {
     expect(source).toContain("= ANY(${ids}::text[])");
     // Market prices only in the stores' currency.
     expect(source).toContain(`upper(o.currency) = 'CAD'`);
+    // The loader passes the variant-cost disagreement through (review F1).
+    expect(source).toContain("storeCostsDisagree: variantCostsDisagree(");
     // No average of variant costs (PI-01).
     expect(source).not.toMatch(/avg\(pv\."costPrice"\)/);
     expect(source).toContain("storeCostOf(");
@@ -336,6 +339,7 @@ describe("deductions query (review B1, S6)", () => {
 
   it("reads coupons from the stored payload as well as discount_amount", () => {
     expect(body).toContain(`o.metadata->'bcRaw'->>'coupon_discount'`);
+    expect(body).toContain("ELSE 0");
     expect(body).toContain(`o."discountTotal" +`);
   });
 

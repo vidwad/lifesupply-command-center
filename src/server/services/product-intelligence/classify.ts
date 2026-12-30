@@ -45,7 +45,7 @@ export type ProductFacts = {
    * say). The product then has no one unit cost, and a supplier sheet line,
    * which may be one pack size's, is not used in its place.
    */
-  storeCostsDisagree?: boolean;
+  storeCostsDisagree: boolean;
   /**
    * The supplier sheet's cost for it, heavy-item fee included: from an
    * approved update in preference to a draft, and only when every usable
@@ -142,7 +142,7 @@ export const CLASSIFICATIONS = {
   cost_unknown: {
     label: "Cost unknown",
     action: "Find its cost before judging its margin",
-    rule: "Sold this period with neither a store cost nor a supplier sheet cost.",
+    rule: "Sold this period with neither a store cost nor a supplier sheet cost, or with store variants at different costs (a unit and a case, say), which have no one unit cost.",
   },
 } as const;
 export type Classification = keyof typeof CLASSIFICATIONS;
@@ -260,7 +260,7 @@ export function storeCostOf(variants: {
 }
 
 export function unitCostOf(
-  facts: Pick<ProductFacts, "storeCost" | "sheetCost" | "storeCostsDisagree">,
+  facts: Pick<ProductFacts, "storeCost" | "sheetCost"> & { storeCostsDisagree?: boolean },
 ): {
   unitCost: number | null;
   costSource: CostSource;

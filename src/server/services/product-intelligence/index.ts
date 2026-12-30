@@ -357,7 +357,12 @@ async function readDeductions(storeId: string, start: Date, end: Date) {
     }[]
   >`
     WITH d AS (
-      SELECT o."discountTotal" + COALESCE(NULLIF(o.metadata->'bcRaw'->>'coupon_discount', '')::numeric, 0) AS discount,
+      -- A value that is not a plain number is left out rather than failing the load.
+      SELECT o."discountTotal" + CASE
+               WHEN o.metadata->'bcRaw'->>'coupon_discount' ~ '^-?[0-9]+(\.[0-9]+)?$'
+               THEN (o.metadata->'bcRaw'->>'coupon_discount')::numeric
+               ELSE 0
+             END AS discount,
              o."refundedTotal" AS refunded
       FROM orders o
       WHERE o."storeId" = ${storeId} AND o."orderDate" >= ${start} AND o."orderDate" < ${end}
