@@ -190,7 +190,7 @@ export default async function ProductDetailPage({ params }: Props) {
                     <tr>
                       <TH>Supplier</TH>
                       <TH>Supplier SKU</TH>
-                      <TH align="right">Cost</TH>
+                      {maySeeCost ? <TH align="right">Cost</TH> : null}
                       <TH>Availability</TH>
                       <TH>Preferred</TH>
                     </tr>
@@ -203,9 +203,11 @@ export default async function ProductDetailPage({ params }: Props) {
                           <div className="text-xs text-muted-foreground">{sp.supplier.code}</div>
                         </TD>
                         <TD className="font-mono text-xs">{sp.supplierSku}</TD>
-                        <TD align="right" className="tabular-nums">
-                          {formatCurrency(sp.cost, sp.currency)}
-                        </TD>
+                        {maySeeCost ? (
+                          <TD align="right" className="tabular-nums">
+                            {formatCurrency(sp.cost, sp.currency)}
+                          </TD>
+                        ) : null}
                         <TD className="text-muted-foreground">{sp.availabilityStatus}</TD>
                         <TD>
                           {sp.isPreferred ? (

@@ -39,7 +39,21 @@ vi.mock("@/server/services/reports/commercial-pack", () => ({
 }));
 vi.mock("@/server/services/sales-intelligence", () => ({
   getSalesOverview: async () => ({}),
-  getProductSalesStats: async () => [],
+  getProductSalesStats: async () => [
+    {
+      productId: "p1",
+      name: "Product one",
+      sku: "SKU1",
+      storeName: "Store",
+      unitsSold: 3,
+      revenue: 300,
+      grossProfit: 90,
+      grossMarginPct: 30,
+      velocity: 1,
+      marginOpportunity: 12,
+      costCoverage: 1,
+    },
+  ],
 }));
 vi.mock("@/server/integrations/bigcommerce/store-credentials", () => ({
   BC_BASE: "https://api.bigcommerce.com",
@@ -314,5 +328,39 @@ describe("the 90-day program's read-only commercial tools (AI-01a)", () => {
     const prompt = readFileSync(join(__dirname, "prompt.ts"), "utf8");
     expect(prompt).toContain("cite its page path and computed time");
     expect(prompt).toContain("never give 0 or an estimate for it");
+  });
+});
+
+describe("top_products and pricing.view (2026-12-29)", () => {
+  const tool = ASSISTANT_TOOLS.find((t) => t.name === "top_products")!;
+  const now = new Date("2026-12-29T05:00:00Z");
+
+  it("leaves out cost and margin without pricing.view", async () => {
+    const result = (await tool.run(
+      {},
+      { userId: "u", permissions: [PERMISSIONS.PRODUCTS_VIEW], now },
+    )) as {
+      products: Record<string, unknown>[];
+      costHidden?: string;
+    };
+    expect(result.products).toHaveLength(1);
+    expect(result.products[0]).toMatchObject({
+      revenue: 300,
+      unitsSold: 3,
+      grossProfit: null,
+      grossMarginPct: null,
+      marginOpportunity: null,
+      costCoverage: null,
+    });
+    expect(result.costHidden).toMatch(/pricing\.view/);
+  });
+
+  it("keeps cost and margin with pricing.view", async () => {
+    const result = (await tool.run(
+      {},
+      { userId: "u", permissions: [PERMISSIONS.PRODUCTS_VIEW, PERMISSIONS.PRICING_VIEW], now },
+    )) as { products: Record<string, unknown>[]; costHidden?: string };
+    expect(result.products[0]).toMatchObject({ grossProfit: 90, grossMarginPct: 30 });
+    expect(result.costHidden).toBeUndefined();
   });
 });

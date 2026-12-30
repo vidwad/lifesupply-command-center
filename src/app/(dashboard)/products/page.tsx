@@ -75,6 +75,9 @@ export default async function ProductsPage({
   const params = await searchParams;
   const canExport = userHasPermission(user, PERMISSIONS.PRODUCTS_EXPORT);
   const canSync = userHasPermission(user, PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
+  // Cost and margin are pricing figures: shown only to pricing.view (owner
+  // decision, 2026-12-29), as on the product page and Product Intelligence.
+  const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
   // The same two permissions Product Studio itself requires.
   const canStudio =
     userHasPermission(user, PERMISSIONS.PRODUCTS_UPDATE) &&
@@ -476,8 +479,12 @@ export default async function ProductsPage({
                     these headers stay inert. See PRODUCT_SORT_KEYS. */}
                 <TH>Supplier</TH>
                 <TH align="right">Price</TH>
-                <TH align="right">Cost</TH>
-                <TH align="right">Margin</TH>
+                {maySeeCost ? (
+                  <>
+                    <TH align="right">Cost</TH>
+                    <TH align="right">Margin</TH>
+                  </>
+                ) : null}
                 <TH align="right">Stock</TH>
                 <TH align="right">Units ({range.short})</TH>
                 {/* Revenue orders the whole matching set from the sales index
@@ -546,26 +553,30 @@ export default async function ProductsPage({
                   <TD align="right" className="tabular-nums">
                     {formatCurrency(p.price)}
                   </TD>
-                  <TD align="right" className="tabular-nums text-muted-foreground">
-                    {p.cost != null ? formatCurrency(p.cost) : "—"}
-                  </TD>
-                  <TD align="right" className="tabular-nums">
-                    {p.margin != null ? (
-                      <span
-                        className={
-                          p.margin < 0.25
-                            ? "font-medium text-destructive"
-                            : p.margin < 0.35
-                              ? "text-warning"
-                              : ""
-                        }
-                      >
-                        {formatPercent(p.margin, 1)}
-                      </span>
-                    ) : (
-                      "—"
-                    )}
-                  </TD>
+                  {maySeeCost ? (
+                    <>
+                      <TD align="right" className="tabular-nums text-muted-foreground">
+                        {p.cost != null ? formatCurrency(p.cost) : "—"}
+                      </TD>
+                      <TD align="right" className="tabular-nums">
+                        {p.margin != null ? (
+                          <span
+                            className={
+                              p.margin < 0.25
+                                ? "font-medium text-destructive"
+                                : p.margin < 0.35
+                                  ? "text-warning"
+                                  : ""
+                            }
+                          >
+                            {formatPercent(p.margin, 1)}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </TD>
+                    </>
+                  ) : null}
                   <TD align="right" className="tabular-nums">
                     {p.stock}
                   </TD>

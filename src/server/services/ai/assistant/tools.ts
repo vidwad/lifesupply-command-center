@@ -321,7 +321,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
   {
     name: "top_products",
     description:
-      "Products ranked by revenue or units over a date range, with margin where cost is known. Only order lines matched to a product count.",
+      "Products ranked by revenue or units over a date range, with margin where cost is known and the person may see pricing (cost and margin are left out otherwise, and the result says so). Only order lines matched to a product count.",
     permissions: [PERMISSIONS.PRODUCTS_VIEW],
     parameters: {
       type: "object",
@@ -345,10 +345,23 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
         { limit: Math.max(limit, 50) },
       );
       const by = str(args.by) === "units" ? "unitsSold" : "revenue";
-      return {
-        range,
-        products: [...stats].sort((a, b) => b[by] - a[by]).slice(0, limit),
-      };
+      const ranked = [...stats].sort((a, b) => b[by] - a[by]).slice(0, limit);
+      // Cost and margin are pricing figures, shown only with pricing.view
+      // (owner decision, 2026-12-29), as on the products pages.
+      if (!ctx.permissions.includes(PERMISSIONS.PRICING_VIEW)) {
+        return {
+          range,
+          products: ranked.map((p) => ({
+            ...p,
+            grossProfit: null,
+            grossMarginPct: null,
+            marginOpportunity: null,
+            costCoverage: null,
+          })),
+          costHidden: "Cost and margin need the pricing.view permission and are left out.",
+        };
+      }
+      return { range, products: ranked };
     },
   },
 

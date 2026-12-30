@@ -1,6 +1,6 @@
 # 47 — Product Intelligence
 
-**Status:** Phases 1 and 2 built (owner's requests of December 30, 2026). Reads only.
+**Status:** Phases 1 and 2 built (owner's requests of December 29, 2026). Reads only.
 
 ## 1. Purpose
 
@@ -13,7 +13,7 @@ margins are shown only to those who also hold `pricing.view`.
 
 ## 2. Data, and what it does not yet cover
 
-Measured on production, December 30, 2026:
+Measured on production, December 29, 2026:
 
 - **Sales lines:** every sale order in the last 90 days carries its line items, and 99% of lines
   resolve to a catalogue product. Revenue is line sales before tax, counted through the shared sale
@@ -72,7 +72,7 @@ products' facts, one after another (variants, the store's supplier sheets, Studi
 result is shared per store and period for thirty minutes and served stale while the next load runs;
 it is not warmed at start.
 
-## 5. Phase 2 (built December 30, 2026)
+## 5. Phase 2 (built December 29, 2026)
 
 Measured first on production: of the 4,100 products sold in the past year, 712 have a market median
 from their Product Studio research (366 projects in CAD, comparable with the stores' prices; 432 in
@@ -100,11 +100,17 @@ stock level, the stores being fulfilled by suppliers, so stock is not used.
   only over lines with a known cost (a cost of zero is unknown; on production none of the 2,876
   recent lines carried a gross profit and 4 a cost, so every product showed a 0% margin), says how
   many lines that covers, leaves out seed orders, and shows cost, margin and gross profit on the
-  variants table, the Sales card and the assistant's figures only with `pricing.view`. Two places
-  still show cost to `products.view` pending the owner's decision: the page's Supplier mappings card
-  and the Cost and Margin columns of the `/products` list. The Sales card's margin is from each
-  order line's recorded cost (BigCommerce's `cost_price_inc_tax` against an ex-tax subtotal), not
-  the current cost the Product Intelligence card uses, so the two can differ.
+  variants table, the Sales card and the assistant's figures only with `pricing.view`. The same day
+  the owner extended that to the page's Supplier mappings cost, the Cost and Margin columns of the
+  `/products` list, the "Min Cost" column of the products CSV export (which now also reads a cost of
+  zero as unknown), the supplier page's Cost column and the assistant's `top_products` tool (which
+  leaves out cost and margin and says so); `cost-visibility.test.ts` and the assistant tool tests
+  hold each of them. The Sales card's margin is from each order line's recorded cost (BigCommerce's
+  `cost_price_inc_tax` against an ex-tax subtotal), not the current cost the Product Intelligence
+  card uses, so the two can differ. Still showing cost or margin without `pricing.view`, pending
+  the owner: the dashboard's low-margin board and its AI snapshots (`dashboard.view`), order-line
+  cost and gross profit on orders (`orders.view`), and Product Studio's cost and margin and its PDF
+  (`products.update` with `ai.use`).
 
 The market, margin and cost views and classifications are shown only with `pricing.view`.
 

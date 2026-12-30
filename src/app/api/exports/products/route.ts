@@ -4,7 +4,7 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { PERMISSIONS } from "@/lib/permissions";
 import { csvResponse, toCsv } from "@/server/services/exports/csv";
-import { requirePermission } from "@/server/permissions";
+import { requirePermission, userHasPermission } from "@/server/permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -12,6 +12,9 @@ const VALID_STATUSES = new Set<string>(Object.values(ProductStatus));
 
 export async function GET(req: Request) {
   const actor = await requirePermission(PERMISSIONS.PRODUCTS_EXPORT);
+  // Cost is a pricing figure: the column is included only for pricing.view
+  // (owner decision, 2026-12-29), as on the products list and product page.
+  const maySeeCost = userHasPermission(actor, PERMISSIONS.PRICING_VIEW);
   const { searchParams } = new URL(req.url);
   const statusParam = searchParams.get("status");
   const status =
@@ -31,10 +34,10 @@ export async function GET(req: Request) {
       store: { select: { name: true } },
       category: { select: { name: true } },
       variants: {
-        select: { sku: true, price: true, costPrice: true, stockLevel: true, status: true },
+        select: { sku: true, price: true, costPrice: maySeeCost, stockLevel: true, status: true },
       },
       supplierProducts: {
-        select: { supplier: { select: { code: true, name: true } }, supplierSku: true, cost: true },
+        select: { supplier: { select: { code: true, name: true } }, supplierSku: true },
       },
     },
     take: 10000,
@@ -66,17 +69,22 @@ export async function GET(req: Request) {
             ? ""
             : Math.min(...p.variants.map((v) => Number(v.price))).toFixed(2),
       },
-      {
-        key: "minCost",
-        label: "Min Cost",
-        get: (p) => {
-          const costs = p.variants
-            .map((v) => v.costPrice)
-            .filter((c): c is NonNullable<typeof c> => c != null)
-            .map((c) => Number(c));
-          return costs.length === 0 ? "" : Math.min(...costs).toFixed(2);
-        },
-      },
+      ...(maySeeCost
+        ? [
+            {
+              key: "minCost",
+              label: "Min Cost",
+              // A zero cost means "not known" (BigCommerce leaves cost_price
+              // at 0), never "free", as listProducts reads it.
+              get: (p: (typeof products)[number]) => {
+                const costs = p.variants
+                  .map((v) => (v.costPrice == null ? null : Number(v.costPrice)))
+                  .filter((c): c is number => c != null && c > 0);
+                return costs.length === 0 ? "" : Math.min(...costs).toFixed(2);
+              },
+            },
+          ]
+        : []),
       {
         key: "supplier",
         label: "Suppliers",
@@ -90,7 +98,7 @@ export async function GET(req: Request) {
     actorUserId: actor.id,
     action: "export.products.csv",
     entityType: "product",
-    afterData: { rows: products.length, status, storeId },
+    afterData: { rows: products.length, status, storeId, includesCost: maySeeCost },
   });
 
   return csvResponse(`products-${new Date().toISOString().slice(0, 10)}.csv`, csv);
