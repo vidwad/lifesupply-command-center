@@ -488,7 +488,9 @@ it, and the automation centre shows other people's prompt previews only with it.
 dashboard briefing has carried no per-product margins since PR #397; whether a stored one did is read
 from its own prompt (the low-margin section heading), and such a briefing is shown, on the page and in
 the AI dashboard snapshot, only to `pricing.view` holders. The supplier page's 90-day spend, a sum of
-line costs, needs `pricing.view` too. Two consequences for the owner: a role with `ai.view_logs` but
-not `pricing.view` (the seed Developer / Technical Admin) sees only its own output in AI output
-review, and recommendation text a person turns into a task is readable by every `tasks.view` holder.
+line costs, needs `pricing.view` too. Two consequences, both accepted as they are by the owner on
+December 29, 2026: a role with `ai.view_logs` but not `pricing.view` (the seed Developer / Technical
+Admin) sees only its own output in AI output review, and keeps no `pricing.view`; and recommendation
+text a person turns into a task is readable by every `tasks.view` holder, with no warning and no
+narrower task visibility.
 `ai/output-access.test.ts` holds each reader.
