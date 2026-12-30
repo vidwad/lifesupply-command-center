@@ -10,6 +10,7 @@ const db = vi.hoisted(() => ({
   links: [] as { projectId: string; productId: string }[],
   listings: [] as Record<string, unknown>[],
   audits: [] as string[],
+  taken: 0,
 }));
 
 vi.mock("@/server/db/client", () => ({
@@ -30,6 +31,7 @@ vi.mock("@/server/db/client", () => ({
       upsert: async ({ create }: { create: { projectId: string; productId: string } }) => {
         db.links.push(create);
       },
+      count: async () => db.taken,
       deleteMany: async ({ where }: { where: { productId: string } }) => {
         const before = db.links.length;
         db.links = db.links.filter((l) => l.productId !== where.productId);
@@ -63,6 +65,7 @@ const listing = (productId: string, over = {}) => ({
 beforeEach(() => {
   db.links = [];
   db.audits = [];
+  db.taken = 0;
   db.listings = [listing("ls"), listing("wm")];
 });
 
@@ -81,6 +84,14 @@ describe("linking a twin listing", () => {
     await unlinkTwinListing({ projectId: "p", productId: "wm", actorUserId: "u" });
     expect(db.links).toEqual([]);
     expect(db.audits).toEqual(["product_studio.twin_linked", "product_studio.twin_unlinked"]);
+  });
+
+  it("a listing another project already linked cannot be linked again", async () => {
+    db.taken = 1;
+    await expect(
+      linkTwinListing({ projectId: "p", productId: "wm", actorUserId: "u" }),
+    ).rejects.toThrow(/already linked/);
+    expect(db.links).toEqual([]);
   });
 
   it("a twin with a Studio project of its own cannot be linked", async () => {

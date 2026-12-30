@@ -132,6 +132,20 @@ export async function linkTwinListing(args: {
     );
   }
   if (twin.blockedBecause) throw new ProductStudioInputError(twin.blockedBecause);
+  // Another live project linking the same listing would overwrite this one's
+  // description there.
+  const taken = await prisma.productStudioListing.count({
+    where: {
+      productId: args.productId,
+      projectId: { not: args.projectId },
+      project: { status: { notIn: ["failed", "archived"] } },
+    },
+  });
+  if (taken > 0) {
+    throw new ProductStudioInputError(
+      "Another Studio project has already linked that listing. Unlink it there first.",
+    );
+  }
   await prisma.productStudioListing.upsert({
     where: { projectId_productId: { projectId: args.projectId, productId: args.productId } },
     create: { projectId: args.projectId, productId: args.productId, linkedById: args.actorUserId },

@@ -444,6 +444,9 @@ describe("publishing to a linked listing", () => {
     db.liveName = "Dynarex oral swabsticks box of 250";
     db.liveSku = "OTHER-9";
     await expect(run()).rejects.toThrow(/SKU is now/);
+    db.liveSku = null;
+    await expect(run()).rejects.toThrow(/SKU is now/);
+    expect(db.held).toBe(false);
     expect(db.uploads).toEqual([]);
     expect(db.logs).toEqual([]);
     expect(db.linkUpdates).toEqual([]);

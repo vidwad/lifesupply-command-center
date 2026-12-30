@@ -1362,8 +1362,13 @@ export async function publishToTwinListing(args: {
   const { target, reason: targetReason } = resolvePublishTarget(twin);
   if (!target) return refuse("no_target", targetReason ?? "That listing cannot be published to.");
   // Two projects writing one listing would overwrite each other's description.
+  // Its own project, or another project that has linked it too.
   const rival = await prisma.productStudioProject.count({
-    where: { productId: twin.id, id: { not: row.id }, status: { notIn: ["failed", "archived"] } },
+    where: {
+      id: { not: row.id },
+      status: { notIn: ["failed", "archived"] },
+      OR: [{ productId: twin.id }, { twinListings: { some: { productId: twin.id } } }],
+    },
   });
   if (rival > 0) {
     return refuse(
@@ -1391,7 +1396,8 @@ export async function publishToTwinListing(args: {
   const photoSources =
     photoSourceIds.length > 0
       ? await prisma.product.findMany({
-          where: { id: { in: photoSourceIds } },
+          // Live listings only, as the project page counts them.
+          where: { id: { in: photoSourceIds }, deletedAt: null },
           select: { id: true, name: true, sku: true },
         })
       : [];
@@ -1457,12 +1463,13 @@ export async function publishToTwinListing(args: {
   });
 
   // One publish to a listing at a time: a second press finds it held.
+  const holdUntil = new Date(Date.now() + TWIN_PUBLISH_HOLD_MS);
   const claimed = await prisma.productStudioListing.updateMany({
     where: {
       id: link.id,
       OR: [{ publishingUntil: null }, { publishingUntil: { lt: new Date() } }],
     },
-    data: { publishingUntil: new Date(Date.now() + TWIN_PUBLISH_HOLD_MS) },
+    data: { publishingUntil: holdUntil },
   });
   if (claimed.count === 0) {
     return refuse(
@@ -1508,11 +1515,11 @@ export async function publishToTwinListing(args: {
           "\u201d, so nothing was sent.",
       );
     }
-    if (before.snapshot.sku && looseSkuKey(before.snapshot.sku) !== looseSkuKey(main.sku)) {
+    if (!before.snapshot.sku || looseSkuKey(before.snapshot.sku) !== looseSkuKey(main.sku)) {
       return refuse(
         "listing_sku_mismatch",
         "That listing's SKU is now " +
-          before.snapshot.sku +
+          (before.snapshot.sku || "empty") +
           ", not " +
           (main.sku ?? "") +
           ", so nothing was sent.",
@@ -1712,8 +1719,9 @@ export async function publishToTwinListing(args: {
         : `Sent ${sent} item${sent === 1 ? "" : "s"} to ${target.storeName ?? "the store"}.`,
     };
   } finally {
+    // Only this run's own hold: a run past its time must not free another's.
     await prisma.productStudioListing.updateMany({
-      where: { id: link.id },
+      where: { id: link.id, publishingUntil: holdUntil },
       data: { publishingUntil: null },
     });
   }

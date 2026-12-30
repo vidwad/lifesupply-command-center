@@ -209,7 +209,8 @@ An item already sent is not sent again; publishing a new revision to the main li
 for the linked one.
 
 It runs under the existing publish switches and permission, like making a published listing visible
-(§5.5.2), rather than a switch of its own; turning `product_studio.publish` or `external.writebacks`
+(§5.5.2), rather than a switch of its own (whether it should have its own switch, off by default, is
+open for the owner); turning `product_studio.publish` or `external.writebacks`
 off stops it with the main publish. Not verified against BigCommerce: whether the store makes the
 first uploaded image the thumbnail of a listing that had none (this path never asks it to). A kept
 photo from the main listing may duplicate a supplier image the linked listing already shows; the
