@@ -494,3 +494,13 @@ Admin) sees only its own output in AI output review, and keeps no `pricing.view`
 text a person turns into a task is readable by every `tasks.view` holder, with no warning and no
 narrower task visibility.
 `ai/output-access.test.ts` holds each reader.
+
+Market (competitor) asking prices need `pricing.view` as well (owner decision, December 30, 2026;
+`product-studio/market-access.ts`). The Pricing pages and the assistant's `competitor_prices` tool
+already required it; Product Studio was the one place that did not. On a project page and in the
+Studio PDF, a reader without it no longer sees the researched range, median and basis, the observed
+sellers' prices and notes, or where the store's price sits against them; the store's own listed price
+stays, as it is public on the storefront. Research warnings and source notes that name an amount are
+withheld from that reader, and the page says how many. The PDF route removes the figures from the
+report data before it renders and records `includesMarketPrices` in the audit row.
+`product-studio/market-access.test.ts` and `cost-visibility.test.ts` hold it.

@@ -33,6 +33,7 @@ import { getProductStudioProject } from "@/server/services/product-studio";
 import { MAX_OPERATOR_INSTRUCTIONS } from "@/server/services/product-studio/prompt-controls";
 import { listBatchProjects } from "@/server/services/product-studio/bulk";
 import { sellerProvenanceByAsset } from "@/server/services/product-studio/competitor-images";
+import { noteForReader, warningsForReader } from "@/server/services/product-studio/market-access";
 import { storePriceFor } from "@/server/services/product-studio/report";
 import { describeStorePrice } from "@/server/services/product-studio/store-price";
 import { storeImageCount, storeThumbnailImageId } from "@/server/services/products";
@@ -119,8 +120,9 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
   // The publishing card is for Super Admin only, so its history and flag
   // state are not even queried for anyone else.
   const mayPublish = canUserPublish(user);
-  // The store's cost and margin are pricing figures: shown only to
-  // pricing.view (owner decision, 2026-12-29).
+  // The store's cost and margin (owner decision, 2026-12-29) and the market
+  // asking prices, with where the store sits against them (2026-12-30), are
+  // pricing figures: shown only to pricing.view.
   const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
   const [project, flags, publishFlags, publishLogs] = await Promise.all([
     getProductStudioProject(id),
@@ -222,6 +224,7 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
     thumbnailImageId: storeThumbnailImageId(project.product?.metadata),
   };
   const storePrice = storePriceFor(project);
+  const visibleWarnings = warningsForReader(project.warnings, maySeeCost);
   const publishPending = mayPublish
     ? selectPublishItems({
         project,
@@ -1102,18 +1105,22 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
               <CardHeader>
                 <CardTitle className="text-base">Market range</CardTitle>
                 <CardDescription>
-                  Asking prices are evidence, not an appraisal or guaranteed sale price.
+                  {maySeeCost
+                    ? "Asking prices are evidence, not an appraisal or guaranteed sale price."
+                    : "Market asking prices are shown to people with pricing access."}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                {project.marketLow != null && project.marketHigh != null ? (
-                  <p className="text-2xl font-semibold tabular-nums">
-                    {formatCurrency(Number(project.marketLow), project.currency)}–
-                    {formatCurrency(Number(project.marketHigh), project.currency)}
-                  </p>
-                ) : (
-                  <p className="text-sm text-muted-foreground">Pending research.</p>
-                )}
+                {maySeeCost ? (
+                  project.marketLow != null && project.marketHigh != null ? (
+                    <p className="text-2xl font-semibold tabular-nums">
+                      {formatCurrency(Number(project.marketLow), project.currency)}–
+                      {formatCurrency(Number(project.marketHigh), project.currency)}
+                    </p>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">Pending research.</p>
+                  )
+                ) : null}
                 {/* The store's own listing against the range (2026-10-26). */}
                 {storePrice ? (
                   <div className="rounded-md border bg-muted/40 p-3 text-sm">
@@ -1141,9 +1148,11 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                         </>
                       ) : null}
                     </p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {describeStorePrice(storePrice)}
-                    </p>
+                    {maySeeCost ? (
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        {describeStorePrice(storePrice)}
+                      </p>
+                    ) : null}
                   </div>
                 ) : project.product ? (
                   <p className="text-xs text-muted-foreground">
@@ -1151,7 +1160,7 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                   </p>
                 ) : null}
                 <div className="space-y-2">
-                  {project.priceObservations.map((observation) => (
+                  {(maySeeCost ? project.priceObservations : []).map((observation) => (
                     <a
                       key={observation.id}
                       href={observation.url}
@@ -1198,7 +1207,9 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                     <span className="flex items-center justify-between gap-2 font-medium">
                       {source.sellerName} <ExternalLink className="h-3 w-3" />
                     </span>
-                    <span className="mt-1 block text-xs text-muted-foreground">{source.notes}</span>
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      {noteForReader(source.notes, maySeeCost)}
+                    </span>
                   </a>
                 ))}
                 {project.researchSources.length === 0 ? (
@@ -1207,15 +1218,23 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
               </CardContent>
             </Card>
 
-            {project.warnings.length > 0 ? (
+            {visibleWarnings.shown.length > 0 || visibleWarnings.withheld > 0 ? (
               <Card>
                 <CardHeader>
                   <CardTitle className="text-base">Warnings</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 text-sm text-warning">
-                  {project.warnings.map((warning) => (
+                  {visibleWarnings.shown.map((warning) => (
                     <p key={warning}>• {warning}</p>
                   ))}
+                  {visibleWarnings.withheld > 0 ? (
+                    <p className="text-muted-foreground">
+                      {visibleWarnings.withheld} warning
+                      {visibleWarnings.withheld === 1 ? " names" : "s name"} a price and{" "}
+                      {visibleWarnings.withheld === 1 ? "is" : "are"} shown to people with pricing
+                      access.
+                    </p>
+                  ) : null}
                 </CardContent>
               </Card>
             ) : null}

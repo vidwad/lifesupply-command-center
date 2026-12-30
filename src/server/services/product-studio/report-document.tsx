@@ -190,23 +190,33 @@ function ProjectPage({
         </View>
         <View style={styles.col}>
           <Text style={styles.sectionTitle}>Market range</Text>
-          <View style={styles.kv}>
-            <Text style={styles.k}>Low / high</Text>
-            <Text style={styles.v}>
-              {money(market.low, market.currency)} – {money(market.high, market.currency)}
+          {/* Market asking prices need pricing.view (owner decision, 2026-12-30). */}
+          {showCost ? (
+            <>
+              <View style={styles.kv}>
+                <Text style={styles.k}>Low / high</Text>
+                <Text style={styles.v}>
+                  {money(market.low, market.currency)} – {money(market.high, market.currency)}
+                </Text>
+              </View>
+              <View style={styles.kv}>
+                <Text style={styles.k}>Median</Text>
+                <Text style={styles.v}>{money(market.median, market.currency)}</Text>
+              </View>
+              <View style={styles.kv}>
+                <Text style={styles.k}>Observations</Text>
+                <Text style={styles.v}>
+                  {market.observationCount} · {project.sources.length} sources
+                </Text>
+              </View>
+              {market.basis ? <Text style={styles.small}>{market.basis}</Text> : null}
+            </>
+          ) : (
+            <Text style={styles.small}>
+              Market asking prices are shown to people with pricing access. {project.sources.length}{" "}
+              sources.
             </Text>
-          </View>
-          <View style={styles.kv}>
-            <Text style={styles.k}>Median</Text>
-            <Text style={styles.v}>{money(market.median, market.currency)}</Text>
-          </View>
-          <View style={styles.kv}>
-            <Text style={styles.k}>Observations</Text>
-            <Text style={styles.v}>
-              {market.observationCount} · {project.sources.length} sources
-            </Text>
-          </View>
-          {market.basis ? <Text style={styles.small}>{market.basis}</Text> : null}
+          )}
           {/* The store's own listing against the range (2026-10-26). */}
           {market.store ? (
             <View style={{ marginTop: 6 }}>
@@ -235,7 +245,9 @@ function ProjectPage({
                   </View>
                 </>
               ) : null}
-              <Text style={styles.small}>{describeStorePrice(market.store)}</Text>
+              {showCost ? (
+                <Text style={styles.small}>{describeStorePrice(market.store)}</Text>
+              ) : null}
             </View>
           ) : project.product ? (
             <Text style={styles.small}>No listed price on the catalogue product.</Text>
@@ -354,7 +366,7 @@ function ProjectPage({
         </View>
       )}
 
-      {market.observations.length > 0 ? (
+      {showCost && market.observations.length > 0 ? (
         <View>
           <Text style={styles.sectionTitle}>Price observations (lowest first)</Text>
           <View style={styles.tableHead}>
@@ -420,8 +432,11 @@ function ProjectPage({
 }
 
 /**
- * `showCost` adds the store's cost and margin, pricing figures shown only to
- * pricing.view (owner decision, 2026-12-29); it is off unless the caller passes it.
+ * `showCost` adds the pricing figures shown only to pricing.view: the store's
+ * cost and margin (owner decision, 2026-12-29) and the market asking prices
+ * and the store's position against them (2026-12-30). It is off unless the
+ * caller passes it, and a caller without pricing.view also strips the data
+ * first (`reportWithoutPricing`).
  */
 export function ProductStudioReportDocument({
   report,
