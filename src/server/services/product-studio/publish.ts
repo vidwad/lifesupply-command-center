@@ -53,6 +53,12 @@
  * a composition that a newer revision replaces, and never changes the
  * thumbnail, name, price, SKU, stock or visibility.
  *
+ * copyTwinBacklog (2026-12-30) works through the projects whose content was
+ * published to one store and never copied to the same product on another, a
+ * batch a Super Admin presses at a time: each project is linked and sent
+ * through publishToTwinListing, so every gate above applies to each one, and
+ * the batch stops at the first write that fails. No schedule, no worker.
+ *
  * READ-ONLY helpers live in publish-read.ts so a page render never loads this
  * module. Only the publish server actions, autopilot-publish.ts and that
  * restore script may import this file.
@@ -89,6 +95,7 @@ import {
   selectPublishItems,
   type PublishCandidate,
   type PublishTarget,
+  MAX_TWIN_BACKLOG_BATCH,
 } from "./publish-eligibility";
 import { flagsBlockingPublish, lastPublishedDescriptionHtml } from "./publish-read";
 import {
@@ -97,6 +104,8 @@ import {
   type RestorePlan,
   type RestoreSource,
 } from "./restore-plan";
+import { listTwinBacklog } from "./twin-backlog";
+import { linkTwinListing } from "./twin-links";
 import { planTwinPublish } from "./twin-publish-plan";
 import { isWorkflowBusy } from "./workflow-progress";
 import { looseSkuKey } from "@/lib/sku-match";
@@ -1732,4 +1741,124 @@ export async function publishToTwinListing(args: {
       data: { publishingUntil: null },
     });
   }
+}
+
+// ---------------------------------------------------------------------------
+// The backlog of content never copied to the other store (2026-12-30).
+// ---------------------------------------------------------------------------
+
+export { TWIN_BACKLOG_BATCH_SIZES } from "./publish-eligibility";
+
+/** A batch stops starting new projects after this long. */
+const TWIN_BACKLOG_TIME_BUDGET_MS = 10 * 60_000;
+
+export type TwinBacklogItem = {
+  projectId: string;
+  title: string;
+  sku: string;
+  status: "sent" | "nothing_to_send" | "refused" | "failed";
+  message: string;
+};
+
+export type TwinBacklogResult = {
+  items: TwinBacklogItem[];
+  stoppedBecause: "done" | "write_failed" | "time";
+};
+
+/**
+ * Links and publishes the next `limit` backlog projects to their listing on
+ * the target store, one after another. The ticked box is the Super Admin's
+ * approval of each project's content on its listing there, recorded per link
+ * as publishToTwinListing records it. A refusal (a name check, a twin with
+ * its own project) is noted and the batch goes on; a write that fails stops
+ * it.
+ */
+export async function copyTwinBacklog(args: {
+  actorUserId: string;
+  actorPermissions: readonly string[];
+  targetStoreId: string;
+  limit: number;
+  approve: boolean;
+}): Promise<TwinBacklogResult> {
+  if (!requirePublishPermission(args.actorPermissions)) {
+    throw new ProductStudioInputError(
+      "Copying to another store needs the same permission as publishing.",
+    );
+  }
+  if (!args.approve) {
+    throw new ProductStudioInputError(
+      "Tick the box to approve each project's content on its listing in that store.",
+    );
+  }
+  const off = await flagsBlockingPublish();
+  if (off.length > 0) {
+    throw new ProductStudioInputError(
+      "Publishing is disabled. These flags must all be on: " + off.join(", ") + ".",
+    );
+  }
+  const limit = Math.min(Math.max(1, Math.trunc(args.limit) || 0), MAX_TWIN_BACKLOG_BATCH);
+  const candidates = (await listTwinBacklog(args.targetStoreId)).slice(0, limit);
+  const deadline = Date.now() + TWIN_BACKLOG_TIME_BUDGET_MS;
+  const items: TwinBacklogItem[] = [];
+  let stoppedBecause: TwinBacklogResult["stoppedBecause"] = "done";
+  for (const candidate of candidates) {
+    if (Date.now() > deadline) {
+      stoppedBecause = "time";
+      break;
+    }
+    const base = {
+      projectId: candidate.projectId,
+      title: candidate.projectTitle,
+      sku: candidate.sku,
+    };
+    try {
+      await linkTwinListing({
+        projectId: candidate.projectId,
+        productId: candidate.twinProductId,
+        actorUserId: args.actorUserId,
+      });
+      const result = await publishToTwinListing({
+        actorUserId: args.actorUserId,
+        actorPermissions: args.actorPermissions,
+        projectId: candidate.projectId,
+        productId: candidate.twinProductId,
+        approve: true,
+      });
+      items.push({
+        ...base,
+        status:
+          result.status === "succeeded"
+            ? "sent"
+            : result.status === "nothing_to_send"
+              ? "nothing_to_send"
+              : "failed",
+        message: result.message,
+      });
+      if (result.status === "failed") {
+        stoppedBecause = "write_failed";
+        break;
+      }
+    } catch (error) {
+      if (!(error instanceof ProductStudioInputError)) throw error;
+      items.push({ ...base, status: "refused", message: error.message });
+    }
+  }
+  await writeAudit({
+    actorUserId: args.actorUserId,
+    action: "product_studio.twin_backlog_batch",
+    entityType: "Store",
+    entityId: args.targetStoreId,
+    afterData: {
+      limit,
+      stoppedBecause,
+      counts: {
+        sent: items.filter((i) => i.status === "sent").length,
+        nothingToSend: items.filter((i) => i.status === "nothing_to_send").length,
+        refused: items.filter((i) => i.status === "refused").length,
+        failed: items.filter((i) => i.status === "failed").length,
+      },
+      projects: items.map((i) => ({ projectId: i.projectId, status: i.status })),
+    },
+  });
+  return { items, stoppedBecause };
 }

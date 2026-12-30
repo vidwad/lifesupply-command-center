@@ -1,6 +1,7 @@
 import Link from "next/link";
 import {
   ArrowLeft,
+  Copy,
   LayoutGrid,
   List,
   ListOrdered,
@@ -224,6 +225,12 @@ export default async function ProductStudioPage({
             <Button asChild variant="outline">
               <Link href="/products/studio/queue">
                 <ListOrdered /> Candidate queue
+              </Link>
+            </Button>
+            {/* Studio work published to one store, not yet on the other (2026-12-30). */}
+            <Button asChild variant="outline">
+              <Link href="/products/studio/copy-to-store">
+                <Copy /> Copy to other store
               </Link>
             </Button>
             {/* Products created from a supplier's sheet that still need Studio work. */}

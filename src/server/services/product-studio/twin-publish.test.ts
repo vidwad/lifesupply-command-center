@@ -162,6 +162,8 @@ const db = vi.hoisted(() => ({
   failUploadAt: 0,
   retired: [] as unknown[],
   audits: [] as string[],
+  links: 0,
+  backlog: [] as string[],
 }));
 
 const main = {
@@ -300,7 +302,18 @@ vi.mock("@/server/integrations/bigcommerce/catalog-publish", () => ({
   },
 }));
 
-const { publishToTwinListing } = await import("./publish");
+vi.mock("./twin-links", () => ({ linkTwinListing: async () => db.links++ }));
+vi.mock("./twin-backlog", () => ({
+  listTwinBacklog: async () =>
+    db.backlog.map((projectId) => ({
+      projectId,
+      projectTitle: "Swabsticks " + projectId,
+      sku: "DYN 1218",
+      twinProductId: "wm",
+    })),
+}));
+
+const { publishToTwinListing, copyTwinBacklog } = await import("./publish");
 const SUPER = ["products.approve_bigcommerce_update"];
 const run = (over: Partial<Parameters<typeof publishToTwinListing>[0]> = {}) =>
   publishToTwinListing({
@@ -342,6 +355,8 @@ beforeEach(() => {
   db.failUploadAt = 0;
   db.retired = [];
   db.audits = [];
+  db.links = 0;
+  db.backlog = [];
 });
 
 describe("publishing to a linked listing", () => {
@@ -461,5 +476,49 @@ describe("publishing to a linked listing", () => {
     expect(db.uploads).toEqual([]);
     expect(db.logs).toEqual([]);
     expect(db.linkUpdates).toEqual([]);
+  });
+});
+
+describe("copying the backlog in batches (2026-12-30)", () => {
+  const batch = (over: Partial<Parameters<typeof copyTwinBacklog>[0]> = {}) =>
+    copyTwinBacklog({
+      actorUserId: "u",
+      actorPermissions: SUPER,
+      targetStoreId: "s2",
+      limit: 5,
+      approve: true,
+      ...over,
+    });
+
+  it("links and publishes each project in turn, up to the batch size", async () => {
+    db.backlog = ["p", "p", "p"];
+    const result = await batch({ limit: 2 });
+    // The mock keeps no log rows between projects, so each one sends.
+    expect(result.items.map((i) => i.status)).toEqual(["sent", "sent"]);
+    expect(db.links).toBe(2);
+    expect(db.audits).toContain("product_studio.twin_backlog_batch");
+  });
+
+  it("notes a refusal and goes on; stops at the first write that fails", async () => {
+    db.backlog = ["p", "p"];
+    db.rivals = 1;
+    const refused = await batch();
+    expect(refused.items.map((i) => i.status)).toEqual(["refused", "refused"]);
+    expect(refused.stoppedBecause).toBe("done");
+    db.rivals = 0;
+    db.failUploadAt = 1;
+    const failed = await batch();
+    expect(failed.items.map((i) => i.status)).toEqual(["failed"]);
+    expect(failed.stoppedBecause).toBe("write_failed");
+  });
+
+  it("needs the permission, the tick and the switches before anything", async () => {
+    db.backlog = ["p"];
+    await expect(batch({ actorPermissions: [] })).rejects.toThrow(/permission/);
+    await expect(batch({ approve: false })).rejects.toThrow(/Tick the box/);
+    db.flagsOff = ["product_studio.publish"];
+    await expect(batch()).rejects.toThrow(/disabled/);
+    expect(db.links).toBe(0);
+    expect(db.uploads).toEqual([]);
   });
 });

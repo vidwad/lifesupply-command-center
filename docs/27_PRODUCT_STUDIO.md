@@ -142,6 +142,18 @@ not agree with the linked listing's is flagged for a person to check. What Studi
 counts distinct images since the last restore of the listing, and a description since the last
 restore of it. `store-listings.ts` reads only.
 
+**The backlog (owner, 2026-12-30).** `/products/studio/copy-to-store` ("Copy to other store" on
+the Studio list) lists the projects whose content was published to their main listing and never
+copied to the same SKU on another store: 325 to WellmartMedical.com and 7 to LifeSupply.ca on December
+30, 2026. A candidate's main listing is live and has had a publish (a restore is not one), the other
+store lists the same SKU live, that listing has received nothing from the project, has no Studio
+project of its own and is not linked to another project, and the names agree (`twin-backlog.ts`,
+reads only). A Super Admin ticks the approval and presses a batch of 5, 10 or 25: `copyTwinBacklog`
+in `publish.ts` links each listing and sends it through `publishToTwinListing`, so every gate above
+applies to each project; a refusal is noted and the batch goes on, and a write that fails stops it.
+No schedule and no worker; a batch stops starting new projects after ten minutes. Audited per
+project, and once per batch as `product_studio.twin_backlog_batch`.
+
 **Compact layout and the wrong-listing warning (owner, 2026-12-30).** The card names the product and
 SKU once, gives one row per store (price, photos at the last sync, description, what Studio
 published, a status: main listing, up to date, items to send, or Link), and shows the publish

@@ -47,7 +47,14 @@ const restoreSection = (code: string) =>
     code.indexOf("export type TwinPublishResult"),
   );
 /** Publishing to a linked listing on another store (2026-12-29). */
-const twinSection = (code: string) => code.slice(code.indexOf("export type TwinPublishResult"));
+const twinSection = (code: string) =>
+  code.slice(
+    code.indexOf("export type TwinPublishResult"),
+    code.indexOf("export { TWIN_BACKLOG_BATCH_SIZES }"),
+  );
+/** The backlog batch (2026-12-30): a person-pressed loop over publishToTwinListing. */
+const backlogSection = (code: string) =>
+  code.slice(code.indexOf("export { TWIN_BACKLOG_BATCH_SIZES }"));
 const RULES = "src/server/services/product-studio/publish-eligibility.ts";
 const READ_ONLY = "src/server/services/product-studio/publish-read.ts";
 const CLIENT = "src/server/integrations/bigcommerce/catalog-publish.ts";
@@ -292,10 +299,11 @@ describe("the publish service is gated, logged and single-shot", () => {
     const code = stripComments(read(ACTIONS));
     expect(code).toContain("requirePermission(PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE)");
     // Mark an image, mark the description, choose the main image, publish,
-    // and since 2026-12-29 publish to a linked listing on another store.
+    // since 2026-12-29 publish to a linked listing on another store, and
+    // since 2026-12-30 copy the backlog to the other store in batches.
     const actions = code.match(/export async function \w+Action/g) ?? [];
-    expect(actions.length).toBe(5);
-    expect(code.match(/await requirePublisher\(\)/g)?.length).toBe(5);
+    expect(actions.length).toBe(6);
+    expect(code.match(/await requirePublisher\(\)/g)?.length).toBe(6);
     const panel = stripComments(read(PANEL));
     expect(panel).toContain('variant="destructive"');
     expect(panel).toContain("Super Admin only");
@@ -393,5 +401,20 @@ describe("publishing to a linked listing on another store (2026-12-29)", () => {
     const restore = restoreSection(stripComments(read(SERVICE)));
     expect(restore).toContain('productId: targetProductId, status: "succeeded"');
     expect(restore).toContain("if (ok && restoringMain) {");
+  });
+});
+
+describe("the backlog batch (2026-12-30)", () => {
+  it("is a bounded loop a Super Admin presses, sending each project through publishToTwinListing only", () => {
+    const code = backlogSection(stripComments(read(SERVICE)));
+    expect(code).toContain("requirePublishPermission(args.actorPermissions)");
+    expect(code).toContain("flagsBlockingPublish()");
+    expect(code).toContain("MAX_TWIN_BACKLOG_BATCH");
+    expect(code).toContain("await publishToTwinListing({");
+    // It writes nothing to a store itself, and stops at the first failed write.
+    expect(code).not.toMatch(
+      /uploadBigCommerceProductImage|writeBigCommerceProductDescription|deleteBigCommerceProductImage|productStudioPublishLog\.create/,
+    );
+    expect(code).toContain('stoppedBecause = "write_failed"');
   });
 });
