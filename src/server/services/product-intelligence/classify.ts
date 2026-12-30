@@ -40,10 +40,18 @@ export type ProductFacts = {
   price: number | null;
   /** The store's own cost, when every variant with a price has one. */
   storeCost: number | null;
-  /** The latest supplier sheet's cost for it, heavy-item fee included. */
+  /**
+   * The supplier sheet's cost for it, heavy-item fee included: from an
+   * approved update in preference to a draft, and only when every usable
+   * line for the product in that update agrees.
+   */
   sheetCost: number | null;
-  /** The cost that supplier's previous sheet recorded, for a rise. */
+  /** That sheet's cost before the heavy-item fee, to compare with the previous one. */
+  sheetRawCost: number | null;
+  /** The cost the supplier's previous approved sheet recorded (no fee), for a rise. */
   previousSheetCost: number | null;
+  /** The sheet the cost came from is approved; false for a draft. */
+  sheetApproved: boolean;
   /** Studio content has reached this listing. */
   studioPublished: boolean;
 };
@@ -140,6 +148,8 @@ export type ProductRow = {
   customers: number;
   unitCost: number | null;
   costSource: CostSource;
+  /** The supplier sheet cost came from a draft update, not an approved one. */
+  costFromDraft: boolean;
   grossProfit: number | null;
   margin: number | null;
   costRise: number | null;
@@ -189,9 +199,11 @@ export function classifyProduct(args: {
   const margin = grossProfit != null && sales.revenue > 0 ? grossProfit / sales.revenue : null;
   const growth =
     sales.priorRevenue > 0 ? (sales.revenue - sales.priorRevenue) / sales.priorRevenue : null;
+  // Like for like: the sheet's cost before the heavy-item fee against the
+  // previous sheet's, which never includes it.
   const costRise =
-    facts.sheetCost != null && facts.previousSheetCost != null && facts.previousSheetCost > 0
-      ? (facts.sheetCost - facts.previousSheetCost) / facts.previousSheetCost
+    facts.sheetRawCost != null && facts.previousSheetCost != null && facts.previousSheetCost > 0
+      ? (facts.sheetRawCost - facts.previousSheetCost) / facts.previousSheetCost
       : null;
 
   const found = new Set<Classification>();
@@ -252,6 +264,7 @@ export function classifyProduct(args: {
     customers: sales.customers,
     unitCost,
     costSource,
+    costFromDraft: costSource === "supplier_sheet" && !facts.sheetApproved,
     grossProfit,
     margin,
     costRise,

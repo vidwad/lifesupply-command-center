@@ -22,15 +22,25 @@ Measured on production, December 30, 2026:
 - **Costs:** the weak point. Only 16 of the 4,100 products sold in the past year carry a cost in
   BigCommerce. The latest Best Buy Medical price sheet supplies a cost for 1,696 of the 3,663 sold
   products, about 35% of revenue. A product's cost is the store's own when every priced variant has
-  one, else the latest non-cancelled supplier sheet's for that listing (heavy-item fee included, as
-  the price update adds it), else **unknown**. Unknown is never zero: the product has no margin, is
+  one, else the supplier sheet's for that listing (heavy-item fee included, as the price update adds
+  it), else **unknown**. Only lines a price was proposed from count (not lines the update blocked or
+  excluded, nor new or off-list lines); an approved update is preferred to a draft, and a draft's
+  cost is marked "draft"; a product whose lines in that update disagree (a line per variant at
+  different costs) has no single cost and stays unknown. A supplier cost rise compares the sheet's
+  cost before the heavy-item fee with the previous approved sheet's, which never includes it. Unknown is never zero: the product has no margin, is
   classified "Cost unknown", and is left out of every margin figure; the page states the share of
   revenue each source covers.
 - **Not yet available:** product-level traffic and conversion (needs the GA4 item report),
   advertising spend and return (needs Google and Microsoft Ads data), and stock and lead times.
 
-The page shows a data-quality strip: dates, currency, line coverage, product matching, cost
-coverage, the last order sync, and when the figures were computed.
+The page shows a data-quality strip: dates, currency, line coverage in the period and in the
+period before (which every trend compares with), product matching, cost coverage, the last order
+sync, and when the figures were computed. Listings the store removed are left out of the rows, the
+totals and the core threshold. Revenue is before order-level discounts, as elsewhere in the app.
+
+Costs, margins and the two classifications that reveal them ("Margin risk", "Cost unknown") are
+shown only with `pricing.view`, including the classification filter in the address and the
+"needing attention" count.
 
 ## 3. Classifications
 

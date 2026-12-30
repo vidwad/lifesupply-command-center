@@ -59,7 +59,11 @@ export default async function ProductIntelligencePage({
   const stores = await listIntelligenceStores();
   const store = stores.find((s) => s.id === params.store) ?? stores[0];
   const period = parsePeriod(params.period);
-  const filter = parseClassification(params.c);
+  // Classifications that reveal a margin are pricing data, as costs are.
+  const COST_BASED: Classification[] = ["margin_risk", "cost_unknown"];
+  const requested = parseClassification(params.c);
+  const filter =
+    requested && (maySeeCost || !COST_BASED.includes(requested)) ? requested : undefined;
   if (!store) {
     return (
       <div>
@@ -79,6 +83,14 @@ export default async function ProductIntelligencePage({
     return `/products/intelligence?${qs.toString()}`;
   };
   const lineCoverage = quality.orders > 0 ? quality.ordersWithLines / quality.orders : null;
+  const priorLineCoverage =
+    quality.priorOrders > 0 ? quality.priorOrdersWithLines / quality.priorOrders : null;
+  // Attention counted from what this reader may see.
+  const needingAttention = maySeeCost
+    ? summary.needingAttention
+    : data.rows.filter((row) =>
+        row.classifications.some((key) => key === "declining" || key === "listing_gap"),
+      ).length;
   const productCoverage = quality.lines > 0 ? quality.linesWithProduct / quality.lines : null;
 
   return (
@@ -112,7 +124,8 @@ export default async function ProductIntelligencePage({
           </span>
           <span>
             {quality.ordersWithLines.toLocaleString()} of {quality.orders.toLocaleString()} sale
-            orders carry their lines ({pct(lineCoverage)})
+            orders carry their lines ({pct(lineCoverage)}; {pct(priorLineCoverage)} in the period
+            before, which trends compare with)
           </span>
           <span>{pct(productCoverage)} of lines matched to a product</span>
           {maySeeCost ? (
@@ -161,8 +174,8 @@ export default async function ProductIntelligencePage({
           <Tile label="Growth opportunities" value={summary.counts.growth.toLocaleString()} />
           <Tile
             label="Needing attention"
-            value={summary.needingAttention.toLocaleString()}
-            note="margin, decline, listing or cost"
+            value={needingAttention.toLocaleString()}
+            note={maySeeCost ? "margin, decline, listing or cost" : "decline or listing"}
           />
         </div>
 
@@ -231,12 +244,14 @@ export default async function ProductIntelligencePage({
             <li>
               A product may carry several; its recommended action is the most pressing one. Trend
               compares the period with the one of the same length before it. Revenue is line sales
-              before tax from orders that count as sales (cancelled, refunded and failed payments
-              excluded). A cost is the store&rsquo;s own when every priced variant has one, else the
-              latest supplier price sheet&rsquo;s (heavy-item fee included); otherwise it is
-              unknown, never zero, and the product is left out of every margin figure. Listing
-              thresholds: fewer than {RULES.minImages} photos or under {RULES.minDescriptionChars}{" "}
-              characters.
+              before tax and before order-level discounts, from orders that count as sales
+              (cancelled, refunded and failed payments excluded); listings removed from the store
+              are left out. A cost is the store&rsquo;s own when every priced variant has one, else
+              the supplier price sheet&rsquo;s (heavy-item fee included; an approved sheet before a
+              draft, marked &ldquo;draft&rdquo;; lines the update blocked or excluded are not used,
+              nor a product whose lines disagree); otherwise it is unknown, never zero, and the
+              product is left out of every margin figure. Listing thresholds: fewer than{" "}
+              {RULES.minImages} photos or under {RULES.minDescriptionChars} characters.
             </li>
           </ul>
         </details>
@@ -296,6 +311,7 @@ function Row({ row, maySeeCost }: { row: ProductRow; maySeeCost: boolean }) {
           {pct(row.margin)}
           <span className="block text-[11px] text-muted-foreground">
             {COST_LABEL[row.costSource]}
+            {row.costFromDraft ? " (draft)" : ""}
           </span>
         </td>
       ) : null}

@@ -27,7 +27,9 @@ const facts = (over: Partial<ProductFacts> = {}): ProductFacts => ({
   price: 20,
   storeCost: null,
   sheetCost: 10,
+  sheetRawCost: 10,
   previousSheetCost: null,
+  sheetApproved: true,
   studioPublished: true,
   ...over,
 });
@@ -110,12 +112,26 @@ describe("classifications", () => {
     ).not.toContain("core");
   });
 
+  it("a heavy-item fee is not a cost rise: the rise compares cost before the fee", () => {
+    const row = classify(facts({ sheetCost: 12, sheetRawCost: 10, previousSheetCost: 10 }));
+    expect(row.costRise).toBe(0);
+    expect(row.classifications).not.toContain("margin_risk");
+    expect(row.unitCost).toBe(12);
+  });
+
+  it("a cost from a draft sheet is marked so", () => {
+    expect(classify(facts({ sheetApproved: false })).costFromDraft).toBe(true);
+    expect(classify(facts({ storeCost: 8, sheetApproved: false })).costFromDraft).toBe(false);
+  });
+
   it("a supplier cost rise of 5% is a margin risk even at a good margin", () => {
-    expect(classify(facts({ sheetCost: 10.5, previousSheetCost: 10 })).classifications).toContain(
-      "margin_risk",
-    );
     expect(
-      classify(facts({ sheetCost: 10.4, previousSheetCost: 10 })).classifications,
+      classify(facts({ sheetCost: 10.5, sheetRawCost: 10.5, previousSheetCost: 10 }))
+        .classifications,
+    ).toContain("margin_risk");
+    expect(
+      classify(facts({ sheetCost: 10.4, sheetRawCost: 10.4, previousSheetCost: 10 }))
+        .classifications,
     ).not.toContain("margin_risk");
   });
 
@@ -174,5 +190,11 @@ describe("boundaries", () => {
     expect(source).toContain("NON_SALE_PAYMENT_STATUSES");
     expect(source).toContain(`o."deletedAt" IS NULL`);
     expect(source).toContain(`<> 'seed'`);
+    expect(source).not.toMatch(/\$executeRaw/);
+    // Sheet lines a price was proposed from; approved before draft; a single parameter for ids.
+    expect(source).toContain(`i.status::text NOT IN ('blocked', 'excluded')`);
+    expect(source).toContain(`i.kind::text = 'price_update'`);
+    expect(source).toContain(`(status = 'approved') DESC`);
+    expect(source).toContain("= ANY(${ids}::text[])");
   });
 });

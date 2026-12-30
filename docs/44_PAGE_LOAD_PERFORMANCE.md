@@ -99,6 +99,7 @@ the entry stale (`expire()`) or drop it (`clear()`). What is shared, and for how
 | Customers count per filter combination | customers list header and page count | 1 minute, 8 keys | Walks all 74,930 index entries, 0.9 s; only the syncs and imports (in the worker) write it |
 | Open-exception count | the shell's bell on every full page load; the dashboard KPI | 1 minute | 2,695 rows with a heap fetch each, 0.4 s; resolving an exception marks it stale |
 | Executive dashboard | `/dashboard`, the AI briefing, the assistant | 1 minute | About three seconds of order counts and aggregates; regenerating the briefing clears it, resolving an exception marks it stale |
+| Product Intelligence per store and period | `/products/intelligence` | 30 minutes, 12 keys | One store's sales over two periods (0.3 s for a year on production) and four set reads for the products' facts (each 0.25 to 0.5 s), about two seconds; loads queue one after another across keys; not warmed (2026-12-30) |
 | Data-quality scorecard | `/admin/data-quality` (admin only) | 30 minutes | Four store-month aggregates, about five seconds in sequence; only the syncs and the relink job (other processes) change what it reads, so nothing in the web process can mark it stale and it trails them by up to the TTL (DAT-01b, December 9, 2026) |
 
 The rows themselves are never cached: a list page always reads its fifty rows live. Only totals and

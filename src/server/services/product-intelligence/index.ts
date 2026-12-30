@@ -52,6 +52,9 @@ export type DataQuality = {
   lines: number;
   linesWithProduct: number;
   lastOrderSyncAt: Date | null;
+  /** The same for the period before, which every trend compares with. */
+  priorOrders: number;
+  priorOrdersWithLines: number;
   targetMargin: number;
   targetMarginFromRule: boolean;
 };
@@ -124,7 +127,9 @@ type FactsRow = {
   costedVariants: number;
   averageCost: number | null;
   sheetCost: number | null;
+  sheetRawCost: number | null;
   previousSheetCost: number | null;
+  sheetApproved: boolean;
   studioPublished: boolean;
 };
 
@@ -136,7 +141,8 @@ type FactsRow = {
  */
 async function readFacts(storeId: string, productIds: readonly string[]): Promise<FactsRow[]> {
   if (productIds.length === 0) return [];
-  const ids = Prisma.join(productIds.map((id) => Prisma.sql`${id}`));
+  // One array parameter, not one per id: a bind list is capped at 32,767.
+  const ids = [...productIds];
   const products = await prisma.$queryRaw<
     {
       productId: string;
@@ -151,7 +157,7 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
     SELECT p.id AS "productId", p.name, p.sku, c.name AS "categoryName", p."deletedAt",
            p."imageCount", p."descriptionLength"
     FROM products p LEFT JOIN categories c ON c.id = p."categoryId"
-    WHERE p.id IN (${ids})
+    WHERE p.id = ANY(${ids}::text[])
   `;
   const variants = await prisma.$queryRaw<
     {
@@ -168,25 +174,47 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
            count(*) FILTER (WHERE pv.price > 0 AND pv."costPrice" > 0)::int AS "costedVariants",
            avg(pv."costPrice") FILTER (WHERE pv."costPrice" > 0)::float8 AS "averageCost"
     FROM product_variants pv
-    WHERE pv."productId" IN (${ids})
+    WHERE pv."productId" = ANY(${ids}::text[])
     GROUP BY pv."productId"
   `;
+  // The store's supplier sheet lines a price was proposed from: not lines
+  // the update blocked or excluded, nor new or off-list ones. An approved
+  // update is preferred to a draft, then the newest; a product whose lines
+  // in that update disagree (a sheet line per variant at different costs)
+  // has no single cost and stays unknown.
   const sheets = await prisma.$queryRaw<
-    { productId: string; sheetCost: number | null; previousSheetCost: number | null }[]
+    {
+      productId: string;
+      low: number | null;
+      high: number | null;
+      raw: number | null;
+      previous: number | null;
+      approved: boolean;
+    }[]
   >`
-    SELECT DISTINCT ON (i."productId") i."productId",
-           (i."costPrice" + COALESCE(i."heavyFee", 0))::float8 AS "sheetCost",
-           i."previousCost"::float8 AS "previousSheetCost"
-    FROM supplier_price_update_items i
-    JOIN supplier_price_updates u ON u.id = i."supplierPriceUpdateId"
-    WHERE u."storeId" = ${storeId} AND u.status <> 'cancelled'
-      AND i."productId" IS NOT NULL AND i."costPrice" > 0
-    ORDER BY i."productId", u."createdAt" DESC
+    WITH per AS (
+      SELECT i."productId", u.id AS uid, u.status::text AS status, u."createdAt",
+             min(i."costPrice" + COALESCE(i."heavyFee", 0))::float8 AS low,
+             max(i."costPrice" + COALESCE(i."heavyFee", 0))::float8 AS high,
+             min(i."costPrice")::float8 AS raw,
+             min(i."previousCost")::float8 AS previous
+      FROM supplier_price_update_items i
+      JOIN supplier_price_updates u ON u.id = i."supplierPriceUpdateId"
+      WHERE u."storeId" = ${storeId} AND u.status::text <> 'cancelled'
+        AND i."productId" IS NOT NULL AND i."costPrice" > 0
+        AND i.kind::text = 'price_update'
+        AND i.status::text NOT IN ('blocked', 'excluded')
+      GROUP BY i."productId", u.id, u.status, u."createdAt"
+    )
+    SELECT DISTINCT ON ("productId") "productId", low, high, raw, previous,
+           (status = 'approved') AS approved
+    FROM per
+    ORDER BY "productId", (status = 'approved') DESC, "createdAt" DESC, uid
   `;
   const published = await prisma.$queryRaw<{ productId: string }[]>`
     SELECT DISTINCT l."productId"
     FROM product_studio_publish_logs l
-    WHERE l."productId" IN (${ids}) AND l.status = 'succeeded'
+    WHERE l."productId" = ANY(${ids}::text[]) AND l.status = 'succeeded'
       AND COALESCE(l."requestPayload"->>'restore', '') <> 'true'
   `;
   const variantBy = new Map(variants.map((row) => [row.productId, row]));
@@ -201,8 +229,11 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
       pricedVariants: v?.pricedVariants ?? 0,
       costedVariants: v?.costedVariants ?? 0,
       averageCost: v?.averageCost ?? null,
-      sheetCost: sheet?.sheetCost ?? null,
-      previousSheetCost: sheet?.previousSheetCost ?? null,
+      // One cost only when the lines agree; a spread is no single cost.
+      sheetCost: sheet && sheet.low != null && sheet.low === sheet.high ? sheet.low : null,
+      sheetRawCost: sheet && sheet.low != null && sheet.low === sheet.high ? sheet.raw : null,
+      previousSheetCost: sheet && sheet.low === sheet.high ? sheet.previous : null,
+      sheetApproved: Boolean(sheet?.approved),
       studioPublished: publishedIds.has(product.productId),
     };
   });
@@ -267,15 +298,20 @@ export async function loadProductIntelligence(
     sales.map((row) => row.productId),
   );
   const quality = await readQuality(storeId, start, end);
+  const prior = await readQuality(storeId, priorStart, start);
   const rule = await getTargetMargin();
   const targetMargin = rule ?? DEFAULT_TARGET_MARGIN;
 
   const factsById = new Map(facts.map((row) => [row.productId, row]));
-  const coreThreshold = coreThresholdOf(sales.map((row) => num(row.revenue)));
+  // Retired listings leave the rows, the totals and the core threshold alike.
+  const liveSales = sales.filter((row) => {
+    const fact = factsById.get(row.productId);
+    return fact && !fact.deletedAt;
+  });
+  const coreThreshold = coreThresholdOf(liveSales.map((row) => num(row.revenue)));
   const rows: ProductRow[] = [];
-  for (const sale of sales) {
-    const fact = factsById.get(sale.productId);
-    if (!fact || fact.deletedAt) continue;
+  for (const sale of liveSales) {
+    const fact = factsById.get(sale.productId)!;
     const productFacts: ProductFacts = {
       productId: fact.productId,
       name: fact.name,
@@ -291,7 +327,9 @@ export async function loadProductIntelligence(
           ? numOrNull(fact.averageCost)
           : null,
       sheetCost: numOrNull(fact.sheetCost),
+      sheetRawCost: numOrNull(fact.sheetRawCost),
       previousSheetCost: numOrNull(fact.previousSheetCost),
+      sheetApproved: Boolean(fact.sheetApproved),
       studioPublished: Boolean(fact.studioPublished),
     };
     const figures: SalesFigures = {
@@ -323,6 +361,8 @@ export async function loadProductIntelligence(
       periodEnd: end,
       currency: "CAD",
       ...quality,
+      priorOrders: prior.orders,
+      priorOrdersWithLines: prior.ordersWithLines,
       targetMargin,
       targetMarginFromRule: rule != null,
     },
@@ -335,12 +375,23 @@ const cache = createKeyedTtlCache<ProductIntelligence>(PRODUCT_INTELLIGENCE_TTL_
   staleWhileRevalidate: true,
 });
 
+// Heavy loads one after another (docs/44 §4.4): a load for another store or
+// period waits for the one running.
+let loadQueue: Promise<unknown> = Promise.resolve();
+function queued<T>(load: () => Promise<T>): Promise<T> {
+  const next = loadQueue.then(load, load);
+  loadQueue = next.catch(() => undefined);
+  return next;
+}
+
 /** Shared per store and period for thirty minutes. */
 export function getProductIntelligence(
   storeId: string,
   periodKey: PeriodKey,
 ): Promise<ProductIntelligence> {
-  return cache.get(`${storeId}:${periodKey}`, () => loadProductIntelligence(storeId, periodKey));
+  return cache.get(`${storeId}:${periodKey}`, () =>
+    queued(() => loadProductIntelligence(storeId, periodKey)),
+  );
 }
 
 /** The stores Product Intelligence covers: the BigCommerce stores. */
