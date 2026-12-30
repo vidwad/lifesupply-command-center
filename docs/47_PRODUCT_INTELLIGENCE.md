@@ -46,7 +46,7 @@ shown only with `pricing.view`, including the classification filter in the addre
 
 Plain thresholds, written once in `src/server/services/product-intelligence/classify.ts` and shown
 on the page. A product may carry several; its recommended action is the most pressing one (margin
-risk, then declining, listing gap, growth, cost unknown, emerging, core, lapsed).
+risk, then declining, listing gap, above market, growth, room to raise, repeat purchase, cost unknown, emerging, core, lapsed).
 
 | Classification | Rule | Action |
 |---|---|---|
@@ -79,11 +79,13 @@ from their Product Studio research (366 projects in CAD, comparable with the sto
 USD, which are not compared); Pricing Intelligence has no runs yet; and only 30 carry a positive
 stock level, the stores being fulfilled by suppliers, so stock is not used.
 
-- **Market price:** each product's store price against the median CAD asking price in its live
-  Studio project's research (at least three CAD prices), with the Above market and Room to raise
-  classifications and a "vs market" column.
-- **Repeat purchase:** buyers who bought the product in two or more orders over the year, counted in
-  the same sales read, and the Repeat purchase classification for replenishment reminders.
+- **Market price:** each product's store price against the median new-condition CAD asking price
+  in its Studio research (at least three such prices; used, refurbished and open-box prices left
+  out), from the live project with the most recent such research. Compared only when every priced
+  variant of the product has one price, since a pack and a single unit are not one price against one
+  market. Above market and Room to raise classifications and a "vs market" column with the median.
+- **Repeat purchase:** registered buyers who bought the product in two or more orders over the year
+  (guest orders cannot be told apart), counted in the same sales read, and the Repeat purchase classification for replenishment reminders.
 - **Studio:** each row links to the product's live Studio project with its status, or offers to
   start one (for those who may use the Studio).
 - **By category:** a view rolling products up by store category: products sold, revenue, trend,
@@ -91,7 +93,9 @@ stock level, the stores being fulfilled by suppliers, so stock is not used.
 - **Costs to find:** a view of the products sold with no known cost, largest revenue first, with the
   supplier marker and the share of revenue each would bring into the margin figures.
 - **Product page:** a Product Intelligence card on each product's page, from the same figures (90
-  days), in its own Suspense boundary.
+  days), in its own Suspense boundary; if the figures cannot be loaded the card is left out and the
+  page is unaffected. The page's older "Sales — last 90 days" card and variant cost columns predate
+  this and still show cost and margin to `products.view` and count unknown cost as zero (a follow-up).
 
 The market, margin and cost views and classifications are shown only with `pricing.view`.
 

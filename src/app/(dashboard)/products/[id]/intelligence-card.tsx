@@ -29,12 +29,21 @@ export async function ProductIntelligenceCard({
   productId,
   storeId,
   maySeeCost,
+  maySeeStudio = false,
 }: {
   productId: string;
   storeId: string;
   maySeeCost: boolean;
-}): Promise<React.JSX.Element> {
-  const data = await getProductIntelligence(storeId, "90d");
+  maySeeStudio?: boolean;
+}): Promise<React.JSX.Element | null> {
+  // The figures are a side view: if they cannot be loaded, the card is left
+  // out rather than taking the product page down with it.
+  let data: Awaited<ReturnType<typeof getProductIntelligence>>;
+  try {
+    data = await getProductIntelligence(storeId, "90d");
+  } catch {
+    return null;
+  }
   const row = data.rows.find((r) => r.productId === productId);
   const classifications = row
     ? maySeeCost
@@ -103,7 +112,7 @@ export async function ProductIntelligenceCard({
               ) : null}
             </dl>
             <p className="flex flex-wrap gap-3 text-xs">
-              {row.studioProjectId ? (
+              {row.studioProjectId && maySeeStudio ? (
                 <Link
                   href={`/products/studio/${row.studioProjectId}`}
                   className="text-primary hover:underline"

@@ -220,6 +220,10 @@ export default async function ProductDetailPage({ params }: Props) {
                 productId={product.id}
                 storeId={product.store.id}
                 maySeeCost={userHasPermission(user, PERMISSIONS.PRICING_VIEW)}
+                maySeeStudio={
+                  userHasPermission(user, PERMISSIONS.PRODUCTS_UPDATE) &&
+                  userHasPermission(user, PERMISSIONS.AI_USE)
+                }
               />
             </Suspense>
           ) : null}

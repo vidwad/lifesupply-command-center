@@ -116,7 +116,7 @@ export const CLASSIFICATIONS = {
   above_market: {
     label: "Above market",
     action: "Compare with the sellers in its Studio research",
-    rule: "Store price 25% or more above the median CAD asking price of at least 3 sellers in its Product Studio research.",
+    rule: "Store price 25% or more above the median new-condition CAD asking price of at least 3 sellers in its Product Studio research; only for a product whose priced variants share one price.",
   },
   room_to_raise: {
     label: "Room to raise",
@@ -126,7 +126,7 @@ export const CLASSIFICATIONS = {
   repeat_purchase: {
     label: "Repeat purchase",
     action: "Consider a replenishment reminder",
-    rule: "At least 3 customers bought it in two or more orders over the last year, a quarter or more of its buyers.",
+    rule: "At least 3 registered customers bought it in two or more orders over the last year, a quarter or more of its registered buyers (guest orders cannot be told apart).",
   },
   lapsed: {
     label: "Lapsed",
@@ -376,7 +376,13 @@ export type IntelligenceSummary = {
 };
 
 /** Attention: a product that needs someone to act, not one doing well. */
-const ATTENTION: Classification[] = ["margin_risk", "declining", "listing_gap", "cost_unknown"];
+const ATTENTION: Classification[] = [
+  "margin_risk",
+  "declining",
+  "listing_gap",
+  "above_market",
+  "cost_unknown",
+];
 
 export function summarize(rows: readonly ProductRow[]): IntelligenceSummary {
   const counts = Object.fromEntries(CLASSIFICATION_KEYS.map((k) => [k, 0])) as Record<

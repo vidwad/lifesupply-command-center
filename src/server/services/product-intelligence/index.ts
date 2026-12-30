@@ -185,13 +185,15 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
     {
       productId: string;
       price: number | null;
+      maxPrice: number | null;
       pricedVariants: number;
       costedVariants: number;
       averageCost: number | null;
     }[]
   >`
     SELECT pv."productId",
-           min(pv.price)::float8 AS price,
+           min(pv.price) FILTER (WHERE pv.price > 0)::float8 AS price,
+           max(pv.price) FILTER (WHERE pv.price > 0)::float8 AS "maxPrice",
            count(*) FILTER (WHERE pv.price > 0)::int AS "pricedVariants",
            count(*) FILTER (WHERE pv.price > 0 AND pv."costPrice" > 0)::int AS "costedVariants",
            avg(pv."costPrice") FILTER (WHERE pv."costPrice" > 0)::float8 AS "averageCost"
@@ -239,30 +241,32 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
     WHERE l."productId" = ANY(${ids}::text[]) AND l.status = 'succeeded'
       AND COALESCE(l."requestPayload"->>'restore', '') <> 'true'
   `;
-  // The listing's live Studio project, most recently worked on.
-  const projects = await prisma.$queryRaw<{ productId: string; id: string; status: string }[]>`
-    SELECT DISTINCT ON (p."productId") p."productId", p.id, p.status::text AS status
+  // Market prices from Product Studio research, in CAD only (the stores'
+  // currency), new condition only: a used or refurbished asking price is not
+  // the market for a new product. Per product, the live project with the
+  // most recent research of at least three such prices is used, else its
+  // most recently worked-on live project for the Studio link.
+  const projects = await prisma.$queryRaw<
+    { productId: string; id: string; status: string; median: number | null; n: number }[]
+  >`
+    WITH obs AS (
+      SELECT o."projectId",
+             percentile_cont(0.5) WITHIN GROUP (ORDER BY o.price)::float8 AS median,
+             count(*)::int AS n
+      FROM product_studio_price_observations o
+      JOIN product_studio_projects p ON p.id = o."projectId"
+      WHERE p."productId" = ANY(${ids}::text[]) AND upper(o.currency) = 'CAD' AND o.price > 0
+        AND COALESCE(o.condition, '') !~* '(used|refurb|open.?box|parts|pre.?owned|second)'
+      GROUP BY o."projectId"
+    )
+    SELECT DISTINCT ON (p."productId") p."productId", p.id, p.status::text AS status,
+           obs.median, COALESCE(obs.n, 0)::int AS n
     FROM product_studio_projects p
+    LEFT JOIN obs ON obs."projectId" = p.id
     WHERE p."productId" = ANY(${ids}::text[]) AND p.status::text NOT IN ('failed', 'archived')
-    ORDER BY p."productId", p."updatedAt" DESC, p.id
+    ORDER BY p."productId", (COALESCE(obs.n, 0) >= 3) DESC, p."updatedAt" DESC, p.id
   `;
-  // The median CAD asking price in each project's research: the stores sell
-  // in CAD, and a price in another currency is not comparable.
-  const projectIds = projects.map((row) => row.id);
-  const markets =
-    projectIds.length > 0
-      ? await prisma.$queryRaw<{ projectId: string; median: number | null; n: number }[]>`
-          SELECT o."projectId",
-                 percentile_cont(0.5) WITHIN GROUP (ORDER BY o.price)::float8 AS median,
-                 count(*)::int AS n
-          FROM product_studio_price_observations o
-          WHERE o."projectId" = ANY(${projectIds}::text[]) AND upper(o.currency) = 'CAD'
-            AND o.price > 0
-          GROUP BY o."projectId"
-        `
-      : [];
   const projectBy = new Map(projects.map((row) => [row.productId, row]));
-  const marketBy = new Map(markets.map((row) => [row.projectId, row]));
   const variantBy = new Map(variants.map((row) => [row.productId, row]));
   const sheetBy = new Map(sheets.map((row) => [row.productId, row]));
   const publishedIds = new Set(published.map((row) => row.productId));
@@ -283,14 +287,13 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
       studioPublished: publishedIds.has(product.productId),
       studioProjectId: projectBy.get(product.productId)?.id ?? null,
       studioStatus: projectBy.get(product.productId)?.status ?? null,
-      marketMedian: (() => {
-        const project = projectBy.get(product.productId);
-        return project ? (marketBy.get(project.id)?.median ?? null) : null;
-      })(),
-      marketObservations: (() => {
-        const project = projectBy.get(product.productId);
-        return project ? (marketBy.get(project.id)?.n ?? 0) : 0;
-      })(),
+      // Compared only when every priced variant has the same price: a pack
+      // of ten and a single unit are not one price against one market.
+      marketMedian:
+        v && v.price != null && v.price === v.maxPrice
+          ? (projectBy.get(product.productId)?.median ?? null)
+          : null,
+      marketObservations: projectBy.get(product.productId)?.n ?? 0,
     };
   });
 }

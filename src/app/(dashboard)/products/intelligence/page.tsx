@@ -207,19 +207,23 @@ export default async function ProductIntelligencePage({
         </div>
 
         <nav aria-label="Classifications" className="flex flex-wrap gap-2">
-          <Pill href={href({ c: null })} active={!filter}>
+          <Pill href={href({ c: null, view: "products" })} active={!filter && view === "products"}>
             All · {data.rows.length.toLocaleString()}
           </Pill>
           {CLASSIFICATION_KEYS.filter((key) => maySeeCost || !PRICING_BASED.includes(key)).map(
             (key) => (
-              <Pill key={key} href={href({ c: key })} active={filter === key}>
+              <Pill
+                key={key}
+                href={href({ c: key, view: "products" })}
+                active={filter === key && view === "products"}
+              >
                 {CLASSIFICATIONS[key].label} · {summary.counts[key].toLocaleString()}
               </Pill>
             ),
           )}
         </nav>
 
-        {filter ? (
+        {filter && view === "products" ? (
           <p className="text-xs text-muted-foreground">
             <span className="font-medium text-foreground">{CLASSIFICATIONS[filter].label}:</span>{" "}
             {CLASSIFICATIONS[filter].rule} Suggested: {CLASSIFICATIONS[filter].action.toLowerCase()}
@@ -402,10 +406,19 @@ function Row({
           {row.priceVsMarket == null
             ? "—"
             : `${row.priceVsMarket >= 0 ? "+" : ""}${(row.priceVsMarket * 100).toFixed(0)}%`}
+          {row.priceVsMarket != null && row.marketMedian != null ? (
+            <span className="block text-[11px] text-muted-foreground">
+              median {formatCurrency(row.marketMedian)}
+            </span>
+          ) : null}
         </td>
       ) : null}
       <td className="px-3 py-2 text-xs">
-        {row.studioProjectId ? (
+        {row.studioProjectId && !maySeeStudio ? (
+          <span className="text-muted-foreground">
+            {(row.studioStatus ?? "project").replaceAll("_", " ")}
+          </span>
+        ) : row.studioProjectId ? (
           <Link
             href={`/products/studio/${row.studioProjectId}`}
             className="text-primary hover:underline"
@@ -518,7 +531,7 @@ function CategoryTable({ rows, maySeeCost }: { rows: readonly ProductRow[]; mayS
     if (
       row.classifications.some((key) =>
         (maySeeCost
-          ? ["margin_risk", "declining", "listing_gap", "cost_unknown"]
+          ? ["margin_risk", "declining", "listing_gap", "above_market", "cost_unknown"]
           : ["declining", "listing_gap"]
         ).includes(key),
       )
