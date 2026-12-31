@@ -113,7 +113,10 @@ export async function listStorePhotos(projectId: string): Promise<StorePhotoList
       title: true,
       confirmedTitle: true,
       assets: {
-        where: { origin: "store" },
+        // A store photo set aside when the project was started again
+        // (2026-12-31) is not "already in the project": it can be brought in
+        // again, as a new row, from the listing.
+        where: { origin: "store", kind: { not: "superseded" } },
         select: {
           id: true,
           kind: true,

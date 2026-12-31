@@ -45,6 +45,12 @@ export async function lastPublishedDescriptionHtml(
    * main listing's. Callers pass the project's own product.
    */
   productId: string | null,
+  /**
+   * For a copy to a linked listing (2026-12-31): a description written before
+   * this time, when the project was started again with a new photograph, was
+   * made from the wrong one and is not offered.
+   */
+  notBefore: Date | null = null,
 ): Promise<string | null> {
   // A restore (DAT-01n) writes description logs too; they are not publishes.
   // Ten rows is ample: a restore writes at most one description log, and a
@@ -53,12 +59,13 @@ export async function lastPublishedDescriptionHtml(
     where: { projectId, productId, kind: "description", status: "succeeded" },
     orderBy: { writtenAt: "desc" },
     take: 10,
-    select: { requestPayload: true },
+    select: { requestPayload: true, writtenAt: true },
   });
   // A restore newer than the last publish put the store's own description
   // back (2026-12-30): nothing of Studio's is on the listing now.
   if (logs[0] && isRestorePayload(logs[0].requestPayload)) return null;
   const log = logs.find((row) => !isRestorePayload(row.requestPayload));
+  if (log && notBefore && (!log.writtenAt || log.writtenAt <= notBefore)) return null;
   const payload = log?.requestPayload;
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
   const body = (payload as { body?: { description?: unknown } }).body;

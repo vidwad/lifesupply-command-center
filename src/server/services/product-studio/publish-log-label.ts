@@ -26,7 +26,14 @@ function baseLabel(log: LabelledLog): string {
     return "Restore";
   }
   if (log.kind === "description") return "Full description";
-  if (log.asset && log.asset.kind && log.asset.kind !== "generated") {
+  // A composition set aside when the project was started again (2026-12-31)
+  // is still a composition; only a store photo has no slot.
+  if (
+    log.asset &&
+    log.asset.kind &&
+    log.asset.kind !== "generated" &&
+    !(log.asset.kind === "superseded" && log.asset.compositionSlot != null)
+  ) {
     return (
       "Store photo" + (log.bigCommerceImageId != null ? ` → image #${log.bigCommerceImageId}` : "")
     );

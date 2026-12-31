@@ -420,7 +420,8 @@ async function loadSnapshot(projectId: string) {
       id: true,
       status: true,
       researchSummary: true,
-      _count: { select: { imageSearches: true } },
+      startedAgainAt: true,
+      imageSearches: { select: { createdAt: true } },
       compositions: { select: { slot: true, status: true } },
       assets: {
         select: {
@@ -444,12 +445,23 @@ function identityConfidenceOf(summary: unknown): number | null {
   return typeof value === "number" ? value : null;
 }
 
+/**
+ * Seller searches that count for a run: one made before the project was last
+ * started again (2026-12-31) looked for the wrong product's image. Pure.
+ */
+export function searchesSinceRestart(
+  searches: readonly { createdAt: Date }[],
+  startedAgainAt: Date | null,
+): number {
+  return searches.filter((search) => !startedAgainAt || search.createdAt > startedAgainAt).length;
+}
+
 function toPolicySnapshot(project: Snapshot) {
   const generated = project.assets.filter((asset) => asset.kind === "generated");
   return {
     status: project.status,
     sourceCount: project.assets.filter((asset) => asset.kind === "source").length,
-    sellerImageSearches: project._count.imageSearches,
+    sellerImageSearches: searchesSinceRestart(project.imageSearches, project.startedAgainAt),
     compositions: project.compositions,
     assets: generated.map((asset) => ({
       compositionSlot: asset.compositionSlot,

@@ -6,7 +6,9 @@
  * generated draft, so they can change only BEFORE research has run. Once
  * compositions exist, the identity analysis and the prompts were derived from
  * the photographs on record, and swapping them underneath would make that
- * provenance false; the page says so and offers a new project instead.
+ * provenance false. Since 2026-12-31 the page offers to start the project
+ * again instead (rerun.ts): the earlier photographs and drafts are set aside,
+ * kept on record, and research starts from the new photograph.
  *
  * Up to four photographs in total, the same bounds as intake. "Replace"
  * removes the current set first; "add" appends to it.
@@ -50,7 +52,8 @@ export async function updateSourcePhotos(args: {
   ) {
     throw new ProductStudioInputError(
       "Photographs are locked once research has run, because the identity analysis and every " +
-        "prompt were derived from them. Start a new project to use different photographs.",
+        'prompt were derived from them. Use "Start again" on the project page to research ' +
+        "from a different photograph.",
     );
   }
   const existing = args.mode === "replace" ? 0 : project._count.assets;

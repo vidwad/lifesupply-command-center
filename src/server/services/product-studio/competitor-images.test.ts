@@ -227,7 +227,11 @@ describe("seller-image search: the image an unattended run takes", () => {
     );
     const run = here("autopilot.ts");
     expect(run).toContain('case "source_image": {');
-    expect(run).toContain("sellerImageSearches: project._count.imageSearches,");
+    // Since 2026-12-31 only searches made after the project was last started
+    // again count: an earlier one looked for the wrong product's image.
+    expect(run).toContain(
+      "sellerImageSearches: searchesSinceRestart(project.imageSearches, project.startedAgainAt),",
+    );
   });
 });
 

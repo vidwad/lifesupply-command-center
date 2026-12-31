@@ -37,6 +37,7 @@ export async function getTwinPanel(projectId: string): Promise<TwinPanelRow[]> {
       title: true,
       confirmedTitle: true,
       productId: true,
+      startedAgainAt: true,
       twinListings: { select: { productId: true, approvedAt: true, approvedFingerprint: true } },
       assets: {
         select: {
@@ -67,7 +68,8 @@ export async function getTwinPanel(projectId: string): Promise<TwinPanelRow[]> {
   if (!main || twins.length === 0) return [];
   const linkedIds = project.twinListings.map((link) => link.productId);
   const [mainDescriptionHtml, logs] = await Promise.all([
-    lastPublishedDescriptionHtml(project.id, project.productId),
+    // Not a description written before the project was started again.
+    lastPublishedDescriptionHtml(project.id, project.productId, project.startedAgainAt),
     linkedIds.length > 0
       ? prisma.productStudioPublishLog.findMany({
           where: { projectId: project.id, productId: { in: linkedIds }, status: "succeeded" },

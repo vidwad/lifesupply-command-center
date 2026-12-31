@@ -630,16 +630,26 @@ export async function publishProductStudioProject(args: {
         },
         select: { id: true },
       });
+      // Read again with the bytes (2026-12-31): a project started again, a
+      // rejection or a cleared mark after this publish began means the draft
+      // is no longer approved for upload, and it is not sent.
       const bytes = await prisma.productStudioAsset.findUnique({
         where: { id: item.assetId },
-        select: { data: true },
+        select: { data: true, kind: true, status: true, uploadApprovedAt: true },
       });
-      const outcome = bytes
+      const stillApproved =
+        bytes != null &&
+        bytes.kind === "generated" &&
+        bytes.status === "approved" &&
+        bytes.uploadApprovedAt != null;
+      const outcome = stillApproved
         ? await uploadBigCommerceProductImage({ credentials, request, data: bytes.data })
         : ({
             ok: false,
             status: "refused",
-            message: "Draft bytes not found.",
+            message: bytes
+              ? "This draft is no longer approved for upload (it was set aside, rejected or unmarked after the publish began). Nothing was sent."
+              : "Draft bytes not found.",
             response: null,
           } as const);
       if (!outcome.ok) {
@@ -763,7 +773,22 @@ export async function publishProductStudioProject(args: {
         },
         select: { id: true },
       });
-      const outcome = await updateBigCommerceProductImage({ credentials, ...update });
+      // Read again (2026-12-31): a draft set aside when the project was
+      // started again after this publish began is not made the main image.
+      const promoted = await prisma.productStudioAsset.findUnique({
+        where: { id: item.assetId },
+        select: { kind: true, status: true },
+      });
+      const outcome =
+        promoted?.kind === "generated" && promoted.status === "approved"
+          ? await updateBigCommerceProductImage({ credentials, ...update })
+          : ({
+              ok: false,
+              status: "refused",
+              message:
+                "This draft is no longer approved (it was set aside or rejected after the publish began), so it was not made the main image.",
+              response: null,
+            } as const);
       if (!outcome.ok) {
         await prisma.productStudioPublishLog.update({
           where: { id: log.id },
@@ -838,11 +863,30 @@ export async function publishProductStudioProject(args: {
       },
       select: { id: true },
     });
-    const outcome = await writeBigCommerceProductDescription({
-      credentials,
-      productId: resolvedTarget.sourceProductId,
-      html,
+    // Read again (2026-12-31): a project started again, or a mark cleared or
+    // an edit made after this publish began, means the description is no
+    // longer approved for upload, and it is not sent.
+    const current = await prisma.productStudioProject.findUnique({
+      where: { id: row.id },
+      select: { descriptionUploadApprovedAt: true, longDescription: true },
     });
+    const descriptionStillApproved =
+      current?.descriptionUploadApprovedAt != null &&
+      current.longDescription != null &&
+      descriptionToHtml(stripListingLinks(current.longDescription)) === html;
+    const outcome = descriptionStillApproved
+      ? await writeBigCommerceProductDescription({
+          credentials,
+          productId: resolvedTarget.sourceProductId,
+          html,
+        })
+      : ({
+          ok: false,
+          status: "refused",
+          message:
+            "The description is no longer approved for upload (the project was started again, or the text or its mark changed after the publish began). Nothing was sent.",
+          response: null,
+        } as const);
     if (!outcome.ok) {
       await prisma.productStudioPublishLog.update({
         where: { id: log.id },
@@ -1339,6 +1383,28 @@ export async function publishToTwinListing(args: {
   if (!main || main.deletedAt) {
     return refuse("main_listing_missing", "The main listing is missing or removed from its store.");
   }
+  // Started again with a new photograph (2026-12-31): what the main listing
+  // has was made from the wrong one, so nothing is copied from it until the
+  // main listing is published to again.
+  if (row.startedAgainAt) {
+    // A restore step is not a publish of new content, so it does not count.
+    const sinceRestart = await prisma.productStudioPublishLog.findMany({
+      where: {
+        projectId: row.id,
+        productId: main.id,
+        status: "succeeded",
+        createdAt: { gt: row.startedAgainAt },
+      },
+      select: { requestPayload: true },
+      take: 50,
+    });
+    if (!sinceRestart.some((log) => !isRestorePayload(log.requestPayload))) {
+      return refuse(
+        "started_again",
+        "This project was started again with a new photograph. Publish the new content to the main listing first; then it can be copied here.",
+      );
+    }
+  }
   // The main listing must still be the product this project was made for.
   if (!projectMatchesListing(row, main.name)) {
     return refuse(
@@ -1449,7 +1515,8 @@ export async function publishToTwinListing(args: {
       title: row.confirmedTitle ?? row.title,
       assets: twinAssets,
       compositions: row.compositions,
-      mainDescriptionHtml: await lastPublishedDescriptionHtml(row.id, main.id),
+      // Not a description written before the project was started again.
+      mainDescriptionHtml: await lastPublishedDescriptionHtml(row.id, main.id, row.startedAgainAt),
       twinLogs: await prisma.productStudioPublishLog.findMany({
         where: { projectId: row.id, productId: twin.id, status: "succeeded" },
         orderBy: { createdAt: "asc" },
