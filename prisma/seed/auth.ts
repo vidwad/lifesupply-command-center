@@ -14,6 +14,14 @@ const ROLE_DEFINITIONS = [
     description: "Full access to all modules, data, settings, and audit logs.",
   },
   {
+    // Owner decision, 2026-12-31: the Product Manager's rights, plus
+    // publishing Product Studio content to the stores, making new supplier
+    // products visible, and starting unattended Product Studio runs.
+    name: "Admin",
+    description:
+      "Product Manager rights plus Product Studio publishing, making new products visible, and unattended runs.",
+  },
+  {
     name: "Executive",
     description:
       "Owner-level access to dashboards, financial summaries, AI analyst, reports, and strategy.",
@@ -58,6 +66,29 @@ type RoleName = (typeof ROLE_DEFINITIONS)[number]["name"];
 // Role → Permissions mapping — initial Phase 1 baseline.
 // Refines docs/06 §12 matrix. Tune granularity in later phases.
 // -----------------------------------------------------------------------------
+
+/** The Product Manager's rights; the Admin role holds these and more. */
+const PRODUCT_MANAGER_PERMISSIONS: PermissionKey[] = [
+  PERMISSIONS.DASHBOARD_VIEW,
+  PERMISSIONS.PRODUCTS_VIEW,
+  PERMISSIONS.PRODUCTS_UPDATE,
+  PERMISSIONS.PRODUCTS_EXPORT,
+  PERMISSIONS.PRODUCTS_MANAGE_SUPPLIER_MAPPING,
+  PERMISSIONS.PRICING_VIEW,
+  PERMISSIONS.PRICING_MANAGE_RULES,
+  PERMISSIONS.PRICING_MANAGE_COMPETITORS,
+  PERMISSIONS.PRICING_CREATE_RUNS,
+  PERMISSIONS.PRICING_RUN_CHECKS,
+  PERMISSIONS.PRICING_REVIEW_RECOMMENDATIONS,
+  PERMISSIONS.SUPPLIERS_VIEW,
+  PERMISSIONS.SUPPLIERS_UPDATE,
+  PERMISSIONS.AI_USE,
+  PERMISSIONS.REPORTS_VIEW,
+  PERMISSIONS.TASKS_VIEW,
+  PERMISSIONS.TASKS_CREATE,
+  PERMISSIONS.TASKS_UPDATE,
+  PERMISSIONS.TASKS_COMPLETE,
+];
 
 // Exported so scripts/pricing/bootstrap-pricing-production.ts applies the SAME
 // role→permission policy the seed does. Duplicating the mapping there would let
@@ -194,27 +225,15 @@ export const ROLE_PERMISSIONS: Record<RoleName, PermissionKey[]> = {
     PERMISSIONS.TASKS_COMPLETE,
   ],
 
-  "Product Manager": [
-    PERMISSIONS.DASHBOARD_VIEW,
-    PERMISSIONS.PRODUCTS_VIEW,
-    PERMISSIONS.PRODUCTS_UPDATE,
-    PERMISSIONS.PRODUCTS_EXPORT,
-    PERMISSIONS.PRODUCTS_MANAGE_SUPPLIER_MAPPING,
-    PERMISSIONS.PRICING_VIEW,
-    PERMISSIONS.PRICING_MANAGE_RULES,
-    PERMISSIONS.PRICING_MANAGE_COMPETITORS,
-    PERMISSIONS.PRICING_CREATE_RUNS,
-    PERMISSIONS.PRICING_RUN_CHECKS,
-    PERMISSIONS.PRICING_REVIEW_RECOMMENDATIONS,
-    PERMISSIONS.SUPPLIERS_VIEW,
-    PERMISSIONS.SUPPLIERS_UPDATE,
-    PERMISSIONS.AI_USE,
-    PERMISSIONS.REPORTS_VIEW,
-    PERMISSIONS.TASKS_VIEW,
-    PERMISSIONS.TASKS_CREATE,
-    PERMISSIONS.TASKS_UPDATE,
-    PERMISSIONS.TASKS_COMPLETE,
-  ],
+  "Product Manager": PRODUCT_MANAGER_PERMISSIONS,
+
+  // Owner decision, 2026-12-31. `products.approve_bigcommerce_update` is the
+  // Product Studio store permission: publishing images and descriptions,
+  // copying them to the same product on another store, restoring a listing,
+  // making a new supplier product visible, and starting unattended runs. It
+  // does not reach store prices (pricing.writeback_bigcommerce), which stay
+  // with the Super Admin.
+  Admin: [...PRODUCT_MANAGER_PERMISSIONS, PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE],
 
   "Customer Service": [
     PERMISSIONS.DASHBOARD_VIEW,

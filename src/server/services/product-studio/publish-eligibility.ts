@@ -33,7 +33,7 @@ export const REQUIRED_PUBLISH_FLAGS = [
   FEATURE_FLAGS.EXTERNAL_WRITEBACKS,
 ] as const;
 
-/** Held by Super Admin only (prisma/seed/auth.ts gives it to no other role). */
+/** Held by Super Admin and, since 2026-12-31, the Admin role (prisma/seed/auth.ts). */
 export const PUBLISH_PERMISSION = PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE;
 
 /** Batch sizes for copying the backlog to the other store (2026-12-30). */

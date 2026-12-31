@@ -306,15 +306,18 @@ describe("the publish service is gated, logged and single-shot", () => {
     expect(code.match(/await requirePublisher\(\)/g)?.length).toBe(6);
     const panel = stripComments(read(PANEL));
     expect(panel).toContain('variant="destructive"');
-    expect(panel).toContain("Super Admin only");
+    expect(panel).toContain("Admin and Super Admin only");
   });
 
-  it("gives the publish permission to no role but Super Admin", () => {
+  it("gives the publish permission to Super Admin and Admin only (owner decision, 2026-12-31)", () => {
     const seed = stripComments(read("prisma/seed/auth.ts"));
     const occurrences = seed.match(/PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE/g) ?? [];
-    // Super Admin receives it through ALL_PERMISSION_KEYS, so no role block
-    // may name it explicitly.
-    expect(occurrences).toEqual([]);
+    // Super Admin receives it through ALL_PERMISSION_KEYS; the Admin role names
+    // it once, on its own line, and no other role block may.
+    expect(occurrences).toHaveLength(1);
+    expect(seed).toContain(
+      "Admin: [...PRODUCT_MANAGER_PERMISSIONS, PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE],",
+    );
   });
 });
 

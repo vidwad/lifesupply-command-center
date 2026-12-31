@@ -458,7 +458,8 @@ image, or a replacement for the thumbnail. The client module has no method for a
 
 1. `product_studio.enabled`, `product_studio.publish` and `external.writebacks` must all be on. The
    last two are in the kill set; the health probe observes `product_studio.publish`.
-2. The caller must hold `products.approve_bigcommerce_update`, which only Super Admin has. Both the
+2. The caller must hold `products.approve_bigcommerce_update`, which Super Admin and, since the
+   owner's decision of December 31, 2026, the Admin role hold (docs/06 §4.6.1). Both the
    upload mark and the publish action require it, at the action boundary and again in the service.
 3. The project must be linked to a product that was synced from BigCommerce (`sourceSystem`,
    `sourceId`) for a store with exactly one BigCommerce connection. Standalone projects cannot
@@ -542,6 +543,8 @@ A product created from a supplier's sheet is a hidden, not purchasable draft (do
 - **What it does.** `product-studio/make-visible.ts` asks the store for `is_visible: true` and `availability: "available"`, through `integrations/bigcommerce/listing-visibility-write.ts`, which can send those two fields and nothing else. This module can ask for that one state only: it cannot hide a listing.
 - **Which listings.** Only a listing this platform created from a supplier's sheet (it has a `supplier_product_create_logs` row for that store and store product id). A listing a person hid in the store may have been hidden for a reason; it is not offered here, and the service refuses it. When this was built, 32 projects with published content pointed at such listings.
 - **Before it writes.** It reads the listing from the store and refuses when the store has none, cannot be read, answers under another SKU than the project's product carries, has a name that does not look like the project's product (the check publishing makes), or is set to pre-order. A listing already visible and available is left alone.
+- **Who.** An Admin or a Super Admin (owner decision, 2026-12-31; docs/06 §4.6.1).
+- **In an unattended run (owner decision, 2026-12-31).** The run form offers "Make new products visible and purchasable once published", off by default and only with a publish mode. When ticked, each product whose publish step succeeded (or found its content already on the listing) is passed to the same service through `autopilot-visibility.ts`, the only other module that may name it. Since nobody looks at the product first, it holds back more than a person would: a product published under the run's minimum, or with none of its own images on the listing, stays hidden; a listing the supplier listing archive hid, or one made visible before (and so perhaps hidden again on purpose), is passed over; and the run must not have been stopped, its switch must be on, its approval must be approved and its creator must hold the publish permission at that moment. The service then makes every check above. A listing not created from a supplier's sheet is passed over ("visibility left as it is"); any refusal or fault leaves the product for attention, with the reason on the run page. A listing a person hid in BigCommerce without the archive cannot be told apart and would be shown; the run's creator chooses the setting knowing that.
 - **What it needs.** The three publish flags and the publish permission, as publishing does, and a ticked confirmation. No Approval row of its own, as a manual publish has none; the owner was told it is built so and asked to say if a separate approval is wanted.
 - **Record.** An audit row before the request with how the listing stood and what is asked, and one after with the store's answer.
 - **Not checked.** Weight, by the owner's instruction of the same day: it is no condition for publishing, showing or selling a product.
@@ -562,8 +565,8 @@ from a selection, with a "Run unattended" button on the Product Studio list's se
 the products list's bar (which creates the batch first). Both lead to the run form, where the
 criteria are set; nothing starts until that form is submitted.
 
-**Who and when.** Creating or stopping a run needs `products.approve_bigcommerce_update`, which only
-Super Admin holds. Three flags must be on: `product_studio.enabled`, `product_studio.image_generation`
+**Who and when.** Creating or stopping a run needs `products.approve_bigcommerce_update`, which
+Super Admin and the Admin role hold (owner decision, 2026-12-31). Three flags must be on: `product_studio.enabled`, `product_studio.image_generation`
 and the run's own `product_studio.autopilot`, which is in the kill set and observed by the health
 probe. They are checked when the run is created, when it starts, and before every step, so turning
 one off or tripping the kill switch stops a run at its next checkpoint. The run also stops if its

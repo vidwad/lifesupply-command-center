@@ -173,6 +173,10 @@ describe("making a published listing visible", () => {
     db.created = false;
     let calls = store(hidden());
     await expect(run()).rejects.toThrow(/not created here from a supplier's sheet/);
+    // Its own error class, so an unattended run passes over such a listing
+    // rather than stopping the product (2026-12-31).
+    const { NotSupplierCreatedListingError } = await import("./make-visible");
+    await expect(run()).rejects.toBeInstanceOf(NotSupplierCreatedListingError);
     expect(calls).toHaveLength(0);
     db.created = true;
     await run();
@@ -365,9 +369,13 @@ describe("the make-visible path stays narrow", () => {
     );
   });
 
-  it("only its action names the service, and no worker, script or schedule can reach it", () => {
-    expect(naming(/makeStudioListingVisible\b/)).toEqual([ACTION, SERVICE].sort());
+  it("only its action and the run's visibility step name the service; no other worker, script or schedule can reach it", () => {
+    // Owner decision, 2026-12-31: an unattended run whose creator ticked "Make
+    // new products visible" calls it through autopilot-visibility.ts.
+    const RUN_STEP = "src/server/services/product-studio/autopilot-visibility.ts";
+    expect(naming(/makeStudioListingVisible\b/)).toEqual([ACTION, RUN_STEP, SERVICE].sort());
     expect(naming(/product-studio\/make-visible["'`]/)).toEqual([ACTION]);
+    expect(naming(/from "\.\/make-visible"/)).toEqual([RUN_STEP]);
     for (const file of source) {
       if (!/^src\/server\/inngest\/|^scripts\/|^src\/worker\.ts$|^src\/instrumentation/.test(file))
         continue;

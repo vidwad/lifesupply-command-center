@@ -2,7 +2,7 @@
 
 /**
  * Server actions for unattended Product Studio runs (2026-10-27). All three
- * require the Super Admin-only publish permission at this boundary, and the
+ * require the publish permission (Super Admin and Admin) at this boundary, and the
  * service re-asserts it from the permissions passed in.
  */
 import { revalidatePath } from "next/cache";

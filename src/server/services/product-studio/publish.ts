@@ -8,10 +8,10 @@
  *   1. product_studio.enabled, product_studio.publish and external.writebacks
  *      must ALL be on. The last two sit in the kill set, so tripping it stops
  *      writes here.
- *   2. The caller must hold products.approve_bigcommerce_update, which only
- *      Super Admin has. Reviewing a draft is explicitly not enough, and neither
+ *   2. The caller must hold products.approve_bigcommerce_update, which Super
+ *      Admin and the Admin role hold. Reviewing a draft is explicitly not enough, and neither
  *      is marking it for upload.
- *   3. Only drafts that a reviewer approved AND a Super Admin then marked
+ *   3. Only drafts that a reviewer approved AND an Admin then marked
  *      "approved for upload" are sent, each once; the description likewise.
  *   4. A ProductStudioPublishLog row exists BEFORE each request goes out,
  *      carrying the store's prior description and image list, so a crash
@@ -209,7 +209,7 @@ export async function setAssetUploadMark(args: {
 }): Promise<void> {
   if (!requirePublishPermission(args.actorPermissions)) {
     throw new ProductStudioInputError(
-      "Only a Super Admin can mark Product Studio content for upload to BigCommerce.",
+      "Only an Admin or Super Admin can mark Product Studio content for upload to BigCommerce.",
     );
   }
   const asset = await prisma.productStudioAsset.findUnique({
@@ -263,7 +263,7 @@ export async function setMainImage(args: {
 }): Promise<void> {
   if (!requirePublishPermission(args.actorPermissions)) {
     throw new ProductStudioInputError(
-      "Only a Super Admin can choose the main image for BigCommerce.",
+      "Only an Admin or Super Admin can choose the main image for BigCommerce.",
     );
   }
   const project = await prisma.productStudioProject.findUnique({
@@ -311,7 +311,7 @@ export async function setDescriptionUploadMark(args: {
 }): Promise<void> {
   if (!requirePublishPermission(args.actorPermissions)) {
     throw new ProductStudioInputError(
-      "Only a Super Admin can mark Product Studio content for upload to BigCommerce.",
+      "Only an Admin or Super Admin can mark Product Studio content for upload to BigCommerce.",
     );
   }
   const project = await prisma.productStudioProject.findUnique({

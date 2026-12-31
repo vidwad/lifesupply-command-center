@@ -28,6 +28,7 @@
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "pricing:bootstrap": "tsx scripts/pricing/bootstrap-pricing-production.ts",
+    "auth:create-admin-role": "tsx scripts/auth/create-admin-role.ts",
     "sales:backfill:plan": "tsx scripts/sales-intelligence/plan-historical-backfill.ts",
     "customers:recompute": "tsx scripts/customers/recompute-lifetime-metrics.ts",
     "orders:relink-customers": "tsx scripts/data-quality/relink-order-customers.ts",

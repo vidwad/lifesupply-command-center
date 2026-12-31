@@ -54,6 +54,7 @@ import {
   type NextAction,
 } from "./autopilot-policy";
 import { publishForRun } from "./autopilot-publish";
+import { applyRunVisibility, makeVisibleForRun } from "./autopilot-visibility";
 import {
   describeAutopilotSettings,
   parseAutopilotSettings,
@@ -70,7 +71,7 @@ import { isWorkflowBusy } from "./workflow-progress";
 export const AUTOPILOT_RUN_EVENT = "product-studio/autopilot.run.requested";
 export const AUTOPILOT_ITEM_EVENT = "product-studio/autopilot.item.requested";
 
-/** Creating or cancelling a run takes the Super Admin-only publish permission. */
+/** Creating or cancelling a run takes the publish permission (Super Admin and Admin). */
 export const AUTOPILOT_PERMISSION = PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE;
 
 export { REQUIRED_AUTOPILOT_FLAGS };
@@ -86,7 +87,7 @@ export async function flagsBlockingAutopilot(): Promise<string[]> {
 function requireAutopilotPermission(actorPermissions: readonly string[]): void {
   if (!actorPermissions.includes(AUTOPILOT_PERMISSION)) {
     throw new ProductStudioInputError(
-      "Only a Super Admin can start or stop an unattended Product Studio run.",
+      "Only an Admin or Super Admin can start or stop an unattended Product Studio run.",
     );
   }
 }
@@ -128,6 +129,11 @@ export async function createProductStudioRun(args: {
           '. Choose "No" under Publish to BigCommerce to run without publishing.',
       );
     }
+  }
+  if (settings.makeNewProductsVisible && !publishesToStore(settings)) {
+    throw new ProductStudioInputError(
+      "Making new products visible needs a run that publishes. Choose what to publish, or untick it.",
+    );
   }
   const ids = [...new Set(args.projectIds.map((id) => id.trim()).filter(Boolean))];
   if (ids.length === 0) throw new ProductStudioInputError("Select at least one project.");
@@ -214,7 +220,7 @@ export async function createProductStudioRun(args: {
         requestSummary:
           `Unattended Product Studio run over ${ids.length} product${ids.length === 1 ? "" : "s"}. ` +
           describeAutopilotSettings(settings).join(" "),
-        decisionNotes: "Created and approved in one step by the Super Admin who started the run.",
+        decisionNotes: "Created and approved in one step by the Admin who started the run.",
         decidedAt: new Date(),
       },
       select: { id: true },
@@ -760,6 +766,21 @@ export async function processRunItemStep(args: {
               publishedItems = outcome.publishedItems;
               stage = "attention";
               note = lead + " " + outcome.message + " Publish from the project page once resolved.";
+            }
+            // Owner decision, 2026-12-31: a new product created from a
+            // supplier's sheet is shown once its content is on the listing,
+            // when the run says so. Also when the publish found nothing new
+            // to send (the content was already there).
+            if (outcome.status === "published" || outcome.status === "nothing") {
+              const shown = await makeVisibleForRun({
+                runId: run.id,
+                approvalId: run.approvalId,
+                projectId: project.id,
+                actorUserId,
+                settings,
+                partial,
+              });
+              ({ stage, note } = applyRunVisibility({ stage, note }, shown));
             }
           } else {
             note =

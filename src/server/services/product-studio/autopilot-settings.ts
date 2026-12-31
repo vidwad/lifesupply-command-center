@@ -32,7 +32,7 @@ export const DESCRIPTION_MODES = ["replace", "fill_empty"] as const;
 export type DescriptionMode = (typeof DESCRIPTION_MODES)[number];
 
 export const PUBLISH_MODE_LABEL: Record<PublishMode, string> = {
-  none: "No. Leave approved drafts for a Super Admin to publish.",
+  none: "No. Leave approved drafts for an Admin to publish.",
   images: "Images only: add the approved drafts to the listing.",
   images_and_description: "Images and the full description.",
   all: "Images, the description, and make the first composition the main image.",
@@ -83,6 +83,14 @@ export const autopilotSettingsSchema = z.object({
    * before. Defaults on when absent.
    */
   sellerImageWhenNoPhoto: z.boolean().default(true),
+  /**
+   * After a product is published, make its listing visible and purchasable
+   * when the listing is a new product created here from a supplier's sheet
+   * (owner decision, 2026-12-31; make-visible.ts). Off by default and when
+   * absent, so runs frozen before the setting existed behave as they did.
+   * Needs a publish mode other than "none".
+   */
+  makeNewProductsVisible: z.boolean().default(false),
   /** Open a Task for the creator listing products that need attention. */
   createTask: z.boolean(),
 });
@@ -102,6 +110,7 @@ export const DEFAULT_AUTOPILOT_SETTINGS: AutopilotSettings = {
   descriptionMode: "replace",
   minApprovedImagesToPublish: 4,
   sellerImageWhenNoPhoto: true,
+  makeNewProductsVisible: false,
   createTask: true,
 };
 
@@ -182,6 +191,7 @@ export function autopilotSettingsFromForm(form: FormData): AutopilotSettings {
       d.minApprovedImagesToPublish,
     ),
     sellerImageWhenNoPhoto: form.get("sellerImageWhenNoPhoto") === "1",
+    makeNewProductsVisible: form.get("makeNewProductsVisible") === "1",
     createTask: form.get("createTask") === "1",
   });
 }
@@ -215,7 +225,7 @@ export function describeAutopilotSettings(settings: AutopilotSettings): string[]
     `${settings.parallelProducts} product${settings.parallelProducts === 1 ? "" : "s"} at a time.`,
     `Stop the run after ${settings.stopAfterConsecutiveFailures} consecutive product failures.`,
     settings.publishMode === "none"
-      ? "Nothing is sent to BigCommerce; approved drafts wait for a Super Admin to publish."
+      ? "Nothing is sent to BigCommerce; approved drafts wait for an Admin to publish."
       : settings.publishMode === "images"
         ? `${when}, publish the approved ones to its BigCommerce listing.`
         : settings.publishMode === "images_and_description"
@@ -229,6 +239,9 @@ export function describeAutopilotSettings(settings: AutopilotSettings): string[]
     settings.sellerImageWhenNoPhoto
       ? "A product with no photograph first searches other sellers for one and takes the image most sellers share, else the best available, as its reference."
       : "A product with no photograph stops for attention.",
+    settings.publishMode !== "none" && settings.makeNewProductsVisible
+      ? "Once published, a new product created from a supplier's sheet is made visible and purchasable in its store."
+      : "Store visibility is not changed.",
     settings.createTask
       ? "Open a Task for products that need attention."
       : "No Task is opened; the run page is the record.",

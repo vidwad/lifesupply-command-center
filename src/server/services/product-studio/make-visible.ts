@@ -24,8 +24,10 @@
  * It needs what publishing needs: the three publish flags, read here, and
  * the publish permission, checked here as well as at the action. What is
  * asked for is written to the audit log before the request, and the outcome
- * after it. A person presses it for one project; no worker, script or
- * schedule may name this module.
+ * after it. A person presses it for one project, or, since the owner's
+ * decision of December 31, 2026, an unattended run whose creator ticked
+ * "Make new products visible" calls it once per published product through
+ * autopilot-visibility.ts. No other worker, script or schedule may name it.
  */
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
@@ -38,6 +40,13 @@ import { listingMatchesProject } from "./listing-identity";
 import { PUBLISH_PERMISSION, resolvePublishTarget } from "./publish-eligibility";
 import { flagsBlockingPublish } from "./publish-read";
 import { createdFromSupplierSheet } from "./visibility-read";
+
+/**
+ * The listing was not created here from a supplier's sheet, so it may have
+ * been hidden on purpose: an unattended run passes over it rather than
+ * stopping the product.
+ */
+export class NotSupplierCreatedListingError extends ProductStudioInputError {}
 
 /** The only state this module ever asks a store for. */
 const SHOWN = { isVisible: true, availability: "available" } as const;
@@ -98,7 +107,7 @@ export async function makeStudioListingVisible(args: {
   if (!target) throw new ProductStudioInputError(reason ?? "This project has no store listing.");
 
   if (!(await createdFromSupplierSheet(target.storeId, target.sourceProductId))) {
-    throw new ProductStudioInputError(
+    throw new NotSupplierCreatedListingError(
       "This listing was not created here from a supplier's sheet, so it may have been hidden on purpose. Change its visibility in BigCommerce.",
     );
   }
