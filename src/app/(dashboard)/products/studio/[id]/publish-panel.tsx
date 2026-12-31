@@ -4,7 +4,7 @@
  * BigCommerce publishing panel for one Product Studio project.
  *
  * The only controls in Product Studio that change something a customer can
- * see. Rendered for Super Admin only (the page checks the permission before
+ * see. Rendered for Admin and Super Admin only (the page checks the permission before
  * mounting it), and the copy says plainly what each button does, because an
  * operator should never have to infer from a label that this card is
  * different from the approve buttons in the compositions beside it.

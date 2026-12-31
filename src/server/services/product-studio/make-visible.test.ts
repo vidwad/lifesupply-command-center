@@ -173,6 +173,10 @@ describe("making a published listing visible", () => {
     db.created = false;
     let calls = store(hidden());
     await expect(run()).rejects.toThrow(/not created here from a supplier's sheet/);
+    // Its own error class, so an unattended run passes over such a listing
+    // rather than stopping the product (2026-12-31).
+    const { NotSupplierCreatedListingError } = await import("./make-visible");
+    await expect(run()).rejects.toBeInstanceOf(NotSupplierCreatedListingError);
     expect(calls).toHaveLength(0);
     db.created = true;
     await run();

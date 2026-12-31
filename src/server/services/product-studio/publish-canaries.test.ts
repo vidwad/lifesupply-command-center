@@ -306,7 +306,7 @@ describe("the publish service is gated, logged and single-shot", () => {
     expect(code.match(/await requirePublisher\(\)/g)?.length).toBe(6);
     const panel = stripComments(read(PANEL));
     expect(panel).toContain('variant="destructive"');
-    expect(panel).toContain("Super Admin only");
+    expect(panel).toContain("Admin and Super Admin only");
   });
 
   it("gives the publish permission to Super Admin and Admin only (owner decision, 2026-12-31)", () => {

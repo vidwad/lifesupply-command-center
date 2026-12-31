@@ -23,6 +23,10 @@
  *   pnpm auth:create-admin-role              # dry run, writes nothing
  *   pnpm auth:create-admin-role --apply      # writes (non-production)
  *   pnpm auth:create-admin-role --apply --i-understand-this-writes-to-production
+ *
+ * Production is detected as NODE_ENV or DEPLOY_ENV "production", or RENDER
+ * set. A role named "Admin" that already exists with other grants or members
+ * is reported and not changed unless --take-over-existing-role is given.
  */
 import { PrismaClient } from "@prisma/client";
 
@@ -32,11 +36,35 @@ export const ADMIN_ROLE_NAME = "Admin";
 export const ADMIN_ROLE_DESCRIPTION =
   "Product Manager rights plus Product Studio publishing, making new products visible, and unattended runs.";
 
+/** The permissions the Admin role is given: the seed's, nothing else. */
+export function adminRoleWanted(): readonly string[] {
+  return ROLE_PERMISSIONS[ADMIN_ROLE_NAME];
+}
+
+/** Pure: whether this process is running against production (as scripts/ai/set-live-voice.ts). */
+export function isProductionEnvironment(env: Record<string, string | undefined>): boolean {
+  return (
+    (env.NODE_ENV ?? "").toLowerCase() === "production" ||
+    (env.DEPLOY_ENV ?? "").toLowerCase() === "production" ||
+    Boolean(env.RENDER)
+  );
+}
+
 export type AdminRolePlan = {
   createRole: boolean;
   permissionsToCreate: string[];
   grantsToAdd: string[];
   alreadyGranted: number;
+  /** An existing role's grants outside the wanted set: kept, never removed. */
+  extraGrants: string[];
+  /** People already holding an existing role of that name. */
+  members: number;
+  /**
+   * Why --apply is refused without --take-over-existing-role: a role named
+   * Admin made by hand would otherwise gain the store permission, and its
+   * members with it, silently. Null when there is nothing to take over.
+   */
+  takeOverRisk: string | null;
 };
 
 /** What would change, from the current state. Pure. */
@@ -45,21 +73,36 @@ export function planAdminRole(state: {
   existingPermissionKeys: readonly string[];
   grantedKeys: readonly string[];
   wanted: readonly string[];
+  members?: number;
 }): AdminRolePlan {
   const existing = new Set(state.existingPermissionKeys);
   const granted = new Set(state.grantedKeys);
   const wanted = [...new Set(state.wanted)];
+  const wantedSet = new Set(wanted);
+  const extraGrants = state.roleExists ? [...granted].filter((key) => !wantedSet.has(key)) : [];
+  const members = state.roleExists ? (state.members ?? 0) : 0;
+  const grantsToAdd = wanted.filter((key) => !granted.has(key));
+  const risks: string[] = [];
+  if (state.roleExists && extraGrants.length > 0) {
+    risks.push(`it already holds ${extraGrants.length} permission(s) outside the Admin set`);
+  }
+  if (state.roleExists && members > 0 && grantsToAdd.length > 0) {
+    risks.push(`${members} person(s) already hold it and would gain the new grants at once`);
+  }
   return {
     createRole: !state.roleExists,
     permissionsToCreate: wanted.filter((key) => !existing.has(key)),
-    grantsToAdd: wanted.filter((key) => !granted.has(key)),
+    grantsToAdd,
     alreadyGranted: wanted.filter((key) => granted.has(key)).length,
+    extraGrants,
+    members,
+    takeOverRisk: risks.length > 0 ? `A role named "Admin" exists and ${risks.join("; ")}.` : null,
   };
 }
 
 async function main(): Promise<void> {
   const apply = process.argv.includes("--apply");
-  const production = process.env.DEPLOY_ENV === "production";
+  const production = isProductionEnvironment(process.env);
   if (apply && production && !process.argv.includes("--i-understand-this-writes-to-production")) {
     console.error(
       "Refusing: DEPLOY_ENV=production needs --i-understand-this-writes-to-production with --apply.",
@@ -69,33 +112,51 @@ async function main(): Promise<void> {
   }
   const prisma = new PrismaClient();
   try {
-    const wanted = ROLE_PERMISSIONS[ADMIN_ROLE_NAME];
+    const wanted = adminRoleWanted();
     const [role, permissions] = await Promise.all([
       prisma.role.findUnique({
         where: { name: ADMIN_ROLE_NAME },
         select: {
           id: true,
+          isSystemRole: true,
+          _count: { select: { userRoles: true } },
           rolePermissions: { select: { permission: { select: { key: true } } } },
         },
       }),
-      prisma.permission.findMany({ where: { key: { in: wanted } }, select: { key: true } }),
+      prisma.permission.findMany({ where: { key: { in: [...wanted] } }, select: { key: true } }),
     ]);
     const plan = planAdminRole({
       roleExists: role != null,
       existingPermissionKeys: permissions.map((p) => p.key),
       grantedKeys: role?.rolePermissions.map((rp) => rp.permission.key) ?? [],
       wanted,
+      members: role?._count.userRoles ?? 0,
     });
 
     const verb = apply ? "APPLYING" : "DRY RUN, would";
     console.log(`Admin role ${apply ? "APPLY" : "DRY RUN (no writes)"}`);
-    console.log(`Role "${ADMIN_ROLE_NAME}": ${plan.createRole ? `${verb} create` : "exists"}`);
+    console.log(
+      `Role "${ADMIN_ROLE_NAME}": ${
+        plan.createRole
+          ? `${verb} create`
+          : `exists (system role: ${String(role?.isSystemRole)}, members: ${plan.members})`
+      }`,
+    );
+    for (const key of plan.extraGrants) console.log(`    = already holds ${key} (kept)`);
+    if (plan.takeOverRisk) console.log(`WARNING: ${plan.takeOverRisk}`);
     console.log(`Permission rows: ${verb} create ${plan.permissionsToCreate.length}`);
     for (const key of plan.permissionsToCreate) console.log(`    + ${key}`);
     console.log(`Grants: ${verb} add ${plan.grantsToAdd.length} (${plan.alreadyGranted} held)`);
     for (const key of plan.grantsToAdd) console.log(`    + ${ADMIN_ROLE_NAME} -> ${key}`);
     if (!apply) {
       console.log("Nothing written. Re-run with --apply to write.");
+      return;
+    }
+    if (plan.takeOverRisk && !process.argv.includes("--take-over-existing-role")) {
+      console.error(
+        "Refusing: " + plan.takeOverRisk + " Re-run with --take-over-existing-role to proceed.",
+      );
+      process.exitCode = 1;
       return;
     }
 

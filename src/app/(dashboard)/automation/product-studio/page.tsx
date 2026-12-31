@@ -48,9 +48,12 @@ export default async function ProductStudioRunsPage() {
         title="Product Studio runs"
         description="Unattended runs: research, images, automatic QA review and regeneration for a selected list of products, with no further input. Admin and Super Admin only."
         breadcrumb={
-          <Link href="/automation" className="inline-flex items-center gap-1 hover:underline">
-            <ArrowLeft className="h-3 w-3" /> Automation
-          </Link>
+          // The Automation Center needs its own permission, which an Admin lacks.
+          userHasPermission(user, PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS) ? (
+            <Link href="/automation" className="inline-flex items-center gap-1 hover:underline">
+              <ArrowLeft className="h-3 w-3" /> Automation
+            </Link>
+          ) : undefined
         }
         actions={
           <Badge variant={flags.enabled ? "destructive" : "outline"}>

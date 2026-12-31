@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 import { PERMISSIONS } from "../../src/lib/permissions";
 import { ROLE_PERMISSIONS } from "../../prisma/seed/auth";
-import { planAdminRole } from "./create-admin-role";
+import { adminRoleWanted, isProductionEnvironment, planAdminRole } from "./create-admin-role";
 
 const code = () => readFileSync(join(__dirname, "create-admin-role.ts"), "utf8");
 
@@ -36,7 +36,64 @@ describe("the Admin role's permissions", () => {
   });
 });
 
+describe("what the script grants", () => {
+  it("is the seed's Admin set and nothing broader", () => {
+    expect([...adminRoleWanted()]).toEqual([...ROLE_PERMISSIONS.Admin]);
+    expect(adminRoleWanted()).not.toContain(PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
+    expect(adminRoleWanted()).not.toContain(PERMISSIONS.ADMIN_MANAGE_ROLES);
+    expect(adminRoleWanted().length).toBe(ROLE_PERMISSIONS["Product Manager"].length + 1);
+    expect(code()).toContain("const wanted = adminRoleWanted();");
+  });
+
+  it("treats Render, NODE_ENV or DEPLOY_ENV production as production", () => {
+    expect(isProductionEnvironment({})).toBe(false);
+    expect(isProductionEnvironment({ NODE_ENV: "development" })).toBe(false);
+    expect(isProductionEnvironment({ RENDER: "true" })).toBe(true);
+    expect(isProductionEnvironment({ NODE_ENV: "production" })).toBe(true);
+    expect(isProductionEnvironment({ DEPLOY_ENV: "Production" })).toBe(true);
+    expect(code()).toContain("const production = isProductionEnvironment(process.env);");
+  });
+});
+
 describe("planAdminRole", () => {
+  it("flags an existing Admin role with other grants, or members who would gain the new grants", () => {
+    const extra = planAdminRole({
+      roleExists: true,
+      existingPermissionKeys: ["a.view"],
+      grantedKeys: ["a.view", "z.extra"],
+      wanted: ["a.view"],
+    });
+    expect(extra.extraGrants).toEqual(["z.extra"]);
+    expect(extra.takeOverRisk).toMatch(/outside the Admin set/);
+    const members = planAdminRole({
+      roleExists: true,
+      existingPermissionKeys: ["a.view", "b.publish"],
+      grantedKeys: ["a.view"],
+      wanted: ["a.view", "b.publish"],
+      members: 3,
+    });
+    expect(members.takeOverRisk).toMatch(/3 person\(s\) already hold it/);
+    // A fresh role, or one already exactly right, has nothing to take over.
+    expect(
+      planAdminRole({
+        roleExists: false,
+        existingPermissionKeys: [],
+        grantedKeys: [],
+        wanted: ["a.view"],
+      }).takeOverRisk,
+    ).toBeNull();
+    expect(
+      planAdminRole({
+        roleExists: true,
+        existingPermissionKeys: ["a.view"],
+        grantedKeys: ["a.view"],
+        wanted: ["a.view"],
+        members: 2,
+      }).takeOverRisk,
+    ).toBeNull();
+    expect(code()).toContain('!process.argv.includes("--take-over-existing-role")');
+  });
+
   it("creates the role, any missing permission rows and the missing grants", () => {
     expect(
       planAdminRole({
@@ -45,11 +102,12 @@ describe("planAdminRole", () => {
         grantedKeys: [],
         wanted: ["a.view", "b.update", "b.update"],
       }),
-    ).toEqual({
+    ).toMatchObject({
       createRole: true,
       permissionsToCreate: ["b.update"],
       grantsToAdd: ["a.view", "b.update"],
       alreadyGranted: 0,
+      takeOverRisk: null,
     });
   });
 
@@ -61,7 +119,12 @@ describe("planAdminRole", () => {
         grantedKeys: ["a.view", "z.extra"],
         wanted: ["a.view"],
       }),
-    ).toEqual({ createRole: false, permissionsToCreate: [], grantsToAdd: [], alreadyGranted: 1 });
+    ).toMatchObject({
+      createRole: false,
+      permissionsToCreate: [],
+      grantsToAdd: [],
+      alreadyGranted: 1,
+    });
   });
 });
 
@@ -76,7 +139,8 @@ describe("the script's write surface", () => {
     expect(source).toContain("tx.role.upsert({");
     expect(source).toContain("tx.permission.upsert({");
     expect(source).toContain("tx.rolePermission.createMany({");
-    expect(source).not.toMatch(/userRole|featureFlag|\$executeRaw|\$queryRaw/);
+    // It counts the role's members, but never writes a user's roles.
+    expect(source).not.toMatch(/\.userRole\.|featureFlag|\$executeRaw|\$queryRaw/);
     // An existing Admin role keeps its description.
     expect(source).toMatch(/update: \{\},\s*select: \{ id: true \}/);
   });

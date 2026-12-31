@@ -54,7 +54,7 @@ import {
   type NextAction,
 } from "./autopilot-policy";
 import { publishForRun } from "./autopilot-publish";
-import { makeVisibleForRun } from "./autopilot-visibility";
+import { applyRunVisibility, makeVisibleForRun } from "./autopilot-visibility";
 import {
   describeAutopilotSettings,
   parseAutopilotSettings,
@@ -71,7 +71,7 @@ import { isWorkflowBusy } from "./workflow-progress";
 export const AUTOPILOT_RUN_EVENT = "product-studio/autopilot.run.requested";
 export const AUTOPILOT_ITEM_EVENT = "product-studio/autopilot.item.requested";
 
-/** Creating or cancelling a run takes the Super Admin-only publish permission. */
+/** Creating or cancelling a run takes the publish permission (Super Admin and Admin). */
 export const AUTOPILOT_PERMISSION = PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE;
 
 export { REQUIRED_AUTOPILOT_FLAGS };
@@ -749,15 +749,6 @@ export async function processRunItemStep(args: {
             if (outcome.status === "published") {
               publishedItems = outcome.publishedItems;
               note = lead + " " + outcome.message;
-              // Owner decision, 2026-12-31: a new product created from a
-              // supplier's sheet is shown once published, when the run says so.
-              const shown = await makeVisibleForRun({
-                runId: run.id,
-                approvalId: run.approvalId,
-                projectId: project.id,
-                actorUserId,
-                settings,
-              });
               if (partial) {
                 stage = "done";
                 approveProject = true;
@@ -769,17 +760,27 @@ export async function processRunItemStep(args: {
                   next.reason +
                   ` The run's minimum of ${publishThreshold(settings)} approved image${publishThreshold(settings) === 1 ? "" : "s"} was met, so the product is approved.`;
               }
-              if (shown.status !== "not_requested") note += " " + shown.message;
-              if (shown.status === "refused" || shown.status === "failed") {
-                stage = "attention";
-                note += " Make it visible from the project page once resolved.";
-              }
             } else if (outcome.status === "nothing") {
               note = lead + " " + outcome.message;
             } else {
               publishedItems = outcome.publishedItems;
               stage = "attention";
               note = lead + " " + outcome.message + " Publish from the project page once resolved.";
+            }
+            // Owner decision, 2026-12-31: a new product created from a
+            // supplier's sheet is shown once its content is on the listing,
+            // when the run says so. Also when the publish found nothing new
+            // to send (the content was already there).
+            if (outcome.status === "published" || outcome.status === "nothing") {
+              const shown = await makeVisibleForRun({
+                runId: run.id,
+                approvalId: run.approvalId,
+                projectId: project.id,
+                actorUserId,
+                settings,
+                partial,
+              });
+              ({ stage, note } = applyRunVisibility({ stage, note }, shown));
             }
           } else {
             note =
