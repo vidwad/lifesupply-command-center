@@ -8,7 +8,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
-import { requirePermission, userHasPermission } from "@/server/permissions";
+import {
+  PermissionDeniedError,
+  requireUser,
+  userHasAnyPermission,
+  userHasPermission,
+} from "@/server/permissions";
 import { LIVE_RUN_STATUSES } from "@/server/services/product-studio/autopilot-policy";
 import {
   autopilotFlagState,
@@ -22,7 +27,18 @@ export const metadata = { title: "Product Studio runs" };
 export const dynamic = "force-dynamic";
 
 export default async function ProductStudioRunsPage() {
-  const user = await requirePermission(PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
+  // The Automation Center's permission, or the run permission itself: an
+  // Admin who may start runs must be able to follow and stop them
+  // (owner decision, 2026-12-31).
+  const user = await requireUser();
+  if (
+    !userHasAnyPermission(user, [
+      PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS,
+      PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE,
+    ])
+  ) {
+    throw new PermissionDeniedError(PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
+  }
   const canRun = userHasPermission(user, PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE);
   const [runs, flags] = await Promise.all([listProductStudioRuns(), autopilotFlagState()]);
 
@@ -30,7 +46,7 @@ export default async function ProductStudioRunsPage() {
     <div>
       <PageHeader
         title="Product Studio runs"
-        description="Unattended runs: research, images, automatic QA review and regeneration for a selected list of products, with no further input. Super Admin only."
+        description="Unattended runs: research, images, automatic QA review and regeneration for a selected list of products, with no further input. Admin and Super Admin only."
         breadcrumb={
           <Link href="/automation" className="inline-flex items-center gap-1 hover:underline">
             <ArrowLeft className="h-3 w-3" /> Automation

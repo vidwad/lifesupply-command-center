@@ -284,8 +284,8 @@ export function PublishPanel({
       <CardHeader>
         <CardTitle className="text-base">BigCommerce publishing</CardTitle>
         <CardDescription>
-          Super Admin only. Sends upload-approved images and the full description to the live store
-          listing.
+          Admin and Super Admin only. Sends upload-approved images and the full description to the
+          live store listing.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-5">

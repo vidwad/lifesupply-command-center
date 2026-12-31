@@ -209,7 +209,7 @@ export async function setAssetUploadMark(args: {
 }): Promise<void> {
   if (!requirePublishPermission(args.actorPermissions)) {
     throw new ProductStudioInputError(
-      "Only a Super Admin can mark Product Studio content for upload to BigCommerce.",
+      "Only an Admin or Super Admin can mark Product Studio content for upload to BigCommerce.",
     );
   }
   const asset = await prisma.productStudioAsset.findUnique({
@@ -263,7 +263,7 @@ export async function setMainImage(args: {
 }): Promise<void> {
   if (!requirePublishPermission(args.actorPermissions)) {
     throw new ProductStudioInputError(
-      "Only a Super Admin can choose the main image for BigCommerce.",
+      "Only an Admin or Super Admin can choose the main image for BigCommerce.",
     );
   }
   const project = await prisma.productStudioProject.findUnique({
@@ -311,7 +311,7 @@ export async function setDescriptionUploadMark(args: {
 }): Promise<void> {
   if (!requirePublishPermission(args.actorPermissions)) {
     throw new ProductStudioInputError(
-      "Only a Super Admin can mark Product Studio content for upload to BigCommerce.",
+      "Only an Admin or Super Admin can mark Product Studio content for upload to BigCommerce.",
     );
   }
   const project = await prisma.productStudioProject.findUnique({

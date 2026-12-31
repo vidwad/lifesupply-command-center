@@ -78,6 +78,18 @@ Access to customers, segments, Mailchimp, campaigns, GA4 analytics, product prom
 
 Access to products, catalog, supplier product mapping, pricing, images, categories, margin indicators, and product cleanup tasks.
 
+## 4.6.1 Admin (owner decision, 2026-12-31)
+
+The Product Manager's rights plus `products.approve_bigcommerce_update`, the Product Studio store
+permission: publishing approved images and descriptions to the store listings, copying them to the
+same product on another store (singly or in the copy-to-store batches), restoring a listing to how
+it was before Studio published, making a new supplier product visible and purchasable, and starting
+or stopping unattended Product Studio runs. It does not reach store prices
+(`pricing.writeback_bigcommerce`), users, roles, feature flags, integrations or system settings,
+which stay with the Super Admin. The role is created in production by
+`pnpm auth:create-admin-role` (dry run by default), from the seed's `ROLE_PERMISSIONS.Admin`;
+the owner assigns it to people from Admin → Users.
+
 ## 4.7 Customer Service
 
 Access to customer profiles, orders, order status, support tasks, and customer notes. Restricted from full financials, investor data, admin settings, and sensitive integrations.
@@ -507,8 +519,8 @@ on the page and in the PDF. The PDF route removes the figures from the report da
 and records `includesMarketPrices` in the audit row. Stored research output (`AiOutput` module
 `product_studio_research`) carries every observed price whoever ran it, so the AI Analyst's recent
 outputs and AI output review show its content only to `pricing.view` holders, its author included
-(`MARKET_PRICE_OUTPUT_MODULES` in `ai/output-access.ts`). Under the seeded roles only Super Admin and
-Product Manager can use Product Studio, and both hold `pricing.view`; the rule guards custom roles.
+(`MARKET_PRICE_OUTPUT_MODULES` in `ai/output-access.ts`). Under the seeded roles only Super Admin,
+Admin and Product Manager can use Product Studio, and all three hold `pricing.view`; the rule guards custom roles.
 `product-studio/market-access.test.ts`, `ai/output-access.test.ts` and `cost-visibility.test.ts` hold
 it.
 

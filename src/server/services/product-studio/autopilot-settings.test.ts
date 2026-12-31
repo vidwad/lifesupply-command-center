@@ -127,7 +127,8 @@ describe("unattended run settings", () => {
 
   it("describes every setting in one line each", () => {
     const lines = describeAutopilotSettings(DEFAULT_AUTOPILOT_SETTINGS);
-    expect(lines).toHaveLength(11);
+    expect(lines).toHaveLength(12);
+    expect(lines.join(" ")).toContain("Store visibility is not changed.");
     expect(lines.join(" ")).toContain("takes the image most sellers share");
     expect(lines.join(" ")).toContain("80%");
     expect(lines.join(" ")).toContain("Nothing is sent to BigCommerce");
@@ -137,6 +138,22 @@ describe("unattended run settings", () => {
       descriptionMode: "fill_empty",
     }).join(" ");
     expect(publishing).toContain("make the first composition the main image");
+    // Owner decision, 2026-12-31: shown once published only when ticked.
+    expect(publishing).toContain("Store visibility is not changed.");
+    expect(
+      describeAutopilotSettings({
+        ...DEFAULT_AUTOPILOT_SETTINGS,
+        publishMode: "images",
+        makeNewProductsVisible: true,
+      }).join(" "),
+    ).toContain("made visible and purchasable");
+    expect(
+      describeAutopilotSettings({
+        ...DEFAULT_AUTOPILOT_SETTINGS,
+        publishMode: "none",
+        makeNewProductsVisible: true,
+      }).join(" "),
+    ).toContain("Store visibility is not changed.");
     expect(publishing).toContain("only where the store has none");
   });
 });

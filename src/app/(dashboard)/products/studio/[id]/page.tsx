@@ -1018,7 +1018,7 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                 ) : null}
                 <p className="text-xs text-muted-foreground">
                   Approval here means internally accepted draft only. Publishing to the store is a
-                  separate step for a Super Admin, under its own controls.
+                  separate step for an Admin, under its own controls.
                 </p>
               </CardContent>
             </Card>

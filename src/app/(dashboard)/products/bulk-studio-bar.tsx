@@ -58,7 +58,7 @@ export function BulkStudioBar({
           variant="outline"
           disabled={busy || count === 0}
           formAction={runAction}
-          title="Creates the projects, then opens the unattended-run form for them. Super Admin only."
+          title="Creates the projects, then opens the unattended-run form for them. Admin and Super Admin only."
         >
           {runPending ? <Loader2 className="animate-spin" /> : <Bot />}
           {count === 0 ? "Run unattended" : `Run ${count} selected unattended`}

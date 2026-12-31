@@ -236,7 +236,7 @@ export function RunForm({
           <p className="text-xs text-muted-foreground">
             {publishAvailable
               ? "Once a product's images are approved, the run publishes through the same service and gates as the publishing card: its log row before every request, stopping at the first failure. A refused or failed publish leaves the product for your attention; nothing is retried on its own."
-              : "Publishing from a run needs product_studio.publish and external.writebacks on. They are off, so this run leaves approved drafts for a Super Admin to publish."}
+              : "Publishing from a run needs product_studio.publish and external.writebacks on. They are off, so this run leaves approved drafts for an Admin to publish."}
           </p>
         </div>
         {publishMode !== "none" ? (
@@ -280,6 +280,23 @@ export function RunForm({
               <option value="fill_empty">Write it only where the store has no description.</option>
             </select>
           </div>
+        ) : null}
+        {publishMode !== "none" ? (
+          // Owner decision, 2026-12-31.
+          <label className="flex items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              name="makeNewProductsVisible"
+              value="1"
+              defaultChecked={d.makeNewProductsVisible}
+              className="mt-0.5 h-4 w-4 accent-primary"
+            />
+            <span>
+              Make new products visible and purchasable once published. Only a listing created here
+              from a supplier&rsquo;s sheet is shown; a listing hidden in the store for another
+              reason is left as it is.
+            </span>
+          </label>
         ) : null}
         <label className="flex items-start gap-2 text-sm">
           <input

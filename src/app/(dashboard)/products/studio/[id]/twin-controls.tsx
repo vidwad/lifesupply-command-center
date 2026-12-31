@@ -117,7 +117,7 @@ export function TwinPublishPanel({
           </div>
         </StorePhotoForm>
       ) : (
-        <p className="text-muted-foreground">A Super Admin can publish it.</p>
+        <p className="text-muted-foreground">An Admin can publish it.</p>
       )}
     </div>
   );

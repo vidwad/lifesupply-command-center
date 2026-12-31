@@ -8,7 +8,12 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
-import { requirePermission, userHasPermission } from "@/server/permissions";
+import {
+  PermissionDeniedError,
+  requireUser,
+  userHasAnyPermission,
+  userHasPermission,
+} from "@/server/permissions";
 import { getProductStudioRun, isRunLive } from "@/server/services/product-studio/autopilot-read";
 import {
   describeAutopilotSettings,
@@ -35,7 +40,18 @@ export async function generateMetadata({ params }: Props) {
 }
 
 export default async function ProductStudioRunPage({ params }: Props) {
-  const user = await requirePermission(PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
+  // The Automation Center's permission, or the run permission itself: an
+  // Admin who may start runs must be able to follow and stop them
+  // (owner decision, 2026-12-31).
+  const user = await requireUser();
+  if (
+    !userHasAnyPermission(user, [
+      PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS,
+      PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE,
+    ])
+  ) {
+    throw new PermissionDeniedError(PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
+  }
   const canRun = userHasPermission(user, PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE);
   const { id } = await params;
   const run = await getProductStudioRun(id);
@@ -190,7 +206,7 @@ export default async function ProductStudioRunPage({ params }: Props) {
               ) : null}
               <p className="text-xs text-muted-foreground">
                 {settings.publishMode === "none"
-                  ? "Nothing in this run was sent to a store. Approved drafts wait on each project's publishing card for a Super Admin."
+                  ? "Nothing in this run was sent to a store. Approved drafts wait on each project's publishing card for an Admin."
                   : "Products whose images were approved were published through the same service and gates as the publishing card; each project's publish history lists every request. A product short of images that published under the run's minimum is approved, its note naming the images left out. A refused or failed publish is marked for attention and is not retried."}
               </p>
             </CardContent>

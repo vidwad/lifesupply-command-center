@@ -110,7 +110,7 @@ export function ReportBar({
           disabled={count === 0}
           formAction="/automation/product-studio/new"
           formTarget="_self"
-          title="Set the criteria, then the worker researches, generates and reviews each selected project with no further input. Super Admin only."
+          title="Set the criteria, then the worker researches, generates and reviews each selected project with no further input. Admin and Super Admin only."
         >
           <Bot />
           {count === 0 ? "Run unattended" : `Run ${count} selected unattended`}

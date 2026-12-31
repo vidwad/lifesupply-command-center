@@ -102,7 +102,9 @@ export const PRIMARY_NAV: NavItem[] = [
     label: "Product Studio runs",
     href: "/automation/product-studio",
     icon: Camera,
-    permission: PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS,
+    // The run permission (owner decision, 2026-12-31): an Admin who may start
+    // runs sees them; the pages also admit the Automation Center's permission.
+    permission: PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE,
   },
   {
     label: "Pricing Intelligence",

@@ -83,7 +83,7 @@ export default async function CopyToStorePage({
                   sizes={TWIN_BACKLOG_BATCH_SIZES}
                 />
               ) : (
-                <p className="text-xs text-muted-foreground">A Super Admin can copy these.</p>
+                <p className="text-xs text-muted-foreground">An Admin can copy these.</p>
               )}
             </section>
 
