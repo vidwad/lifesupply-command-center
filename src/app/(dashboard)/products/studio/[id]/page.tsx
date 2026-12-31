@@ -580,9 +580,7 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                     </div>
                   </StudioActionForm>
                 )}
-                <SetAsideAssets
-                  setAside={project.assets.filter((asset) => asset.kind === "superseded")}
-                />
+                <SetAsideAssets assets={project.assets} />
                 {project.product ? (
                   <StorePhotosPanel
                     projectId={project.id}

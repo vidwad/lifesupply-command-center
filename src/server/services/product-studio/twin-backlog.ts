@@ -75,6 +75,9 @@ async function readCandidates(
     JOIN products t ON t.sku = m.sku AND t."storeId" <> m."storeId" AND t."deletedAt" IS NULL
     JOIN stores ts ON ts.id = t."storeId"
     WHERE p.status NOT IN ('failed', 'archived')
+      -- Started again with a new photograph (2026-12-31): nothing is copied
+      -- until the main listing has been published to since.
+      AND (p."startedAgainAt" IS NULL OR pub."lastPublishedAt" > p."startedAgainAt")
       AND coalesce(m.sku, '') <> ''
       ${targetStoreId ? Prisma.sql`AND t."storeId" = ${targetStoreId}` : Prisma.empty}
       AND NOT EXISTS (

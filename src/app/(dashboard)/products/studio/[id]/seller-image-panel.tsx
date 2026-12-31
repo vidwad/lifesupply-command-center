@@ -107,6 +107,8 @@ export async function SellerImagePanel({
       {candidates.length > 0 ? (
         <ul className="grid gap-3 sm:grid-cols-2 md:grid-cols-4" aria-label="Seller images found">
           {candidates.map((candidate) => {
+            // Set aside when the project was started again (2026-12-31).
+            const setAside = candidate.asset?.kind === "superseded";
             const usable = candidate.fetchError == null && candidate.assetId == null;
             return (
               <li key={candidate.id} className="flex flex-col gap-2 rounded-md border p-2">
@@ -172,7 +174,7 @@ export async function SellerImagePanel({
                     className="h-auto w-full whitespace-normal"
                     disabled={!enabled || !usable}
                   >
-                    {candidate.assetId ? "Chosen" : "Use this image"}
+                    {setAside ? "Set aside" : candidate.assetId ? "Chosen" : "Use this image"}
                   </Button>
                 </StudioActionForm>
               </li>

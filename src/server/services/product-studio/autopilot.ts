@@ -420,6 +420,7 @@ async function loadSnapshot(projectId: string) {
       id: true,
       status: true,
       researchSummary: true,
+      startedAgainAt: true,
       imageSearches: { select: { createdAt: true } },
       compositions: { select: { slot: true, status: true } },
       assets: {
@@ -430,7 +431,6 @@ async function loadSnapshot(projectId: string) {
           revision: true,
           status: true,
           qaResult: true,
-          updatedAt: true,
         },
       },
     },
@@ -446,31 +446,22 @@ function identityConfidenceOf(summary: unknown): number | null {
 }
 
 /**
- * When the project was last started again (2026-12-31): the latest time an
- * asset was set aside. Null for a project never started again.
+ * Seller searches that count for a run: one made before the project was last
+ * started again (2026-12-31) looked for the wrong product's image. Pure.
  */
-export function lastStartedAgainAt(
-  assets: readonly { kind: string; updatedAt: Date }[],
-): Date | null {
-  let latest: Date | null = null;
-  for (const asset of assets) {
-    if (asset.kind !== "superseded") continue;
-    if (!latest || asset.updatedAt > latest) latest = asset.updatedAt;
-  }
-  return latest;
+export function searchesSinceRestart(
+  searches: readonly { createdAt: Date }[],
+  startedAgainAt: Date | null,
+): number {
+  return searches.filter((search) => !startedAgainAt || search.createdAt > startedAgainAt).length;
 }
 
 function toPolicySnapshot(project: Snapshot) {
   const generated = project.assets.filter((asset) => asset.kind === "generated");
-  // A seller search made before the project was started again searched for
-  // the wrong product's image; only searches since then count.
-  const restartedAt = lastStartedAgainAt(project.assets);
   return {
     status: project.status,
     sourceCount: project.assets.filter((asset) => asset.kind === "source").length,
-    sellerImageSearches: project.imageSearches.filter(
-      (search) => !restartedAt || search.createdAt > restartedAt,
-    ).length,
+    sellerImageSearches: searchesSinceRestart(project.imageSearches, project.startedAgainAt),
     compositions: project.compositions,
     assets: generated.map((asset) => ({
       compositionSlot: asset.compositionSlot,

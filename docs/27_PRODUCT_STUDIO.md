@@ -309,12 +309,24 @@ to be abandoned for a new one. The source photographs card offers **Start again*
   does (§5.5), because the publish step still finds the set-aside image's store id. A slot the
   restart does not regenerate keeps its old image on the store until a person removes it or
   publishes that slot again; the set-aside list says which.
+- **Nothing reaches a linked listing first.** `startedAgainAt` is recorded. Until something is
+  published to the main listing after it, the copy to another store's listing is refused
+  (`started_again`) and the project is left out of the copy-to-store backlog, since what the main
+  listing has was made from the wrong photograph.
+- **A publish already under way stops.** Each image is read again with its bytes, and the
+  description with its mark, just before it is sent: a draft set aside, rejected or unmarked, or a
+  description unmarked or edited, after the publish began is not sent, and the run stops there.
+- **The wrong seller image is not taken again.** A restart with no photograph lets an unattended
+  run search again (only searches since the restart count), and its choice leaves out the
+  set-aside image by its bytes and its listing page. By hand, that seller shows "Set aside" and
+  cannot be chosen. A set-aside store photo can be brought in again from the store-photos panel.
 - **Revision numbers continue.** The next draft of a slot is numbered after its set-aside ones, so
   a slot's history reads in order.
 - **When it is refused.** While an unattended run holds the project, while research or a generation
   is running (a generation lock older than 20 minutes does not count), while a seller search runs,
   while a publish row is still queued (15 minutes), or while a copy to a linked listing holds its
-  lease. A project research has not reached uses the ordinary add/replace form instead. Needs the
+  lease. These are checked again inside the restart's transaction, under a lock on the project's
+  row. A project research has not reached uses the ordinary add/replace form instead. Needs the
   Studio flag and the two Studio permissions; the person ticks a confirmation.
 - **Audit.** `product_studio.project_started_again`, with each set-aside asset (kind, slot,
   revision, status, hash, store image id if published), the kept store photos, and the new

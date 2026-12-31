@@ -286,6 +286,8 @@ export async function fetchCandidateImage(url: string): Promise<FetchOutcome> {
 export type ChoosableCandidate = {
   id: string;
   sellerName: string;
+  /** The listing page; used to leave out an image set aside on a restart. */
+  pageUrl?: string | null;
   sourceType: string | null;
   imageKind: string | null;
   matchConfidence: number | null;
@@ -325,11 +327,22 @@ function rankCandidate(a: ChoosableCandidate, b: ChoosableCandidate): number {
  * single one: manufacturer before distributor, retailer and marketplace;
  * packshot before packaging and styled photography; then the model's match
  * confidence; then resolution. Pure. Null when nothing was fetched.
+ *
+ * After a project is started again (2026-12-31), the image it was started
+ * again from is excluded, by its bytes and by its listing page, so a run does
+ * not take the same wrong image a second time.
  */
 export function chooseSellerImage(
   candidates: readonly ChoosableCandidate[],
+  exclude: { hashes?: ReadonlySet<string>; pageUrls?: ReadonlySet<string> } = {},
 ): { candidateId: string; reason: string } | null {
-  const usable = candidates.filter((item) => item.contentHash && !item.fetchError);
+  const usable = candidates.filter(
+    (item) =>
+      item.contentHash &&
+      !item.fetchError &&
+      !exclude.hashes?.has(item.contentHash) &&
+      !(item.pageUrl != null && exclude.pageUrls?.has(item.pageUrl)),
+  );
   if (usable.length === 0) return null;
   const byHash = new Map<string, ChoosableCandidate[]>();
   for (const item of usable) {
@@ -393,7 +406,8 @@ function assertPhotosChangeable(project: SearchableProject): void {
   ) {
     throw new ProductStudioInputError(
       "Photographs are locked once research has run, because the identity analysis and every " +
-        "prompt were derived from them. Start a new project to use a different image.",
+        'prompt were derived from them. Use "Start again" on the project page to choose a ' +
+        "different image.",
     );
   }
 }
@@ -499,7 +513,17 @@ export async function sourceSellerImageForRun(args: {
       fetchError: true,
     },
   });
-  const choice = chooseSellerImage(candidates);
+  // What the project was started again from (2026-12-31) is not taken again.
+  const setAside = await prisma.productStudioAsset.findMany({
+    where: { projectId: args.projectId, kind: "superseded", compositionSlot: null },
+    select: { contentHash: true, sellerCandidate: { select: { pageUrl: true } } },
+  });
+  const choice = chooseSellerImage(candidates, {
+    hashes: new Set(setAside.map((asset) => asset.contentHash)),
+    pageUrls: new Set(
+      setAside.flatMap((asset) => (asset.sellerCandidate ? [asset.sellerCandidate.pageUrl] : [])),
+    ),
+  });
   if (!choice) return { searchId: search.id, candidates: result.candidates, chosen: null };
   const chosen = candidates.find((item) => item.id === choice.candidateId)!;
   const assetId = await selectCompetitorImage({
@@ -729,9 +753,15 @@ export async function selectCompetitorImage(args: {
       fetchError: true,
       selectedAt: true,
       assetId: true,
+      asset: { select: { kind: true } },
     },
   });
   if (!candidate) throw new ProductStudioInputError("That seller image is not on this project.");
+  if (candidate.asset?.kind === "superseded") {
+    throw new ProductStudioInputError(
+      "That image was set aside when the project was started again. Choose another, or upload a photograph.",
+    );
+  }
   if (candidate.fetchError || !candidate.contentHash) {
     throw new ProductStudioInputError(
       "That seller image could not be fetched when it was found, so it cannot be chosen.",
@@ -832,6 +862,7 @@ export async function latestImageSearch(projectId: string) {
           fetchError: true,
           selectedAt: true,
           assetId: true,
+          asset: { select: { kind: true } },
         },
       },
     },

@@ -229,8 +229,9 @@ describe("seller-image search: the image an unattended run takes", () => {
     expect(run).toContain('case "source_image": {');
     // Since 2026-12-31 only searches made after the project was last started
     // again count: an earlier one looked for the wrong product's image.
-    expect(run).toContain("sellerImageSearches: project.imageSearches.filter(");
-    expect(run).toContain("(search) => !restartedAt || search.createdAt > restartedAt,");
+    expect(run).toContain(
+      "sellerImageSearches: searchesSinceRestart(project.imageSearches, project.startedAgainAt),",
+    );
   });
 });
 

@@ -19,7 +19,11 @@
  *   restart;
  * - nothing is sent to the store here. A draft that was published stays on
  *   the listing until the new image for its slot is published, which then
- *   replaces it (publish-eligibility.ts, liveImageIdForSlot).
+ *   replaces it (publish-eligibility.ts, liveImageIdForSlot);
+ * - `startedAgainAt` is set: until the main listing is published to after
+ *   it, nothing of the project's is copied to a linked listing on another
+ *   store (twin-backlog.ts, publishToTwinListing), since what the main
+ *   listing has was made from the wrong photograph.
  *
  * The new photograph is uploaded with the restart, or, when none is given,
  * the project is left with no photograph and the seller-image search is
@@ -30,11 +34,7 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { requireFeature } from "@/server/services/feature-flags";
 
-import {
-  assertNotUnderAutopilot,
-  prepareProductStudioIntake,
-  ProductStudioInputError,
-} from "./index";
+import { prepareProductStudioIntake, ProductStudioInputError } from "./index";
 import { MAX_SOURCE_PHOTOS } from "./source-photos";
 import { isCompositionLocked } from "./workflow-progress";
 
@@ -51,6 +51,8 @@ export type StartAgainState = {
   publishInFlight: boolean;
   /** A linked listing on another store held by a copy in progress. */
   twinPublishing: boolean;
+  /** The unattended run linked to the project is queued or running. */
+  liveRun?: boolean;
 };
 
 /**
@@ -63,6 +65,12 @@ export function startAgainBlockedBecause(
   now: Date = new Date(),
 ): string | null {
   if (state.status === "archived") return "The project is archived.";
+  if (state.liveRun) {
+    return (
+      "An unattended run is processing this project. Wait for it to finish, or stop it from " +
+      "the Automation Center."
+    );
+  }
   if (state.compositions.length === 0 && state.generatedCount === 0) {
     return "Research has not run yet, so the photographs can still be added or replaced directly.";
   }
@@ -82,8 +90,23 @@ export function startAgainBlockedBecause(
   return null;
 }
 
-/** Reads what startAgainBlockedBecause needs, for the page and the service. */
-export async function loadStartAgainState(projectId: string): Promise<
+type Db = Pick<
+  typeof prisma,
+  | "productStudioProject"
+  | "productStudioImageSearch"
+  | "productStudioPublishLog"
+  | "productStudioListing"
+  | "productStudioRun"
+>;
+
+/**
+ * Reads what startAgainBlockedBecause needs, for the page and the service;
+ * inside the restart's transaction, through its client, after the row lock.
+ */
+export async function loadStartAgainState(
+  projectId: string,
+  db: Db = prisma,
+): Promise<
   | (StartAgainState & {
       autopilotRunId: string | null;
       title: string;
@@ -91,7 +114,7 @@ export async function loadStartAgainState(projectId: string): Promise<
     })
   | null
 > {
-  const project = await prisma.productStudioProject.findUnique({
+  const project = await db.productStudioProject.findUnique({
     where: { id: projectId },
     select: {
       status: true,
@@ -104,16 +127,22 @@ export async function loadStartAgainState(projectId: string): Promise<
   });
   if (!project) return null;
   const since = new Date(Date.now() - PUBLISH_IN_FLIGHT_MS);
-  const [searches, queuedPublishes, twins] = await Promise.all([
-    prisma.productStudioImageSearch.count({
+  const [searches, queuedPublishes, twins, run] = await Promise.all([
+    db.productStudioImageSearch.count({
       where: { projectId, status: { in: ["queued", "running"] } },
     }),
-    prisma.productStudioPublishLog.count({
+    db.productStudioPublishLog.count({
       where: { projectId, status: "queued", createdAt: { gte: since } },
     }),
-    prisma.productStudioListing.count({
+    db.productStudioListing.count({
       where: { projectId, publishingUntil: { gt: new Date() } },
     }),
+    project.autopilotRunId
+      ? db.productStudioRun.findUnique({
+          where: { id: project.autopilotRunId },
+          select: { status: true },
+        })
+      : Promise.resolve(null),
   ]);
   return {
     status: project.status,
@@ -125,6 +154,7 @@ export async function loadStartAgainState(projectId: string): Promise<
     imageSearchRunning: searches > 0,
     publishInFlight: queuedPublishes > 0,
     twinPublishing: twins > 0,
+    liveRun: run != null && ["queued", "running"].includes(run.status),
   };
 }
 
@@ -137,7 +167,6 @@ export async function startProjectAgain(args: {
   await requireFeature(FEATURE_FLAGS.PRODUCT_STUDIO);
   const state = await loadStartAgainState(args.projectId);
   if (!state) throw new ProductStudioInputError("Project not found.");
-  await assertNotUnderAutopilot(state, "Starting again");
   const blocked = startAgainBlockedBecause(state);
   if (blocked) throw new ProductStudioInputError(blocked);
   if (args.files.length > MAX_SOURCE_PHOTOS) {
@@ -158,6 +187,14 @@ export async function startProjectAgain(args: {
       : [];
 
   const result = await prisma.$transaction(async (tx) => {
+    // Hold the project's row, then check everything again: a research, a
+    // generation, a seller search, a run or a publish that started after the
+    // first read must not have its photographs set aside under it.
+    await tx.$queryRaw`SELECT id FROM product_studio_projects WHERE id = ${args.projectId} FOR UPDATE`;
+    const fresh = await loadStartAgainState(args.projectId, tx);
+    if (!fresh) throw new ProductStudioInputError("Project not found.");
+    const stillBlocked = startAgainBlockedBecause(fresh);
+    if (stillBlocked) throw new ProductStudioInputError(stillBlocked);
     const before = await tx.productStudioProject.findUniqueOrThrow({
       where: { id: args.projectId },
       select: {
@@ -181,20 +218,6 @@ export async function startProjectAgain(args: {
         },
       },
     });
-    // Re-checked inside the transaction: a research or generation that
-    // started after the first read must not be set aside under it.
-    if (["research_queued", "researching", "generating"].includes(before.status)) {
-      const live = await tx.productStudioComposition.findMany({
-        where: { projectId: args.projectId },
-        select: { status: true, updatedAt: true },
-      });
-      if (
-        before.status !== "generating" ||
-        live.some((item) => isCompositionLocked(item, new Date()))
-      ) {
-        throw new ProductStudioInputError("Work started on this project. Try again when it ends.");
-      }
-    }
     // A store photo kept for the product stays kept (as on "Replace all").
     const keptIds = before.assets
       .filter((a) => a.kind === "source" && a.origin === "store" && a.keepForListing)
@@ -218,6 +241,7 @@ export async function startProjectAgain(args: {
       data: {
         status: "draft",
         errorMessage: null,
+        startedAgainAt: new Date(),
         mainImageAssetId: null,
         descriptionUploadApprovedAt: null,
         descriptionUploadApprovedById: null,

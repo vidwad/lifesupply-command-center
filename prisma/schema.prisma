@@ -534,6 +534,11 @@ model ProductStudioProject {
   /// is live, manual research, generation, review and deletion are refused;
   /// afterwards the link stays so the page can point to the run's record.
   autopilotRunId    String?
+  /// When the project was last started again with a new photograph
+  /// (2026-12-31). Until something is published to the main listing after
+  /// this, nothing of the project's is copied to a linked listing, and an
+  /// unattended run counts only seller searches made since.
+  startedAgainAt    DateTime?
   createdAt         DateTime                   @default(now())
   updatedAt         DateTime                   @updatedAt
 

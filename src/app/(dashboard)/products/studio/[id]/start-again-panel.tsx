@@ -3,6 +3,10 @@ import { History, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import {
+  liveImageIdForSlot,
+  type PublishableAsset,
+} from "@/server/services/product-studio/publish-eligibility";
+import {
   loadStartAgainState,
   startAgainBlockedBecause,
 } from "@/server/services/product-studio/rerun";
@@ -128,13 +132,21 @@ export async function StartAgainPanel({
  * the store until its slot is published again.
  */
 export function SetAsideAssets({
-  setAside,
+  assets,
 }: {
-  setAside: readonly SetAsideAsset[];
+  /** All of the project's assets; the set-aside ones are listed. */
+  assets: readonly (SetAsideAsset & PublishableAsset)[];
 }): React.JSX.Element | null {
+  const setAside = assets.filter((asset) => asset.kind === "superseded");
   if (setAside.length === 0) return null;
+  // Only an image that is still its slot's live store image: one the store had
+  // already replaced, or a newer image has replaced since, is not listed.
   const stillOnStore = setAside.filter(
-    (asset) => asset.compositionSlot != null && asset.publishedAt && asset.bigCommerceImageId,
+    (asset) =>
+      asset.compositionSlot != null &&
+      asset.bigCommerceImageId != null &&
+      asset.publishedAt != null &&
+      liveImageIdForSlot(assets, asset.compositionSlot) === asset.bigCommerceImageId,
   );
   return (
     <details className="rounded-md border p-3" data-testid="set-aside-assets">

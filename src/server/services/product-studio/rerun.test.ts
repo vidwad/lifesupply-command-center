@@ -6,7 +6,8 @@ import { join } from "node:path";
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { lastStartedAgainAt } from "./autopilot";
+import { searchesSinceRestart } from "./autopilot";
+import { chooseSellerImage, type ChoosableCandidate } from "./competitor-images";
 import { liveImageIdForSlot, type PublishableAsset } from "./publish-eligibility";
 import { publishLogLabel } from "./publish-log-label";
 import { startAgainBlockedBecause, startProjectAgain, type StartAgainState } from "./rerun";
@@ -30,6 +31,7 @@ const db = vi.hoisted(() => ({
     status: "approved",
     autopilotRunId: null as string | null,
     mainImageAssetId: "g1" as string | null,
+    startedAgainAt: null as Date | null,
     descriptionUploadApprovedAt: new Date("2026-12-31T20:08:00Z") as Date | null,
     descriptionUploadApprovedById: "u0" as string | null,
     errorMessage: null as string | null,
@@ -37,9 +39,12 @@ const db = vi.hoisted(() => ({
   runStatus: "succeeded",
   compositions: [] as { slot: number; status: string; updatedAt: Date }[],
   assets: [] as Asset[],
-  searches: 0,
-  queuedPublishes: 0,
-  twinsPublishing: 0,
+  searches: [] as { status: string }[],
+  publishLogs: [] as { status: string; createdAt: Date }[],
+  listings: [] as { publishingUntil: Date | null }[],
+  locks: 0,
+  /** Runs when the restart takes the row lock: work that slipped in. */
+  onLock: null as null | (() => void),
   audits: [] as { action: string; beforeData?: unknown; afterData?: unknown }[],
 }));
 
@@ -68,11 +73,31 @@ vi.mock("@/server/db/client", () => {
       },
     },
     productStudioRun: {
-      findUnique: async () => ({ status: db.runStatus }),
+      findUnique: async ({ where }: { where: { id: string } }) =>
+        where.id === db.project.autopilotRunId ? { status: db.runStatus } : null,
     },
-    productStudioImageSearch: { count: async () => db.searches },
-    productStudioPublishLog: { count: async () => db.queuedPublishes },
-    productStudioListing: { count: async () => db.twinsPublishing },
+    // The counts apply their filters, so a wrong filter in the service fails.
+    productStudioImageSearch: {
+      count: async ({ where }: { where: { status: { in: string[] } } }) =>
+        db.searches.filter((row) => where.status.in.includes(row.status)).length,
+    },
+    productStudioPublishLog: {
+      count: async ({ where }: { where: { status: string; createdAt: { gte: Date } } }) =>
+        db.publishLogs.filter(
+          (row) => row.status === where.status && row.createdAt >= where.createdAt.gte,
+        ).length,
+    },
+    productStudioListing: {
+      count: async ({ where }: { where: { publishingUntil: { gt: Date } } }) =>
+        db.listings.filter(
+          (row) => row.publishingUntil != null && row.publishingUntil > where.publishingUntil.gt,
+        ).length,
+    },
+    $queryRaw: async () => {
+      db.locks += 1;
+      db.onLock?.();
+      return [];
+    },
     productStudioComposition: {
       findMany: async () => db.compositions.map((c) => ({ ...c })),
       deleteMany: async () => {
@@ -150,6 +175,7 @@ beforeEach(() => {
     status: "approved",
     autopilotRunId: "run-1",
     mainImageAssetId: "g1",
+    startedAgainAt: null,
     descriptionUploadApprovedAt: new Date("2026-12-31T20:08:00Z"),
     descriptionUploadApprovedById: "u0",
     errorMessage: null,
@@ -176,9 +202,15 @@ beforeEach(() => {
       bigCommerceImageId: 141022,
     }),
   ];
-  db.searches = 0;
-  db.queuedPublishes = 0;
-  db.twinsPublishing = 0;
+  db.searches = [{ status: "succeeded" }];
+  db.publishLogs = [
+    { status: "succeeded", createdAt: new Date("2026-12-31T20:08:39Z") },
+    // A queued row long ago is a crashed publish, not one in flight.
+    { status: "queued", createdAt: new Date("2026-12-01T00:00:00Z") },
+  ];
+  db.listings = [{ publishingUntil: new Date("2026-12-31T20:00:00Z") }];
+  db.locks = 0;
+  db.onLock = null;
   db.audits = [];
 });
 
@@ -245,6 +277,8 @@ describe("startProjectAgain", () => {
     expect(sources).toHaveLength(1);
     expect(sources[0]).toMatchObject({ status: "uploaded", contentHash: expect.any(String) });
     expect(db.compositions).toEqual([]);
+    expect(db.locks).toBe(1);
+    expect(db.project.startedAgainAt).toBeInstanceOf(Date);
     expect(db.project).toMatchObject({
       status: "draft",
       mainImageAssetId: null,
@@ -291,8 +325,34 @@ describe("startProjectAgain", () => {
     expect(db.assets.some((a) => a.kind === "superseded")).toBe(false);
   });
 
+  it("refuses while a seller search runs or a linked-listing copy holds its lease", async () => {
+    db.searches = [{ status: "running" }];
+    await expect(
+      startProjectAgain({ projectId: "p", actorUserId: "u1", files: [photo()] }),
+    ).rejects.toThrow(/seller-image search/);
+    db.searches = [];
+    db.listings = [{ publishingUntil: new Date(Date.now() + 60_000) }];
+    await expect(
+      startProjectAgain({ projectId: "p", actorUserId: "u1", files: [photo()] }),
+    ).rejects.toThrow(/linked listing/);
+    expect(db.project.status).toBe("approved");
+  });
+
+  it("checks again under the row lock, and changes nothing if work slipped in", async () => {
+    db.onLock = () => {
+      db.searches.push({ status: "queued" });
+    };
+    await expect(
+      startProjectAgain({ projectId: "p", actorUserId: "u1", files: [photo()] }),
+    ).rejects.toThrow(/seller-image search/);
+    expect(db.locks).toBe(1);
+    expect(db.assets.some((a) => a.kind === "superseded")).toBe(false);
+    expect(db.project.status).toBe("approved");
+    expect(db.audits).toEqual([]);
+  });
+
   it("refuses while a publish is going", async () => {
-    db.queuedPublishes = 1;
+    db.publishLogs.push({ status: "queued", createdAt: new Date() });
     await expect(
       startProjectAgain({ projectId: "p", actorUserId: "u1", files: [photo()] }),
     ).rejects.toThrow(/publish to the store/);
@@ -375,13 +435,41 @@ describe("after a restart", () => {
   });
 
   it("an unattended run counts only seller searches made since the restart", () => {
-    expect(lastStartedAgainAt([{ kind: "generated", updatedAt: new Date() }])).toBeNull();
-    const at = lastStartedAgainAt([
-      { kind: "superseded", updatedAt: new Date("2026-12-31T21:00:00Z") },
-      { kind: "superseded", updatedAt: new Date("2026-12-31T21:05:00Z") },
-      { kind: "source", updatedAt: new Date("2026-12-31T22:00:00Z") },
-    ]);
-    expect(at?.toISOString()).toBe("2026-12-31T21:05:00.000Z");
+    const searches = [
+      { createdAt: new Date("2026-12-31T20:05:00Z") },
+      { createdAt: new Date("2026-12-31T22:00:00Z") },
+    ];
+    expect(searchesSinceRestart(searches, null)).toBe(2);
+    expect(searchesSinceRestart(searches, new Date("2026-12-31T21:00:00Z"))).toBe(1);
+    expect(searchesSinceRestart(searches, new Date("2026-12-31T23:00:00Z"))).toBe(0);
+  });
+
+  it("a run does not take the set-aside seller image again", () => {
+    const candidate = (over: Partial<ChoosableCandidate> & { id: string }): ChoosableCandidate => ({
+      sellerName: over.id,
+      pageUrl: "https://" + over.id + ".example/p",
+      sourceType: "retailer",
+      imageKind: "packshot",
+      matchConfidence: 0.9,
+      width: 800,
+      height: 800,
+      contentHash: "h-" + over.id,
+      fetchError: null,
+      ...over,
+    });
+    const wrong = [
+      candidate({ id: "cme", contentHash: "same" }),
+      candidate({ id: "shop2", contentHash: "same" }),
+      candidate({ id: "zoll", sourceType: "manufacturer", contentHash: "right" }),
+    ];
+    // Without exclusion, the image two sellers share wins.
+    expect(chooseSellerImage(wrong)?.candidateId).toMatch(/cme|shop2/);
+    expect(chooseSellerImage(wrong, { hashes: new Set(["same"]) })?.candidateId).toBe("zoll");
+    expect(
+      chooseSellerImage([candidate({ id: "cme" }), candidate({ id: "other" })], {
+        pageUrls: new Set(["https://cme.example/p"]),
+      })?.candidateId,
+    ).toBe("other");
   });
 });
 
@@ -399,9 +487,38 @@ describe("structure", () => {
     expect(service).not.toMatch(/productStudioAsset\.delete/);
   });
 
-  it("generation and research read only current photographs", () => {
+  it("generation and research read only current photographs, and number after the set-aside drafts", () => {
     const jobs = here("jobs.ts");
     expect(jobs.match(/where: \{ kind: "source" \}/g)).toHaveLength(2);
     expect(jobs).toContain('kind: "superseded", compositionSlot: args.slot');
+    // Without the floor a second restart collides on the unique key
+    // (projectId, kind, compositionSlot, revision): P2002.
+    expect(jobs).toContain("floor: setAside?.revision ?? 0,");
+  });
+
+  it("nothing of a restarted project reaches a linked listing before the main one is republished", () => {
+    const backlog = here("twin-backlog.ts");
+    expect(backlog).toContain(
+      'AND (p."startedAgainAt" IS NULL OR pub."lastPublishedAt" > p."startedAgainAt")',
+    );
+    const publish = here("publish.ts");
+    expect(publish).toContain("if (row.startedAgainAt) {");
+    expect(publish).toContain("lastMainPublish.createdAt <= row.startedAgainAt");
+    expect(publish).toContain('"started_again",');
+  });
+
+  it("the publish step re-reads each item's approval just before sending it", () => {
+    const publish = here("publish.ts");
+    expect(publish).toContain(
+      "select: { data: true, kind: true, status: true, uploadApprovedAt: true },",
+    );
+    expect(publish).toContain('bytes.kind === "generated" &&');
+    expect(publish).toContain(
+      "? await uploadBigCommerceProductImage({ credentials, request, data: bytes.data })",
+    );
+    expect(publish).toContain("current?.descriptionUploadApprovedAt != null &&");
+    expect(publish).toMatch(
+      /descriptionStillApproved\s*\? await writeBigCommerceProductDescription\(/,
+    );
   });
 });
