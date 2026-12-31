@@ -119,6 +119,15 @@ export async function makeVisibleForRun(args: {
     }
     const { target } = resolvePublishTarget(project.product);
     if (target) {
+      // Every project on this product: make-visible audits under the project,
+      // so the (entityType, entityId) index serves the look-up rather than a
+      // scan of the whole audit table.
+      const projectIds = (
+        await prisma.productStudioProject.findMany({
+          where: { productId: target.productId },
+          select: { id: true },
+        })
+      ).map((row) => row.id);
       const [archived, shownBefore] = await Promise.all([
         prisma.supplierListingArchiveLog.count({
           where: {
@@ -129,6 +138,8 @@ export async function makeVisibleForRun(args: {
         }),
         prisma.auditLog.count({
           where: {
+            entityType: "ProductStudioProject",
+            entityId: { in: projectIds },
             action: "product_studio.listing_made_visible",
             AND: [
               { afterData: { path: ["storeId"], equals: target.storeId } },

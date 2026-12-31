@@ -105,7 +105,7 @@ async function main(): Promise<void> {
   const production = isProductionEnvironment(process.env);
   if (apply && production && !process.argv.includes("--i-understand-this-writes-to-production")) {
     console.error(
-      "Refusing: DEPLOY_ENV=production needs --i-understand-this-writes-to-production with --apply.",
+      "Refusing: in production, --apply needs --i-understand-this-writes-to-production.",
     );
     process.exitCode = 1;
     return;

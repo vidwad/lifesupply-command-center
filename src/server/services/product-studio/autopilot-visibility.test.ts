@@ -27,10 +27,21 @@ const state = vi.hoisted(() => ({
 vi.mock("@/server/db/client", () => ({
   prisma: {
     productStudioProject: {
-      findUnique: async () => {
+      findMany: async ({ where }: { where: { productId: string } }) =>
+        where.productId === "prod" ? [{ id: "p" }, { id: "p-old" }] : [],
+      findUnique: async ({
+        select,
+      }: {
+        select: { assets: { where: { kind: string; publishedAt: { not: null } } } };
+      }) => {
         if (state.readThrows) throw new Error("connection reset");
+        // Only this project's generated images count, not a store photo.
+        const counts =
+          select.assets.where.kind === "generated" && select.assets.where.publishedAt.not === null;
         return {
-          assets: Array.from({ length: state.publishedImages }, (_, i) => ({ id: "g" + i })),
+          assets: counts
+            ? Array.from({ length: state.publishedImages }, (_, i) => ({ id: "g" + i }))
+            : [{ id: "store-photo" }],
           product: {
             id: "prod",
             name: "ZOLL SurePower charger",
@@ -55,8 +66,29 @@ vi.mock("@/server/db/client", () => ({
           : 0,
     },
     auditLog: {
-      count: async ({ where }: { where: { action: string } }) =>
-        where.action === "product_studio.listing_made_visible" ? state.shownBefore : 0,
+      // Applies the filter: the index-served project look-up, the action, and
+      // both JSON paths (BigCommerce ids repeat across stores).
+      count: async ({
+        where,
+      }: {
+        where: {
+          entityType: string;
+          entityId: { in: string[] };
+          action: string;
+          AND: { afterData: { path: string[]; equals: string } }[];
+        };
+      }) => {
+        const paths = Object.fromEntries(
+          where.AND.map((c) => [c.afterData.path.join("."), c.afterData.equals]),
+        );
+        const ok =
+          where.entityType === "ProductStudioProject" &&
+          where.entityId.in.includes("p-old") &&
+          where.action === "product_studio.listing_made_visible" &&
+          paths.storeId === "ls" &&
+          paths.sourceProductId === "85984";
+        return ok ? state.shownBefore : 0;
+      },
     },
     productStudioRun: {
       findUnique: async () => ({ cancelRequestedAt: state.cancelRequestedAt, approvalId: "ap-1" }),
