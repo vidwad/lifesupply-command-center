@@ -91,6 +91,20 @@ export function startAgainBlockedBecause(
   return null;
 }
 
+/**
+ * Whether an unattended run worked on the project: it is linked to a run, or
+ * a run reviewed one of its drafts (autoReviewedAt), which outlasts the run's
+ * record. Pure.
+ */
+export function isFromUnattendedRun(project: {
+  autopilotRunId: string | null;
+  assets: readonly { autoReviewedAt: Date | null }[];
+}): boolean {
+  return (
+    project.autopilotRunId != null || project.assets.some((asset) => asset.autoReviewedAt != null)
+  );
+}
+
 type Db = Pick<
   typeof prisma,
   | "productStudioProject"
@@ -205,6 +219,7 @@ export async function startProjectAgain(args: {
           mainImageAssetId: true,
           descriptionUploadApprovedAt: true,
           descriptionUploadApprovedById: true,
+          autopilotRunId: true,
           assets: {
             where: { kind: { in: ["source", "generated"] } },
             select: {
@@ -220,6 +235,7 @@ export async function startProjectAgain(args: {
               bigCommerceImageId: true,
               uploadApprovedAt: true,
               uploadApprovedById: true,
+              autoReviewedAt: true,
             },
           },
         },
@@ -227,6 +243,11 @@ export async function startProjectAgain(args: {
       // A restart clears upload marks and the main-image choice; a Super
       // Admin's are cleared only by a Super Admin (owner, 2026-12-31). Marks
       // on drafts already published are part of the record, not cleared.
+      // A project an unattended run worked on may be started again by an
+      // Admin whoever started the run (owner, 2026-12-31): its marks were the
+      // run's. Known by its run link, or by drafts the run reviewed, which
+      // stay when the run's record is deleted.
+      const fromUnattendedRun = isFromUnattendedRun(before);
       const marksCleared = async () => [
         before.descriptionUploadApprovedAt ? before.descriptionUploadApprovedById : null,
         ...before.assets
@@ -234,7 +255,7 @@ export async function startProjectAgain(args: {
           .map((a) => a.uploadApprovedById),
         before.mainImageAssetId ? await mainImageChosenBy(args.projectId) : null,
       ];
-      if (!(await mayChangeWorkOf(args.actorPermissions, marksCleared))) {
+      if (!fromUnattendedRun && !(await mayChangeWorkOf(args.actorPermissions, marksCleared))) {
         throw new ProductStudioInputError(
           "A Super Admin marked this project's content for upload or chose its main image, so only a Super Admin can start it again.",
         );

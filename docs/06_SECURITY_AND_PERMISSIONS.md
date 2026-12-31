@@ -96,7 +96,9 @@ delete or change any Super Admin settings").** In Product Studio, no one but a S
 - clear an upload mark a Super Admin set, on an image or the description;
 - change a main-image choice a Super Admin made;
 - edit or reformat a description while a Super Admin's upload mark stands;
-- start a project again over a Super Admin's marks or main-image choice;
+- start a project again over a Super Admin's marks or main-image choice, except a project an
+  unattended run worked on, which an Admin may start again whoever started the run (owner,
+  2026-12-31; known by its run link or by drafts a run reviewed);
 - restore a listing a Super Admin published to;
 - unlink a listing a Super Admin linked or approved;
 - delete a project a Super Admin created.

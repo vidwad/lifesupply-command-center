@@ -10,7 +10,12 @@ import { searchesSinceRestart } from "./autopilot";
 import { chooseSellerImage, type ChoosableCandidate } from "./competitor-images";
 import { liveImageIdForSlot, type PublishableAsset } from "./publish-eligibility";
 import { publishLogLabel } from "./publish-log-label";
-import { startAgainBlockedBecause, startProjectAgain, type StartAgainState } from "./rerun";
+import {
+  isFromUnattendedRun,
+  startAgainBlockedBecause,
+  startProjectAgain,
+  type StartAgainState,
+} from "./rerun";
 import { planGenerationRevision } from "./revisions";
 
 type Asset = {
@@ -399,6 +404,8 @@ describe("startProjectAgain", () => {
   });
 
   it("an Admin cannot start again over a Super Admin's upload mark or main-image choice", async () => {
+    // A project no unattended run worked on.
+    db.project.autopilotRunId = null;
     await expect(
       startProjectAgain({
         projectId: "p",
@@ -419,6 +426,28 @@ describe("startProjectAgain", () => {
       files: [photo()],
     });
     expect(db.project.status).toBe("draft");
+  });
+
+  it("an Admin may start again a project an unattended run worked on, whoever started the run", async () => {
+    // The fixture's project belongs to run-1, and the run marked its content
+    // as its Super Admin creator ("u0").
+    await startProjectAgain({
+      projectId: "p",
+      actorUserId: "admin",
+      actorPermissions: ["products.update", "products.approve_bigcommerce_update"],
+      files: [photo()],
+    });
+    expect(db.project.status).toBe("draft");
+  });
+
+  it("knows a project from a run by its run link, or by drafts a run reviewed", () => {
+    expect(isFromUnattendedRun({ autopilotRunId: "run-1", assets: [] })).toBe(true);
+    expect(
+      isFromUnattendedRun({ autopilotRunId: null, assets: [{ autoReviewedAt: new Date() }] }),
+    ).toBe(true);
+    expect(isFromUnattendedRun({ autopilotRunId: null, assets: [{ autoReviewedAt: null }] })).toBe(
+      false,
+    );
   });
 
   it("refuses more than four photographs", async () => {
