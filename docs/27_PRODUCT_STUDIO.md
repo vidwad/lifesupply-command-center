@@ -285,6 +285,41 @@ project has none and its photographs may still change, a **seller-image search**
   and the right choice; a retailer's styled photograph carries that retailer's creative work, and
   the panel says so. The operator makes the call and the record shows which image was chosen.
 
+## 2.7 Starting a project again with the right photograph (product owner, 2026-12-31)
+
+The photographs are locked once research has run (§2, `source-photos.ts`), because the identity
+analysis and every prompt were derived from them. When the photograph turns out to show the wrong
+product (an unattended run took a seller's image of a similar item, say), the project no longer has
+to be abandoned for a new one. The source photographs card offers **Start again**
+(`rerun.ts`):
+
+- **Nothing is deleted.** The project's photographs and generated drafts take the asset kind
+  `superseded`, which research, generation, review and publishing never read. They are listed on
+  the project page under "Set aside when the project was started again", with any image still on
+  the store. A store photo kept for the product stays kept, as on "Replace all". The earlier
+  research stays in the AI output log; the composition briefs are removed and research writes new
+  ones.
+- **The project goes back to draft** with the new photograph(s), uploaded with the restart. With no
+  file, it has no photograph and the seller-image search is offered again; an unattended run counts
+  only seller searches made since the restart.
+- **Nothing is sent to the store.** The description's upload mark and the main-image choice are
+  cleared, so the new description and images must be approved again (by a person, or by an
+  unattended run under its settings). A published draft that was set aside stays on the listing
+  until the new image for its slot is published; publishing then **replaces** it, as a revision
+  does (§5.5), because the publish step still finds the set-aside image's store id. A slot the
+  restart does not regenerate keeps its old image on the store until a person removes it or
+  publishes that slot again; the set-aside list says which.
+- **Revision numbers continue.** The next draft of a slot is numbered after its set-aside ones, so
+  a slot's history reads in order.
+- **When it is refused.** While an unattended run holds the project, while research or a generation
+  is running (a generation lock older than 20 minutes does not count), while a seller search runs,
+  while a publish row is still queued (15 minutes), or while a copy to a linked listing holds its
+  lease. A project research has not reached uses the ordinary add/replace form instead. Needs the
+  Studio flag and the two Studio permissions; the person ticks a confirmation.
+- **Audit.** `product_studio.project_started_again`, with each set-aside asset (kind, slot,
+  revision, status, hash, store image id if published), the kept store photos, and the new
+  photographs' hashes.
+
 ## 3. What “most effective” means
 
 Retailers generally do not publish image-level conversion data. Product Studio therefore treats

@@ -341,7 +341,19 @@ export async function runProductStudioGeneration(args: {
     where: { projectId: project.id, kind: "generated", compositionSlot: args.slot },
     orderBy: { revision: "desc" },
   });
-  const plan = planGenerationRevision(existing, { revise: args.revise === true });
+  // Drafts set aside when the project was started again (2026-12-31) are not
+  // the slot's latest, but the next revision continues after them.
+  const setAside = existing
+    ? null
+    : await prisma.productStudioAsset.findFirst({
+        where: { projectId: project.id, kind: "superseded", compositionSlot: args.slot },
+        orderBy: { revision: "desc" },
+        select: { revision: true },
+      });
+  const plan = planGenerationRevision(existing, {
+    revise: args.revise === true,
+    floor: setAside?.revision ?? 0,
+  });
   if (plan.action === "reuse") {
     // Nothing to generate. Put back what the request marked, so the image is
     // never left "queued" with no job behind it, and record the skip

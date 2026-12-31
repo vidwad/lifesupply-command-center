@@ -29,6 +29,7 @@ import {
   selectCompetitorImage,
 } from "@/server/services/product-studio/competitor-images";
 import { linkProjectToProduct } from "@/server/services/product-studio/link";
+import { startProjectAgain } from "@/server/services/product-studio/rerun";
 import { updateSourcePhotos } from "@/server/services/product-studio/source-photos";
 
 export type ProductStudioActionState = { error?: string } | undefined;
@@ -274,6 +275,33 @@ export async function updateSourcePhotosAction(
     return actionError(error);
   }
   revalidatePath(`/products/studio/${projectId}`);
+  return undefined;
+}
+
+/**
+ * Starts a researched project again with a new photograph (product owner,
+ * 2026-12-31): the earlier photographs and drafts are set aside, kept on
+ * record, and the project goes back to draft. Nothing is sent to the store.
+ */
+export async function startProjectAgainAction(
+  _previous: ProductStudioActionState,
+  formData: FormData,
+): Promise<ProductStudioActionState> {
+  const user = await requireStudioUser();
+  const projectId = String(formData.get("projectId") ?? "");
+  if (formData.get("confirm") !== "yes") {
+    return { error: "Tick the box to confirm the earlier photographs and images are set aside." };
+  }
+  const files = formData
+    .getAll("referenceImages")
+    .filter((value): value is File => value instanceof File && value.size > 0);
+  try {
+    await startProjectAgain({ projectId, actorUserId: user.id, files });
+  } catch (error) {
+    return actionError(error);
+  }
+  revalidatePath(`/products/studio/${projectId}`);
+  revalidatePath("/products/studio");
   return undefined;
 }
 

@@ -81,6 +81,7 @@ import { StoreListingsCard } from "./store-listings-card";
 import { StorePhotosPanel } from "./store-photos-panel";
 import { PublishPanel } from "./publish-panel";
 import { SellerImagePanel } from "./seller-image-panel";
+import { SetAsideAssets, StartAgainPanel } from "./start-again-panel";
 import { WorkflowProgress } from "./workflow-progress";
 
 export const dynamic = "force-dynamic";
@@ -535,10 +536,13 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                  * image; one photo is usually enough, three or four are better.
                  */}
                 {photosLocked ? (
-                  <p className="text-xs text-muted-foreground">
-                    Photographs are locked once research has run, because the identity analysis and
-                    every prompt were derived from them. Start a new project to use different ones.
-                  </p>
+                  // Started again with the right photograph (2026-12-31).
+                  <StartAgainPanel
+                    projectId={project.id}
+                    enabled={Boolean(flags[FEATURE_FLAGS.PRODUCT_STUDIO])}
+                    liveRun={project.autopilotRun}
+                    generatedCount={allGeneratedAssets.length}
+                  />
                 ) : (
                   <StudioActionForm
                     action={updateSourcePhotosAction}
@@ -576,6 +580,9 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                     </div>
                   </StudioActionForm>
                 )}
+                <SetAsideAssets
+                  setAside={project.assets.filter((asset) => asset.kind === "superseded")}
+                />
                 {project.product ? (
                   <StorePhotosPanel
                     projectId={project.id}

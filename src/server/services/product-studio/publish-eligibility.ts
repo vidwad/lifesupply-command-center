@@ -138,7 +138,7 @@ export function resolvePublishTarget(product: LinkedProduct | null | undefined):
 
 export type PublishableAsset = {
   id: string;
-  kind: "source" | "generated" | "kept";
+  kind: "source" | "generated" | "kept" | "superseded";
   compositionSlot: number | null;
   revision: number;
   status: string;
@@ -208,6 +208,8 @@ export function resolveMainImageAssetId(args: {
 /**
  * The store image currently on the listing for a slot: the most recently
  * published revision that recorded an image id. Null when none was published.
+ * A draft set aside when the project was started again (2026-12-31) counts:
+ * its image is still on the store until the new one for the slot replaces it.
  */
 export function liveImageIdForSlot(
   assets: readonly PublishableAsset[],
@@ -215,7 +217,8 @@ export function liveImageIdForSlot(
 ): number | null {
   let latest: PublishableAsset | null = null;
   for (const asset of assets) {
-    if (asset.kind !== "generated" || asset.compositionSlot !== slot) continue;
+    if (asset.kind !== "generated" && asset.kind !== "superseded") continue;
+    if (asset.compositionSlot !== slot) continue;
     if (asset.bigCommerceImageId == null || !asset.publishedAt) continue;
     if (!latest || asset.publishedAt > latest.publishedAt!) latest = asset;
   }

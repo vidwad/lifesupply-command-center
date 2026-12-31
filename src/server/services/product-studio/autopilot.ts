@@ -420,7 +420,7 @@ async function loadSnapshot(projectId: string) {
       id: true,
       status: true,
       researchSummary: true,
-      _count: { select: { imageSearches: true } },
+      imageSearches: { select: { createdAt: true } },
       compositions: { select: { slot: true, status: true } },
       assets: {
         select: {
@@ -430,6 +430,7 @@ async function loadSnapshot(projectId: string) {
           revision: true,
           status: true,
           qaResult: true,
+          updatedAt: true,
         },
       },
     },
@@ -444,12 +445,32 @@ function identityConfidenceOf(summary: unknown): number | null {
   return typeof value === "number" ? value : null;
 }
 
+/**
+ * When the project was last started again (2026-12-31): the latest time an
+ * asset was set aside. Null for a project never started again.
+ */
+export function lastStartedAgainAt(
+  assets: readonly { kind: string; updatedAt: Date }[],
+): Date | null {
+  let latest: Date | null = null;
+  for (const asset of assets) {
+    if (asset.kind !== "superseded") continue;
+    if (!latest || asset.updatedAt > latest) latest = asset.updatedAt;
+  }
+  return latest;
+}
+
 function toPolicySnapshot(project: Snapshot) {
   const generated = project.assets.filter((asset) => asset.kind === "generated");
+  // A seller search made before the project was started again searched for
+  // the wrong product's image; only searches since then count.
+  const restartedAt = lastStartedAgainAt(project.assets);
   return {
     status: project.status,
     sourceCount: project.assets.filter((asset) => asset.kind === "source").length,
-    sellerImageSearches: project._count.imageSearches,
+    sellerImageSearches: project.imageSearches.filter(
+      (search) => !restartedAt || search.createdAt > restartedAt,
+    ).length,
     compositions: project.compositions,
     assets: generated.map((asset) => ({
       compositionSlot: asset.compositionSlot,

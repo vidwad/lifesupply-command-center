@@ -13,14 +13,19 @@
  *                           and bypass the review trail
  *
  * Prior revisions are never overwritten — each regeneration is a new row.
+ *
+ * A project started again with a new photograph (2026-12-31) sets its drafts
+ * aside as "superseded"; the slot then has no latest draft, and its next
+ * revision continues after the highest set-aside one (`floor`), so revision
+ * numbers never repeat within a slot and the history reads in order.
  */
 export type RevisionPlan = { action: "reuse" } | { action: "create"; revision: number };
 
 export function planGenerationRevision(
   latest: { revision: number; status: string } | null,
-  options: { revise?: boolean } = {},
+  options: { revise?: boolean; floor?: number } = {},
 ): RevisionPlan {
-  if (!latest) return { action: "create", revision: 1 };
+  if (!latest) return { action: "create", revision: Math.max(0, options.floor ?? 0) + 1 };
   if (latest.status === "rejected") return { action: "create", revision: latest.revision + 1 };
   if (latest.status === "approved" && options.revise === true) {
     return { action: "create", revision: latest.revision + 1 };

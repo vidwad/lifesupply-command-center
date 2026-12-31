@@ -730,6 +730,12 @@ enum ProductStudioAssetKind {
   /// A store photo kept for the product but not used as an authoritative
   /// source (2026-12-29); never sent to research or generation.
   kept
+  /// A photograph or generated draft set aside when the project was started
+  /// again with a new photograph (2026-12-31). Kept as the record of what the
+  /// earlier drafts were made from; never sent to research, generation, review
+  /// or publishing again. A published one is still found so that the new
+  /// image for its slot replaces it on the store.
+  superseded
 }
 
 enum ProductStudioAssetStatus {
