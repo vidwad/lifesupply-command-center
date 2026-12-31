@@ -81,7 +81,12 @@ describe("linking a twin listing", () => {
       alreadyThere: { images: 0, description: false },
     });
     expect(row?.needsApproval).toBe(true);
-    await unlinkTwinListing({ projectId: "p", productId: "wm", actorUserId: "u" });
+    await unlinkTwinListing({
+      projectId: "p",
+      productId: "wm",
+      actorUserId: "u",
+      actorPermissions: ["admin.manage_roles"],
+    });
     expect(db.links).toEqual([]);
     expect(db.audits).toEqual(["product_studio.twin_linked", "product_studio.twin_unlinked"]);
   });

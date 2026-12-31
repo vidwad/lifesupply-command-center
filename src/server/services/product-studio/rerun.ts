@@ -35,6 +35,7 @@ import { prisma } from "@/server/db/client";
 import { requireFeature } from "@/server/services/feature-flags";
 
 import { prepareProductStudioIntake, ProductStudioInputError } from "./index";
+import { mainImageChosenBy, mayChangeWorkOf } from "./super-admin-work";
 import { MAX_SOURCE_PHOTOS } from "./source-photos";
 import { isCompositionLocked } from "./workflow-progress";
 
@@ -161,6 +162,7 @@ export async function loadStartAgainState(
 export async function startProjectAgain(args: {
   projectId: string;
   actorUserId: string;
+  actorPermissions: readonly string[];
   /** The new photograph(s); none leaves the project ready for a seller-image search. */
   files: File[];
 }): Promise<{ setAside: number; photographs: number }> {
@@ -202,6 +204,7 @@ export async function startProjectAgain(args: {
           status: true,
           mainImageAssetId: true,
           descriptionUploadApprovedAt: true,
+          descriptionUploadApprovedById: true,
           assets: {
             where: { kind: { in: ["source", "generated"] } },
             select: {
@@ -215,10 +218,27 @@ export async function startProjectAgain(args: {
               keepForListing: true,
               publishedAt: true,
               bigCommerceImageId: true,
+              uploadApprovedAt: true,
+              uploadApprovedById: true,
             },
           },
         },
       });
+      // A restart clears upload marks and the main-image choice; a Super
+      // Admin's are cleared only by a Super Admin (owner, 2026-12-31). Marks
+      // on drafts already published are part of the record, not cleared.
+      const marksCleared = async () => [
+        before.descriptionUploadApprovedAt ? before.descriptionUploadApprovedById : null,
+        ...before.assets
+          .filter((a) => a.kind === "generated" && a.uploadApprovedAt && !a.publishedAt)
+          .map((a) => a.uploadApprovedById),
+        before.mainImageAssetId ? await mainImageChosenBy(args.projectId) : null,
+      ];
+      if (!(await mayChangeWorkOf(args.actorPermissions, marksCleared))) {
+        throw new ProductStudioInputError(
+          "A Super Admin marked this project's content for upload or chose its main image, so only a Super Admin can start it again.",
+        );
+      }
       // A store photo kept for the product stays kept (as on "Replace all").
       const keptIds = before.assets
         .filter((a) => a.kind === "source" && a.origin === "store" && a.keepForListing)

@@ -169,7 +169,11 @@ export async function deleteProjectAction(
   const user = await requireStudioUser();
   const projectId = String(formData.get("projectId") ?? "");
   try {
-    await deleteProductStudioProject({ projectId, actorUserId: user.id });
+    await deleteProductStudioProject({
+      projectId,
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+    });
   } catch (error) {
     return actionError(error);
   }
@@ -196,7 +200,11 @@ export async function deleteProjectsAction(projectIds: string[]): Promise<Delete
     ? projectIds.filter((id): id is string => typeof id === "string")
     : [];
   try {
-    return await deleteProductStudioProjects({ projectIds: ids, actorUserId: user.id });
+    return await deleteProductStudioProjects({
+      projectIds: ids,
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+    });
   } catch (error) {
     if (error instanceof ProductStudioInputError) return { error: error.message };
     throw error;
@@ -296,7 +304,12 @@ export async function startProjectAgainAction(
     .getAll("referenceImages")
     .filter((value): value is File => value instanceof File && value.size > 0);
   try {
-    await startProjectAgain({ projectId, actorUserId: user.id, files });
+    await startProjectAgain({
+      projectId,
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      files,
+    });
   } catch (error) {
     return actionError(error);
   }
@@ -345,7 +358,11 @@ export async function reformatDescriptionAction(
   const user = await requireStudioUser();
   const projectId = String(formData.get("projectId") ?? "");
   try {
-    await reformatProductStudioDescription({ projectId, actorUserId: user.id });
+    await reformatProductStudioDescription({
+      projectId,
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+    });
   } catch (error) {
     return actionError(error);
   }
@@ -363,6 +380,7 @@ export async function updateDescriptionAction(
     await updateProductStudioLongDescription({
       projectId,
       actorUserId: user.id,
+      actorPermissions: user.permissions,
       longDescription: String(formData.get("longDescription") ?? ""),
     });
   } catch (error) {

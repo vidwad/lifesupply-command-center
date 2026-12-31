@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { mayChangeWorkOf } from "./super-admin-work";
 import { normaliseOperatorInstructions } from "./prompt-controls";
 import { parseDepictableSpec, parseProductMode } from "./depiction";
 import { compileProductImagePrompt } from "./prompts";
@@ -795,6 +796,7 @@ export async function reviewProductStudioAsset(args: {
 export async function deleteProductStudioProject(args: {
   projectId: string;
   actorUserId: string;
+  actorPermissions: readonly string[];
 }): Promise<void> {
   const project = await prisma.productStudioProject.findUniqueOrThrow({
     where: { id: args.projectId },
@@ -803,6 +805,12 @@ export async function deleteProductStudioProject(args: {
       _count: { select: { assets: true, researchSources: true, priceObservations: true } },
     },
   });
+  // A Super Admin's project is deleted only by a Super Admin (owner, 2026-12-31).
+  if (!(await mayChangeWorkOf(args.actorPermissions, [project.createdById]))) {
+    throw new ProductStudioInputError(
+      "A Super Admin created this project, so only a Super Admin can delete it.",
+    );
+  }
 
   await assertNotUnderAutopilot(project, "Deletion");
   // Refuse while a worker job is in flight. Deleting mid-run would leave the
@@ -856,6 +864,7 @@ export const MAX_BULK_DELETE = 100;
 export async function deleteProductStudioProjects(args: {
   projectIds: readonly string[];
   actorUserId: string;
+  actorPermissions: readonly string[];
 }): Promise<{ deleted: number; refused: { title: string; reason: string }[] }> {
   const ids = [...new Set(args.projectIds.filter((id) => id.trim().length > 0))];
   if (ids.length === 0) throw new ProductStudioInputError("Select at least one project.");
@@ -872,7 +881,11 @@ export async function deleteProductStudioProjects(args: {
   const refused: { title: string; reason: string }[] = [];
   for (const project of found) {
     try {
-      await deleteProductStudioProject({ projectId: project.id, actorUserId: args.actorUserId });
+      await deleteProductStudioProject({
+        projectId: project.id,
+        actorUserId: args.actorUserId,
+        actorPermissions: args.actorPermissions,
+      });
       deleted += 1;
     } catch (error) {
       if (isNotFound(error)) continue;

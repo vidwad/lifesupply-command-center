@@ -80,7 +80,11 @@ beforeEach(() => {
 
 describe("deleting the selected projects", () => {
   it("deletes each one as its own card would, with an audit entry each", async () => {
-    const result = await deleteProductStudioProjects({ projectIds: ["a", "c"], actorUserId: "u" });
+    const result = await deleteProductStudioProjects({
+      projectIds: ["a", "c"],
+      actorUserId: "u",
+      actorPermissions: ["admin.manage_roles"],
+    });
     expect(result).toEqual({ deleted: 2, refused: [] });
     expect(state.projects.map((p) => p.id)).toEqual(["b"]);
     expect(state.audits).toEqual([
@@ -93,6 +97,7 @@ describe("deleting the selected projects", () => {
     const result = await deleteProductStudioProjects({
       projectIds: ["a", "b", "c"],
       actorUserId: "u",
+      actorPermissions: ["admin.manage_roles"],
     });
     expect(result.deleted).toBe(2);
     expect(result.refused).toHaveLength(1);
@@ -103,7 +108,11 @@ describe("deleting the selected projects", () => {
 
   it("a project deleted elsewhere during the run is passed over, not an error", async () => {
     state.vanish.add("a");
-    const result = await deleteProductStudioProjects({ projectIds: ["a", "c"], actorUserId: "u" });
+    const result = await deleteProductStudioProjects({
+      projectIds: ["a", "c"],
+      actorUserId: "u",
+      actorPermissions: ["admin.manage_roles"],
+    });
     expect(result).toEqual({ deleted: 1, refused: [] });
     expect(state.audits.map((a) => a.entityId)).toEqual(["c"]);
   });
@@ -112,14 +121,23 @@ describe("deleting the selected projects", () => {
     const result = await deleteProductStudioProjects({
       projectIds: ["a", "a", "zz"],
       actorUserId: "u",
+      actorPermissions: ["admin.manage_roles"],
     });
     expect(result).toEqual({ deleted: 1, refused: [] });
-    await expect(deleteProductStudioProjects({ projectIds: [], actorUserId: "u" })).rejects.toThrow(
-      /Select at least one/,
-    );
+    await expect(
+      deleteProductStudioProjects({
+        projectIds: [],
+        actorUserId: "u",
+        actorPermissions: ["admin.manage_roles"],
+      }),
+    ).rejects.toThrow(/Select at least one/);
     const many = Array.from({ length: MAX_BULK_DELETE + 1 }, (_, i) => `p${i}`);
     await expect(
-      deleteProductStudioProjects({ projectIds: many, actorUserId: "u" }),
+      deleteProductStudioProjects({
+        projectIds: many,
+        actorUserId: "u",
+        actorPermissions: ["admin.manage_roles"],
+      }),
     ).rejects.toThrow(/up to 100/);
     expect(state.projects.map((p) => p.id)).toEqual(["b", "c"]);
   });

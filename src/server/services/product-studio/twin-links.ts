@@ -10,6 +10,7 @@
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 
+import { mayChangeWorkOf } from "./super-admin-work";
 import { ProductStudioInputError } from "./index";
 import { projectMatchesListing } from "./listing-identity";
 import { lastPublishedDescriptionHtml } from "./publish-read";
@@ -173,7 +174,22 @@ export async function unlinkTwinListing(args: {
   projectId: string;
   productId: string;
   actorUserId: string;
+  actorPermissions: readonly string[];
 }): Promise<void> {
+  // A link a Super Admin made, or approved, is removed only by a Super Admin
+  // (owner, 2026-12-31).
+  const linkPeople = async () => {
+    const link = await prisma.productStudioListing.findUnique({
+      where: { projectId_productId: { projectId: args.projectId, productId: args.productId } },
+      select: { linkedById: true, approvedById: true },
+    });
+    return link ? [link.linkedById, link.approvedById] : [];
+  };
+  if (!(await mayChangeWorkOf(args.actorPermissions, linkPeople))) {
+    throw new ProductStudioInputError(
+      "A Super Admin linked or approved this listing, so only a Super Admin can unlink it.",
+    );
+  }
   const removed = await prisma.productStudioListing.deleteMany({
     where: { projectId: args.projectId, productId: args.productId },
   });

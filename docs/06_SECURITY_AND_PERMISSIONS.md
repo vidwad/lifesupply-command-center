@@ -90,6 +90,21 @@ which stay with the Super Admin. The role is created in production by
 `pnpm auth:create-admin-role` (dry run by default), from the seed's `ROLE_PERMISSIONS.Admin`;
 the owner assigns it to people from Admin → Users.
 
+**A Super Admin's work stays theirs (owner decision, 2026-12-31: "Admin should not be able to
+delete or change any Super Admin settings").** In Product Studio, no one but a Super Admin may:
+- stop or delete a run a Super Admin started;
+- clear an upload mark a Super Admin set, on an image or the description;
+- change a main-image choice a Super Admin made;
+- edit or reformat a description while a Super Admin's upload mark stands;
+- start a project again over a Super Admin's marks or main-image choice;
+- restore a listing a Super Admin published to;
+- unlink a listing a Super Admin linked or approved;
+- delete a project a Super Admin created.
+
+A Super Admin is whoever holds `admin.manage_roles`, read from their roles whatever their account's
+status (`product-studio/super-admin-work.ts`). The settings pages themselves (users, roles, feature
+flags, AI settings, integrations, system settings) need permissions the Admin role does not hold.
+
 ## 4.7 Customer Service
 
 Access to customer profiles, orders, order status, support tasks, and customer notes. Restricted from full financials, investor data, admin settings, and sensitive integrations.

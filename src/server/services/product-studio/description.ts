@@ -19,6 +19,7 @@ import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { requireFeature } from "@/server/services/feature-flags";
 
+import { mayChangeWorkOf } from "./super-admin-work";
 import { ProductStudioInputError } from "./index";
 import { stripListingLinks } from "./listing-copy";
 import { missingFacts } from "./listing-format";
@@ -30,6 +31,7 @@ export const MAX_LONG_DESCRIPTION = 8000;
 export async function updateProductStudioLongDescription(args: {
   projectId: string;
   actorUserId: string;
+  actorPermissions: readonly string[];
   longDescription: string;
 }): Promise<void> {
   await requireFeature(FEATURE_FLAGS.PRODUCT_STUDIO);
@@ -45,9 +47,24 @@ export async function updateProductStudioLongDescription(args: {
   }
   const project = await prisma.productStudioProject.findUnique({
     where: { id: args.projectId },
-    select: { id: true, longDescription: true, descriptionUploadApprovedAt: true },
+    select: {
+      id: true,
+      longDescription: true,
+      descriptionUploadApprovedAt: true,
+      descriptionUploadApprovedById: true,
+    },
   });
   if (!project) throw new ProductStudioInputError("Project not found.");
+  // An edit clears the upload mark; a Super Admin's mark is cleared only by a
+  // Super Admin (owner, 2026-12-31).
+  if (
+    project.descriptionUploadApprovedAt &&
+    !(await mayChangeWorkOf(args.actorPermissions, [project.descriptionUploadApprovedById]))
+  ) {
+    throw new ProductStudioInputError(
+      "A Super Admin marked this description for upload, so only a Super Admin can change it now.",
+    );
+  }
   if ((project.longDescription ?? "") === text) {
     throw new ProductStudioInputError("The description is unchanged.");
   }
@@ -84,6 +101,7 @@ export async function updateProductStudioLongDescription(args: {
 export async function reformatProductStudioDescription(args: {
   projectId: string;
   actorUserId: string;
+  actorPermissions: readonly string[];
 }): Promise<void> {
   await requireFeature(FEATURE_FLAGS.PRODUCT_STUDIO);
   const project = await prisma.productStudioProject.findUnique({
@@ -94,9 +112,18 @@ export async function reformatProductStudioDescription(args: {
       confirmedTitle: true,
       longDescription: true,
       descriptionUploadApprovedAt: true,
+      descriptionUploadApprovedById: true,
     },
   });
   if (!project) throw new ProductStudioInputError("Project not found.");
+  if (
+    project.descriptionUploadApprovedAt &&
+    !(await mayChangeWorkOf(args.actorPermissions, [project.descriptionUploadApprovedById]))
+  ) {
+    throw new ProductStudioInputError(
+      "A Super Admin marked this description for upload, so only a Super Admin can change it now.",
+    );
+  }
   const original = stripListingLinks(project.longDescription ?? "");
   if (original.length < MIN_LONG_DESCRIPTION) {
     throw new ProductStudioInputError("There is no full description to reformat yet.");

@@ -107,6 +107,7 @@ import {
 import { listTwinBacklog } from "./twin-backlog";
 import { linkTwinListing } from "./twin-links";
 import { planTwinPublish } from "./twin-publish-plan";
+import { mainImageChosenBy, mayChangeWorkOf, SUPER_ADMIN_WORK_MESSAGE } from "./super-admin-work";
 import { isWorkflowBusy } from "./workflow-progress";
 import { looseSkuKey } from "@/lib/sku-match";
 
@@ -214,9 +215,16 @@ export async function setAssetUploadMark(args: {
   }
   const asset = await prisma.productStudioAsset.findUnique({
     where: { id: args.assetId },
-    select: { ...ASSET_SELECT, projectId: true },
+    select: { ...ASSET_SELECT, projectId: true, uploadApprovedById: true },
   });
   if (!asset) throw new ProductStudioInputError("Draft not found.");
+  // A Super Admin's mark is changed only by a Super Admin (owner, 2026-12-31).
+  if (
+    asset.uploadApprovedAt &&
+    !(await mayChangeWorkOf(args.actorPermissions, [asset.uploadApprovedById]))
+  ) {
+    throw new ProductStudioInputError(SUPER_ADMIN_WORK_MESSAGE);
+  }
   if (args.marked) {
     const siblings = await prisma.productStudioAsset.findMany({
       where: { projectId: asset.projectId },
@@ -271,6 +279,14 @@ export async function setMainImage(args: {
     select: { id: true, mainImageAssetId: true, assets: { select: ASSET_SELECT } },
   });
   if (!project) throw new ProductStudioInputError("Project not found.");
+  // A Super Admin's choice is changed only by a Super Admin (owner, 2026-12-31).
+  if (
+    !(await mayChangeWorkOf(args.actorPermissions, async () => [
+      await mainImageChosenBy(project.id),
+    ]))
+  ) {
+    throw new ProductStudioInputError(SUPER_ADMIN_WORK_MESSAGE);
+  }
   if (args.assetId) {
     const latest = latestGeneratedBySlot(project.assets);
     const chosen = latest.find((asset) => asset.id === args.assetId);
@@ -316,9 +332,22 @@ export async function setDescriptionUploadMark(args: {
   }
   const project = await prisma.productStudioProject.findUnique({
     where: { id: args.projectId },
-    select: { id: true, productId: true, longDescription: true, descriptionPublishedAt: true },
+    select: {
+      id: true,
+      productId: true,
+      longDescription: true,
+      descriptionPublishedAt: true,
+      descriptionUploadApprovedAt: true,
+      descriptionUploadApprovedById: true,
+    },
   });
   if (!project) throw new ProductStudioInputError("Project not found.");
+  if (
+    project.descriptionUploadApprovedAt &&
+    !(await mayChangeWorkOf(args.actorPermissions, [project.descriptionUploadApprovedById]))
+  ) {
+    throw new ProductStudioInputError(SUPER_ADMIN_WORK_MESSAGE);
+  }
   const text = stripListingLinks(project.longDescription ?? "");
   if (args.marked && !text) {
     throw new ProductStudioInputError(
@@ -1041,6 +1070,22 @@ export async function restoreProductStudioListing(args: {
     throw new ProductStudioInputError(
       "Restoring a listing needs the same permission as publishing to it.",
     );
+  }
+  // Undoing a Super Admin's publish is a Super Admin's call (owner, 2026-12-31).
+  if (targetProductId) {
+    const writers = async () =>
+      (
+        await prisma.productStudioPublishLog.findMany({
+          where: { projectId: row.id, productId: targetProductId, status: "succeeded" },
+          distinct: ["writtenById"],
+          select: { writtenById: true },
+        })
+      ).map((w) => w.writtenById);
+    if (!(await mayChangeWorkOf(args.actorPermissions, writers))) {
+      throw new ProductStudioInputError(
+        "A Super Admin published to this listing, so only a Super Admin can restore it.",
+      );
+    }
   }
   if (args.apply) {
     const off = await flagsBlockingPublish();
