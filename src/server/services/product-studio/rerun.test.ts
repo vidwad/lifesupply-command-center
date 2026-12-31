@@ -503,7 +503,14 @@ describe("structure", () => {
     );
     const publish = here("publish.ts");
     expect(publish).toContain("if (row.startedAgainAt) {");
-    expect(publish).toContain("lastMainPublish.createdAt <= row.startedAgainAt");
+    // A restore step after the restart is not new content.
+    expect(publish).toContain(
+      "if (!sinceRestart.some((log) => !isRestorePayload(log.requestPayload))) {",
+    );
+    // Nor is a description written before the restart offered to the copy.
+    expect(publish).toContain(
+      "mainDescriptionHtml: await lastPublishedDescriptionHtml(row.id, main.id, row.startedAgainAt),",
+    );
     expect(publish).toContain('"started_again",');
   });
 

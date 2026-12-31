@@ -186,79 +186,84 @@ export async function startProjectAgain(args: {
         ).prepared
       : [];
 
-  const result = await prisma.$transaction(async (tx) => {
-    // Hold the project's row, then check everything again: a research, a
-    // generation, a seller search, a run or a publish that started after the
-    // first read must not have its photographs set aside under it.
-    await tx.$queryRaw`SELECT id FROM product_studio_projects WHERE id = ${args.projectId} FOR UPDATE`;
-    const fresh = await loadStartAgainState(args.projectId, tx);
-    if (!fresh) throw new ProductStudioInputError("Project not found.");
-    const stillBlocked = startAgainBlockedBecause(fresh);
-    if (stillBlocked) throw new ProductStudioInputError(stillBlocked);
-    const before = await tx.productStudioProject.findUniqueOrThrow({
-      where: { id: args.projectId },
-      select: {
-        status: true,
-        mainImageAssetId: true,
-        descriptionUploadApprovedAt: true,
-        assets: {
-          where: { kind: { in: ["source", "generated"] } },
-          select: {
-            id: true,
-            kind: true,
-            compositionSlot: true,
-            revision: true,
-            status: true,
-            contentHash: true,
-            origin: true,
-            keepForListing: true,
-            publishedAt: true,
-            bigCommerceImageId: true,
+  const result = await prisma.$transaction(
+    async (tx) => {
+      // Hold the project's row, then check everything again: a research, a
+      // generation, a seller search, a run or a publish that started after the
+      // first read must not have its photographs set aside under it.
+      await tx.$queryRaw`SELECT id FROM product_studio_projects WHERE id = ${args.projectId} FOR UPDATE`;
+      const fresh = await loadStartAgainState(args.projectId, tx);
+      if (!fresh) throw new ProductStudioInputError("Project not found.");
+      const stillBlocked = startAgainBlockedBecause(fresh);
+      if (stillBlocked) throw new ProductStudioInputError(stillBlocked);
+      const before = await tx.productStudioProject.findUniqueOrThrow({
+        where: { id: args.projectId },
+        select: {
+          status: true,
+          mainImageAssetId: true,
+          descriptionUploadApprovedAt: true,
+          assets: {
+            where: { kind: { in: ["source", "generated"] } },
+            select: {
+              id: true,
+              kind: true,
+              compositionSlot: true,
+              revision: true,
+              status: true,
+              contentHash: true,
+              origin: true,
+              keepForListing: true,
+              publishedAt: true,
+              bigCommerceImageId: true,
+            },
           },
         },
-      },
-    });
-    // A store photo kept for the product stays kept (as on "Replace all").
-    const keptIds = before.assets
-      .filter((a) => a.kind === "source" && a.origin === "store" && a.keepForListing)
-      .map((a) => a.id);
-    const setAside = before.assets.filter((a) => !keptIds.includes(a.id));
-    if (keptIds.length > 0) {
-      await tx.productStudioAsset.updateMany({
-        where: { id: { in: keptIds } },
-        data: { kind: "kept" },
       });
-    }
-    if (setAside.length > 0) {
-      await tx.productStudioAsset.updateMany({
-        where: { id: { in: setAside.map((a) => a.id) } },
-        data: { kind: "superseded" },
+      // A store photo kept for the product stays kept (as on "Replace all").
+      const keptIds = before.assets
+        .filter((a) => a.kind === "source" && a.origin === "store" && a.keepForListing)
+        .map((a) => a.id);
+      const setAside = before.assets.filter((a) => !keptIds.includes(a.id));
+      if (keptIds.length > 0) {
+        await tx.productStudioAsset.updateMany({
+          where: { id: { in: keptIds } },
+          data: { kind: "kept" },
+        });
+      }
+      if (setAside.length > 0) {
+        await tx.productStudioAsset.updateMany({
+          where: { id: { in: setAside.map((a) => a.id) } },
+          data: { kind: "superseded" },
+        });
+      }
+      await tx.productStudioComposition.deleteMany({ where: { projectId: args.projectId } });
+      await tx.productStudioProject.update({
+        where: { id: args.projectId },
+        data: {
+          status: "draft",
+          errorMessage: null,
+          startedAgainAt: new Date(),
+          mainImageAssetId: null,
+          descriptionUploadApprovedAt: null,
+          descriptionUploadApprovedById: null,
+        },
       });
-    }
-    await tx.productStudioComposition.deleteMany({ where: { projectId: args.projectId } });
-    await tx.productStudioProject.update({
-      where: { id: args.projectId },
-      data: {
-        status: "draft",
-        errorMessage: null,
-        startedAgainAt: new Date(),
-        mainImageAssetId: null,
-        descriptionUploadApprovedAt: null,
-        descriptionUploadApprovedById: null,
-      },
-    });
-    if (prepared.length > 0) {
-      await tx.productStudioAsset.createMany({
-        data: prepared.map((asset) => ({
-          ...asset,
-          projectId: args.projectId,
-          kind: "source" as const,
-          status: "uploaded" as const,
-        })),
-      });
-    }
-    return { before, keptIds, setAside };
-  });
+      if (prepared.length > 0) {
+        await tx.productStudioAsset.createMany({
+          data: prepared.map((asset) => ({
+            ...asset,
+            projectId: args.projectId,
+            kind: "source" as const,
+            status: "uploaded" as const,
+          })),
+        });
+      }
+      return { before, keptIds, setAside };
+      // Up to four photographs of 8 MiB on a small database (store-photos.ts
+      // allows the same).
+    },
+    { timeout: 20_000 },
+  );
 
   await writeAudit({
     actorUserId: args.actorUserId,

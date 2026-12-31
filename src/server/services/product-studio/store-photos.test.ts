@@ -34,15 +34,24 @@ const img = (id: number, host = "cdn11.bigcommerce.com", thumb = false) => ({
 });
 
 vi.mock("@/server/db/client", () => {
-  const projectRow = async () => ({
-    id: db.project.id,
-    productId: db.project.productId,
-    status: db.project.status,
-    title: "Oral swabsticks",
-    shortDescription: "Box of 250 oral swabsticks",
-    _count: { compositions: db.project.compositions },
-    assets: db.assets,
-  });
+  // Applies an asset filter on kind when the query has one (2026-12-31).
+  type Args = {
+    select?: { assets?: { where?: { kind?: { not?: string; in?: string[] } } } };
+  };
+  const projectRow = async (args?: Args) => {
+    const kind = args?.select?.assets?.where?.kind;
+    return {
+      id: db.project.id,
+      productId: db.project.productId,
+      status: db.project.status,
+      title: "Oral swabsticks",
+      shortDescription: "Box of 250 oral swabsticks",
+      _count: { compositions: db.project.compositions },
+      assets: db.assets.filter(
+        (a) => (!kind?.not || a.kind !== kind.not) && (!kind?.in || kind.in.includes(a.kind)),
+      ),
+    };
+  };
   const prisma = {
     productStudioProject: { findUnique: projectRow, findUniqueOrThrow: projectRow },
     product: {
@@ -138,6 +147,30 @@ describe("the photos offered", () => {
       ["LifeSupply.ca", [1, 2]],
       ["WellmartMedical.com", [7]],
     ]);
+  });
+
+  it("a store photo set aside when the project was started again is offered again", async () => {
+    db.assets = [
+      {
+        id: "old",
+        kind: "superseded",
+        origin: "store",
+        storeProductId: "ls",
+        storeImageId: 1,
+        keepForListing: false,
+      },
+    ];
+    const listings = await listStorePhotos("p");
+    const photo = listings[0]!.photos.find((p) => p.imageId === 1)!;
+    expect(photo.assetId).toBeNull();
+    // And it is fetched again as a new row, not skipped as already present.
+    const result = await importStorePhotos({
+      projectId: "p",
+      actorUserId: "u",
+      picks: [{ productId: "ls", imageId: 1, asSource: true, keep: false }],
+    });
+    expect(result.added).toBe(1);
+    expect(db.fetched).toHaveLength(1);
   });
 
   it("form values merge the two ticks and ignore anything malformed", () => {
