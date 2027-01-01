@@ -1,8 +1,11 @@
 /**
  * The Marketing Intelligence period filter (MI-01b). Pure.
  *
- * Days are inclusive, written YYYY-MM-DD. "Today" is the caller's UTC day;
- * a period that includes today is incomplete, and the page says so.
+ * Days are inclusive, written YYYY-MM-DD, and end yesterday (UTC): today is
+ * never complete, in the store's orders or in a platform's export, so a
+ * preset never includes it. A custom period may include today and is then
+ * marked incomplete. A period is at most 366 days, so no request reads a
+ * store's whole history.
  */
 export const PERIOD_PRESETS = {
   "7d": "Last 7 days",
@@ -16,9 +19,17 @@ export const PERIOD_PRESETS = {
 } as const;
 export type PeriodPreset = keyof typeof PERIOD_PRESETS;
 
+export const MAX_PERIOD_DAYS = 366;
+const DAY_MS = 86_400_000;
+
 const iso = (d: Date) => d.toISOString().slice(0, 10);
-const isIso = (s: string | undefined): s is string =>
-  !!s && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + "T00:00:00Z"));
+
+/** A real calendar day written YYYY-MM-DD (2026-02-31 is not one). */
+export function isIsoDay(s: string | undefined): s is string {
+  if (!s || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const t = Date.parse(s + "T00:00:00Z");
+  return !Number.isNaN(t) && iso(new Date(t)) === s;
+}
 
 export type Period = { preset: PeriodPreset; from: string; to: string; incomplete: boolean };
 
@@ -27,21 +38,24 @@ export function resolvePeriod(
   now: Date,
 ): Period {
   const today = iso(now);
-  const daysAgo = (n: number) => iso(new Date(now.getTime() - n * 86_400_000));
-  const preset = (
-    params.period && params.period in PERIOD_PRESETS ? params.period : "30d"
-  ) as PeriodPreset;
+  const yesterday = iso(new Date(now.getTime() - DAY_MS));
+  const daysBefore = (end: string, n: number) =>
+    iso(new Date(Date.parse(end + "T00:00:00Z") - n * DAY_MS));
+  const preset: PeriodPreset =
+    params.period && Object.hasOwn(PERIOD_PRESETS, params.period)
+      ? (params.period as PeriodPreset)
+      : "30d";
   let from: string;
-  let to = today;
+  let to = yesterday;
   switch (preset) {
     case "7d":
-      from = daysAgo(6);
+      from = daysBefore(yesterday, 6);
       break;
     case "90d":
-      from = daysAgo(89);
+      from = daysBefore(yesterday, 89);
       break;
     case "mtd":
-      from = today.slice(0, 8) + "01";
+      from = yesterday.slice(0, 8) + "01";
       break;
     case "prior-month": {
       const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
@@ -51,21 +65,24 @@ export function resolvePeriod(
       break;
     }
     case "ytd":
-      from = today.slice(0, 4) + "-01-01";
+      from = yesterday.slice(0, 4) + "-01-01";
       break;
     case "12m":
-      from = daysAgo(364);
+      from = daysBefore(yesterday, 364);
       break;
-    case "custom":
-      if (isIso(params.from) && isIso(params.to) && params.from <= params.to) {
-        from = params.from;
-        to = params.to > today ? today : params.to;
-        if (from > to) from = to;
-        break;
+    case "custom": {
+      if (!isIsoDay(params.from) || !isIsoDay(params.to) || params.from > params.to) {
+        return resolvePeriod({ period: "30d" }, now);
       }
-      return resolvePeriod({ period: "30d" }, now);
+      to = params.to > today ? today : params.to;
+      from = params.from > to ? to : params.from;
+      // No more than MAX_PERIOD_DAYS, counted back from the end.
+      const earliest = daysBefore(to, MAX_PERIOD_DAYS - 1);
+      if (from < earliest) from = earliest;
+      return { preset, from, to, incomplete: to >= today };
+    }
     default:
-      from = daysAgo(29);
+      from = daysBefore(yesterday, 29);
   }
-  return { preset, from, to, incomplete: to >= today };
+  return { preset, from, to, incomplete: false };
 }

@@ -21,6 +21,7 @@ import { prisma } from "@/server/db/client";
 import {
   accountKey,
   parseAdReport,
+  reportPresence,
   reportSums,
   totalsCheck,
   type AdReportRow,
@@ -49,6 +50,8 @@ export type ImportPreview = {
   dateTo: string;
   currency: string;
   sums: ReturnType<typeof reportSums>;
+  /** Which of those sums the file carried at all; the others are "not in the file". */
+  present: ReturnType<typeof reportPresence>;
   fileTotals: ReturnType<typeof totalsCheck>;
   campaigns: { total: number; new: number };
   /** "column" when the file names its account; "none" when it does not, which the preview says. */
@@ -287,6 +290,7 @@ export async function stageAdImport(input: {
     dateTo,
     currency: account.currency,
     sums: reportSums(parsed.rows),
+    present: reportPresence(parsed.rows),
     fileTotals: totalsCheck(parsed.rows, parsed.totalsRows),
     campaigns: { total: campaignMeta.length, new: campaignMeta.length - known.length },
     accountIdentity: parsed.hasAccountColumn ? "column" : "none",

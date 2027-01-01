@@ -27,6 +27,8 @@ export type CampaignFigures = {
   /** Days that carried impressions and clicks: fewer than `days` means those sums are partial. */
   daysWithImpressions: number;
   daysWithClicks: number;
+  /** Campaign-days with a reported conversions figure; fewer than `days` makes ROAS partial. */
+  daysWithConversions: number;
   /** The platform's reported conversions; null when the imports held none. */
   conversions: number | null;
   conversionValue: number | null;
@@ -117,6 +119,7 @@ export function summariseCampaigns(
       clicks: null,
       daysWithImpressions: 0,
       daysWithClicks: 0,
+      daysWithConversions: 0,
       conversions: null,
       conversionValue: null,
       days: 0,
@@ -140,6 +143,7 @@ export function summariseCampaigns(
     if (!figures) continue;
     figures.conversions = add(figures.conversions, n(fact.conversions));
     figures.conversionValue = add(figures.conversionValue, n(fact.conversionValue));
+    figures.daysWithConversions += 1;
   }
   const list = [...byCampaign.values()]
     .filter((c) => c.days > 0 || c.conversions != null)
@@ -167,6 +171,7 @@ export function totalsOf(campaigns: readonly CampaignFigures[]): AccountPerforma
     clicks: null,
     daysWithImpressions: 0,
     daysWithClicks: 0,
+    daysWithConversions: 0,
     conversions: null,
     conversionValue: null,
     days: 0,
@@ -178,6 +183,7 @@ export function totalsOf(campaigns: readonly CampaignFigures[]): AccountPerforma
       clicks: add(total.clicks, c.clicks),
       daysWithImpressions: total.daysWithImpressions + c.daysWithImpressions,
       daysWithClicks: total.daysWithClicks + c.daysWithClicks,
+      daysWithConversions: total.daysWithConversions + c.daysWithConversions,
       conversions: add(total.conversions, c.conversions),
       conversionValue: add(total.conversionValue, c.conversionValue),
       // Campaign-days, so the impression and click day counts compare with it.

@@ -19,11 +19,14 @@ import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission } from "@/server/permissions";
 import { storeDataHealth, type HealthState } from "@/server/services/marketing-intelligence/health";
 import {
+  campaignRatios,
   daysInPeriod,
   platformFigures,
   storeBlended,
   PLATFORM_LABEL,
+  STORE_RATIO_LABELS,
   type PlatformFigures,
+  type StoreSales,
 } from "@/server/services/marketing-intelligence/overview";
 import { PERIOD_PRESETS, resolvePeriod } from "@/server/services/marketing-intelligence/period";
 import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
@@ -124,7 +127,9 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       ? one(params.store)!
       : stores[0]?.id;
   const view: View =
-    (one(params.view) ?? "overview") in VIEWS ? (one(params.view) as View) : "overview";
+    one(params.view) && Object.hasOwn(VIEWS, one(params.view)!)
+      ? (one(params.view) as View)
+      : "overview";
   const period = resolvePeriod(
     { period: one(params.period), from: one(params.from), to: one(params.to) },
     now,
@@ -149,8 +154,10 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
   }
 
   const periodDays = daysInPeriod(period.from, period.to);
-  const [accounts, health, sales] = await Promise.all([
-    storeAdPerformance({ storeId, from: period.from, to: period.to }),
+  const [accounts, health, salesRead] = await Promise.all([
+    view === "health"
+      ? Promise.resolve([])
+      : storeAdPerformance({ storeId, from: period.from, to: period.to }),
     view === "health" || view === "overview" ? storeDataHealth(storeId, now) : Promise.resolve([]),
     view === "overview"
       ? getSalesOverview(
@@ -159,17 +166,24 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
             to: new Date(Date.parse(period.to + "T00:00:00Z") + 86_400_000),
           },
           { storeId },
-        ).catch(() => null)
+        ).then(
+          (overview) => ({ ok: true as const, overview }),
+          () => ({ ok: false as const }),
+        )
       : Promise.resolve(null),
   ]);
-  const ordersSynced = health.find((h) => h.key === "orders")?.state !== "not_connected";
+  const ordersSynced = health.some((h) => h.key === "orders" && h.state !== "not_connected");
+  const sales: StoreSales = !ordersSynced
+    ? { kind: "not_synced" }
+    : !salesRead || !salesRead.ok
+      ? { kind: "unreadable" }
+      : {
+          kind: "value",
+          amount: salesRead.overview.lineRevenue,
+          lineItemCoverage: salesRead.overview.lineItemCoverage,
+        };
   const platforms = accounts.map((account) => platformFigures(account, periodDays));
-  const blended = storeBlended({
-    platforms,
-    storeCurrency: STORE_CURRENCY,
-    storeSales: sales && ordersSynced ? sales.lineRevenue : null,
-    salesNote: "Gross product sales: line sales before tax and before order discounts",
-  });
+  const blended = storeBlended({ platforms, storeCurrency: STORE_CURRENCY, sales });
   const storeName = stores.find((s) => s.id === storeId)?.name ?? "Store";
 
   return (
@@ -331,15 +345,15 @@ function Overview({
             currency={STORE_CURRENCY}
           />
           <FigureTile
-            label={METRICS.tacos.label}
-            definition={METRICS.tacos.formula}
+            label={STORE_RATIO_LABELS.tacos.label}
+            definition={STORE_RATIO_LABELS.tacos.definition}
             figure={blended.tacos}
             unit="percent"
             currency={STORE_CURRENCY}
           />
           <FigureTile
-            label={METRICS.blended.label}
-            definition={METRICS.blended.formula}
+            label={STORE_RATIO_LABELS.mer.label}
+            definition={STORE_RATIO_LABELS.mer.definition}
             figure={blended.mer}
             unit="multiple"
             currency={STORE_CURRENCY}
@@ -439,6 +453,28 @@ function Overview({
             Product-level paid figures, Search Console and Merchant Center: later stages (docs/49,
             MI-03).
           </p>
+          <details className="pt-2">
+            <summary className="cursor-pointer text-foreground">Definitions</summary>
+            <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
+              {[
+                STORE_RATIO_LABELS.tacos,
+                STORE_RATIO_LABELS.mer,
+                { label: "ROAS (platform-reported)", definition: METRICS.roas.formula },
+                { label: "ACoS (platform-reported)", definition: METRICS.acos.formula },
+                { label: METRICS.ctr.label, definition: METRICS.ctr.formula },
+                { label: METRICS.cpc.label, definition: METRICS.cpc.formula },
+                {
+                  label: "Cost per reported conversion",
+                  definition: METRICS.cost_per_purchase.formula,
+                },
+              ].map((d) => (
+                <div key={d.label} className="contents">
+                  <dt className="font-medium text-foreground">{d.label}</dt>
+                  <dd>{d.definition}</dd>
+                </div>
+              ))}
+            </dl>
+          </details>
         </CardContent>
       </Card>
     </div>
@@ -498,18 +534,14 @@ function Campaigns({ accounts }: { accounts: Awaited<ReturnType<typeof storeAdPe
                   </THead>
                   <TBody>
                     {account.campaigns.map((c) => {
-                      const ctr =
-                        c.impressions && c.clicks != null
-                          ? `${((c.clicks / c.impressions) * 100).toFixed(2)}%`
-                          : "N/A";
-                      const cpc =
-                        c.spend != null && c.clicks
-                          ? formatCurrency(c.spend / c.clicks, account.currency)
-                          : "N/A";
-                      const roas =
-                        c.spend && c.conversionValue != null
-                          ? `${(c.conversionValue / c.spend).toFixed(2)}x`
-                          : "N/A";
+                      const ratios = campaignRatios(c);
+                      const shown = (
+                        v: number | "partial" | null,
+                        format: (n: number) => string,
+                      ) => (v === "partial" ? "Partial days" : v == null ? "N/A" : format(v));
+                      const ctr = shown(ratios.ctr, (n) => `${(n * 100).toFixed(2)}%`);
+                      const cpc = shown(ratios.cpc, (n) => formatCurrency(n, account.currency));
+                      const roas = shown(ratios.roas, (n) => `${n.toFixed(2)}x`);
                       const partialClicks = c.daysWithClicks < c.days;
                       return (
                         <TR key={c.adCampaignId}>

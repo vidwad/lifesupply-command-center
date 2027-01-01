@@ -4,6 +4,7 @@
  * preview, confirm it or discard it; reverse a confirmed import with a
  * reason. Nothing here calls a platform.
  */
+import { cookies } from "next/headers";
 import Link from "next/link";
 
 import { PageHeader } from "@/components/shell/PageHeader";
@@ -26,6 +27,7 @@ import {
   reverseAdImportAction,
   stageAdImportAction,
 } from "./actions";
+import { FLASH_COOKIE, readFlash } from "./flash";
 
 export const metadata = { title: "Import advertising data" };
 export const dynamic = "force-dynamic";
@@ -57,8 +59,9 @@ export default async function ImportAdDataPage({ searchParams }: Props) {
   const runId = one(params.run);
   const run = runId ? await getImportRun(runId) : null;
   const preview = (run?.preview ?? null) as ImportPreview | null;
-  const error = one(params.error);
-  const ok = one(params.ok);
+  // A sum over a column the file lacks is "not in the file", never zero.
+  const has = (key: keyof ImportPreview["present"]) => preview?.present?.[key] ?? false;
+  const { error, ok } = readFlash((await cookies()).get(FLASH_COOKIE)?.value);
 
   return (
     <div className="space-y-4">
@@ -120,16 +123,22 @@ export default async function ImportAdDataPage({ searchParams }: Props) {
               </dd>
               <dt className="text-muted-foreground">Spend</dt>
               <dd className="tabular-nums">
-                {formatCurrency(preview.sums.spend, preview.currency)} {preview.currency}
+                {has("spend")
+                  ? `${formatCurrency(preview.sums.spend, preview.currency)} ${preview.currency}`
+                  : "Not in the file"}
               </dd>
               <dt className="text-muted-foreground">Impressions / clicks</dt>
               <dd className="tabular-nums">
-                {preview.sums.impressions.toLocaleString()} / {preview.sums.clicks.toLocaleString()}
+                {has("impressions") ? preview.sums.impressions.toLocaleString() : "Not in the file"}{" "}
+                / {has("clicks") ? preview.sums.clicks.toLocaleString() : "Not in the file"}
               </dd>
               <dt className="text-muted-foreground">Reported conversions / value</dt>
               <dd className="tabular-nums">
-                {preview.sums.conversions.toLocaleString()} /{" "}
-                {formatCurrency(preview.sums.conversionValue, preview.currency)}
+                {has("conversions") ? preview.sums.conversions.toLocaleString() : "Not in the file"}{" "}
+                /{" "}
+                {has("conversionValue")
+                  ? formatCurrency(preview.sums.conversionValue, preview.currency)
+                  : "Not in the file"}
               </dd>
               <dt className="text-muted-foreground">The file&apos;s own totals</dt>
               <dd>
@@ -297,6 +306,7 @@ export default async function ImportAdDataPage({ searchParams }: Props) {
                             required
                             minLength={5}
                             placeholder="Why reverse it"
+                            aria-label={`Reason for reversing ${r.fileName}`}
                             className="rounded border px-1.5 py-0.5"
                           />
                           <button type="submit" className="rounded border px-2 py-0.5">

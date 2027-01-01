@@ -213,6 +213,27 @@ Analytics and linked from the Marketing page; `marketing.view`.
   server by every action): record an account, upload, preview, confirm or discard, reverse with a
   reason; import history per account.
 
+Independent review (approve with fixes), fixed with tests:
+
+- **Same days on both sides.** TACoS and gross sales per ad dollar are shown only when every account
+  in the store's currency holds spend for every day of the period, and order lines are held for at
+  least 99% of the period's orders; otherwise they are unavailable and say why. Presets end
+  yesterday, since today is never complete in orders or exports.
+- **The sales basis is named:** "TACoS (gross sales)" and "Gross sales per ad dollar (MER)", over
+  order-line sales before tax and order discounts, not net sales.
+- **Ratios over matching days only:** CPC and CTR are unavailable when clicks or impressions cover
+  fewer campaign-days than spend; ROAS, ACoS and cost per conversion when conversions do. The
+  campaigns table follows the same rule (`campaignRatios`).
+- **The import preview** says "Not in the file" for a figure the file lacks, never zero.
+- **Bounded reads:** a custom period is at most 366 days; the Data Health view reads no ad figures.
+- Built-in object names and impossible dates are refused in the filters; a failed sales read says
+  so rather than "not connected"; outcome messages travel in a short-lived cookie, not the address;
+  the upload's size is checked before it is read; the reversal reason is labelled; definitions
+  are listed on the page as well as in tooltips.
+- Owner decisions raised by the review: whether TACoS and MER should use net sales once order
+  discounts are allocated (D-1), and whether a partially covered figure should be shown as partial
+  or withheld (today: withheld for store-wide ratios, shown with its coverage for totals).
+
 Not opened in a browser: the local database cannot take this migration (an unrelated earlier
 local migration is marked failed), and the page needs its tables. The figures are covered by the
 unit tests; the page by the type check, the build and review. Brand and tier labels for campaigns,

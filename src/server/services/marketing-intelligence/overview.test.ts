@@ -8,8 +8,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { dailyState } from "./health";
-import { daysInPeriod, platformFigures, storeBlended } from "./overview";
-import { resolvePeriod } from "./period";
+import { readFlash } from "../../../app/(dashboard)/marketing/intelligence/import/flash";
+
+import { reportPresence } from "./ad-report";
+import { campaignRatios, daysInPeriod, platformFigures, storeBlended } from "./overview";
+import { isIsoDay, resolvePeriod } from "./period";
 import type { AccountPerformance } from "./reads";
 
 const account = (over: Partial<AccountPerformance> = {}): AccountPerformance => ({
@@ -25,6 +28,7 @@ const account = (over: Partial<AccountPerformance> = {}): AccountPerformance => 
     clicks: 250,
     daysWithImpressions: 30,
     daysWithClicks: 30,
+    daysWithConversions: 30,
     conversions: 10,
     conversionValue: 1000,
     days: 30,
@@ -85,60 +89,167 @@ describe("platform figures", () => {
 });
 
 describe("store-wide efficiency", () => {
-  const base = { storeCurrency: "CAD", salesNote: "Gross product sales" };
+  const sales = { kind: "value" as const, amount: 2000, lineItemCoverage: 1 };
   it("TACoS and MER from same-currency spend, estimates that name the day boundary", () => {
     const p = platformFigures(account(), 30);
-    const b = storeBlended({ ...base, platforms: [p], storeSales: 2000 });
+    const b = storeBlended({ storeCurrency: "CAD", platforms: [p], sales });
     expect(value(b.tacos)).toBe(0.1);
     expect(value(b.mer)).toBe(10);
     expect(b.tacos).toMatchObject({
       basis: "estimate",
-      notes: expect.arrayContaining([expect.stringMatching(/time zone/)]),
+      notes: expect.arrayContaining([
+        expect.stringMatching(/time zone/),
+        expect.stringMatching(/Gross product sales/),
+      ]),
     });
+  });
+
+  it("spend for only part of the period is never divided by the whole period's sales", () => {
+    const p = platformFigures(account({ daysHeld: 15 }), 30);
+    const b = storeBlended({ storeCurrency: "CAD", platforms: [p], sales });
+    expect(b.tacos).toMatchObject({ kind: "unavailable", reason: "missing" });
+    expect(b.mer).toMatchObject({ kind: "unavailable" });
+    expect(b.spend).toMatchObject({ kind: "value", coverage: 0.5 });
+  });
+
+  it("sales with order lines missing for the period's orders are not divided by", () => {
+    const p = platformFigures(account(), 30);
+    const b = storeBlended({
+      storeCurrency: "CAD",
+      platforms: [p],
+      sales: { ...sales, lineItemCoverage: 0.8 },
+    });
+    expect(b.tacos).toMatchObject({ kind: "unavailable", note: expect.stringMatching(/80%/) });
   });
 
   it("a USD account is named, never converted or added", () => {
     const cad = platformFigures(account(), 30);
     const usd = platformFigures(account({ adAccountId: "a2", currency: "USD" }), 30);
-    const b = storeBlended({ ...base, platforms: [cad, usd], storeSales: 2000 });
+    const b = storeBlended({ storeCurrency: "CAD", platforms: [cad, usd], sales });
     expect(value(b.spend)).toBe(200);
     expect(b.excludedCurrencies).toEqual(["USD"]);
   });
 
-  it("no account is not connected; no order sync leaves TACoS not connected", () => {
-    expect(storeBlended({ ...base, platforms: [], storeSales: 2000 }).tacos).toMatchObject({
+  it("no account is not connected; no order sync is not connected; a failed read is unknown", () => {
+    expect(storeBlended({ storeCurrency: "CAD", platforms: [], sales }).tacos).toMatchObject({
       reason: "not_connected",
     });
     const p = platformFigures(account(), 30);
-    expect(storeBlended({ ...base, platforms: [p], storeSales: null }).tacos).toMatchObject({
+    expect(
+      storeBlended({ storeCurrency: "CAD", platforms: [p], sales: { kind: "not_synced" } }).tacos,
+    ).toMatchObject({
       reason: "not_connected",
+    });
+    expect(
+      storeBlended({ storeCurrency: "CAD", platforms: [p], sales: { kind: "unreadable" } }).tacos,
+    ).toMatchObject({
+      reason: "missing",
+      note: expect.stringMatching(/could not be read/),
+    });
+  });
+});
+
+describe("ratios over the same days only", () => {
+  it("clicks on fewer campaign-days than spend leave CPC and CTR unavailable", () => {
+    const p = platformFigures(account({ totals: { ...account().totals, daysWithClicks: 15 } }), 30);
+    expect(p.cpc).toMatchObject({
+      kind: "unavailable",
+      note: expect.stringMatching(/Clicks held for 15 of 30/),
+    });
+    expect(p.ctr).toMatchObject({ kind: "unavailable" });
+    expect(p.clicks).toMatchObject({ kind: "value", coverage: 0.5 });
+  });
+
+  it("conversions on fewer campaign-days than spend leave ROAS, ACoS and cost per conversion unavailable", () => {
+    const p = platformFigures(
+      account({ totals: { ...account().totals, daysWithConversions: 10 } }),
+      30,
+    );
+    for (const f of [p.roas, p.acos, p.costPerConversion]) {
+      expect(f).toMatchObject({
+        kind: "unavailable",
+        note: expect.stringMatching(/Conversions held for 10 of 30/),
+      });
+    }
+  });
+
+  it("the campaigns table takes the same rule", () => {
+    const c = {
+      adCampaignId: "c",
+      externalId: "1",
+      name: "A",
+      campaignType: null,
+      status: null,
+      brandClass: "unknown",
+      spend: 100,
+      impressions: 1000,
+      clicks: 50,
+      daysWithImpressions: 10,
+      daysWithClicks: 10,
+      daysWithConversions: 10,
+      conversions: 5,
+      conversionValue: 400,
+      days: 10,
+    };
+    expect(campaignRatios(c)).toEqual({ ctr: 0.05, cpc: 2, roas: 4 });
+    expect(campaignRatios({ ...c, daysWithClicks: 5 })).toMatchObject({
+      ctr: "partial",
+      cpc: "partial",
+      roas: 4,
+    });
+    expect(campaignRatios({ ...c, daysWithConversions: 3 }).roas).toBe("partial");
+    expect(campaignRatios({ ...c, spend: null, clicks: 0 })).toMatchObject({
+      cpc: null,
+      roas: null,
     });
   });
 });
 
 describe("periods and Data Health", () => {
   const now = new Date("2027-01-15T12:00:00Z");
-  it("resolves presets with inclusive days and marks a period that includes today", () => {
+  it("presets end yesterday, inclusive; a custom period may include today and is marked", () => {
     expect(resolvePeriod({ period: "7d" }, now)).toEqual({
       preset: "7d",
-      from: "2027-01-09",
-      to: "2027-01-15",
-      incomplete: true,
+      from: "2027-01-08",
+      to: "2027-01-14",
+      incomplete: false,
     });
     expect(resolvePeriod({ period: "prior-month" }, now)).toMatchObject({
       from: "2026-12-01",
       to: "2026-12-31",
-      incomplete: false,
     });
-    expect(resolvePeriod({ period: "mtd" }, now)).toMatchObject({ from: "2027-01-01" });
+    expect(resolvePeriod({ period: "mtd" }, now)).toMatchObject({
+      from: "2027-01-01",
+      to: "2027-01-14",
+    });
+    expect(
+      resolvePeriod({ period: "custom", from: "2027-01-10", to: "2027-01-15" }, now),
+    ).toMatchObject({ incomplete: true });
     expect(
       resolvePeriod({ period: "custom", from: "2026-11-01", to: "2026-11-30" }, now),
     ).toMatchObject({ from: "2026-11-01", to: "2026-11-30" });
-    expect(resolvePeriod({ period: "custom", from: "bad", to: "2026-11-30" }, now).preset).toBe(
-      "30d",
-    );
-    expect(resolvePeriod({ period: "nonsense" }, now).preset).toBe("30d");
     expect(daysInPeriod("2026-11-01", "2026-11-30")).toBe(30);
+  });
+
+  it("on the first of the month, month to date is the previous day, not an empty or reversed span", () => {
+    const first = new Date("2027-01-01T12:00:00Z");
+    const p = resolvePeriod({ period: "mtd" }, first);
+    expect(p.from <= p.to).toBe(true);
+    expect(
+      resolvePeriod({ period: "ytd" }, first).from <= resolvePeriod({ period: "ytd" }, first).to,
+    ).toBe(true);
+  });
+
+  it("caps a custom period at 366 days and refuses impossible dates and built-in names", () => {
+    const wide = resolvePeriod({ period: "custom", from: "0001-01-01", to: "2026-12-31" }, now);
+    expect(daysInPeriod(wide.from, wide.to)).toBe(366);
+    expect(isIsoDay("2026-02-31")).toBe(false);
+    expect(isIsoDay("2026-02-28")).toBe(true);
+    expect(
+      resolvePeriod({ period: "custom", from: "2026-02-31", to: "2026-03-05" }, now).preset,
+    ).toBe("30d");
+    expect(resolvePeriod({ period: "toString" }, now).preset).toBe("30d");
+    expect(resolvePeriod({ period: "constructor" }, now).preset).toBe("30d");
   });
 
   it("a daily source is stale once its latest day is old, and no data is not current", () => {
@@ -173,5 +284,46 @@ describe("the screen's permissions", () => {
       expect(body.slice(0, 200), name).toContain("await requireImporter()");
     }
     expect(actions).toContain("PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS");
+  });
+});
+
+describe("the import page", () => {
+  it("a column the file lacks is not in the file, not a zero", () => {
+    const row = {
+      line: 2,
+      date: "2026-11-01",
+      campaignId: "1",
+      campaignName: "A",
+      campaignType: null,
+      campaignStatus: null,
+      accountId: null,
+      currency: null,
+    };
+    expect(
+      reportPresence([
+        {
+          ...row,
+          spend: null,
+          impressions: null,
+          clicks: null,
+          conversionAction: "Purchase",
+          conversions: 1,
+          conversionValue: 10,
+        },
+      ]),
+    ).toEqual({
+      spend: false,
+      impressions: false,
+      clicks: false,
+      conversions: true,
+      conversionValue: true,
+    });
+  });
+
+  it("messages come from a cookie the server set, read safely", () => {
+    expect(readFlash(JSON.stringify({ ok: "Done" }))).toEqual({ ok: "Done", error: undefined });
+    expect(readFlash("not json")).toEqual({});
+    expect(readFlash(undefined)).toEqual({});
+    expect(readFlash(JSON.stringify({ error: 5 }))).toEqual({ ok: undefined, error: undefined });
   });
 });
