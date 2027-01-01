@@ -7,12 +7,16 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/server/db/client", () => ({ prisma: {} }));
+const fxRate = vi.hoisted(() => ({
+  mode: "rate" as "rate" | "none" | "fail",
+}));
 vi.mock("@/server/services/fx/rate-read", () => ({
-  getLatestUsdCadRate: async () => ({
-    rate: 1.4434,
-    rateDate: "2026-12-31",
-    source: "Bank of Canada",
-  }),
+  getLatestUsdCadRate: async () => {
+    if (fxRate.mode === "fail") throw new Error("database unavailable");
+    return fxRate.mode === "none"
+      ? null
+      : { rate: 1.4434, rateDate: "2026-12-31", source: "Bank of Canada" };
+  },
 }));
 vi.mock("@/server/services/ai", () => ({ filterDashboardForAi: () => ({}) }));
 vi.mock("@/server/services/dashboard", () => ({ getDashboardData: async () => ({}) }));
@@ -448,6 +452,7 @@ describe("order_detail and pricing.view (2026-12-29)", () => {
 });
 
 describe("competitor prices in US dollars (2026-12-31)", () => {
+  const ctx = { userId: "u", permissions: [] as string[], now: new Date() };
   it("carry their CAD equivalent and the rate, and CAD prices are left as they are", async () => {
     const observation = (currency: string, price: number) => ({
       competitorUrl: "https://example.com/p",
@@ -464,10 +469,7 @@ describe("competitor prices in US dollars (2026-12-31)", () => {
       findMany: async () => [observation("USD", 100), observation("CAD", 140)],
     };
     const tool = ASSISTANT_TOOLS.find((t) => t.name === "competitor_prices")!;
-    const result = (await tool.run(
-      { productId: "p1" },
-      { userId: "u", permissions: [], now: new Date() },
-    )) as {
+    const result = (await tool.run({ productId: "p1" }, ctx)) as {
       storeCurrency: string;
       conversion: string;
       observations: Array<{ currency: string; inCad?: { effective: number; sale: null } }>;
@@ -481,5 +483,23 @@ describe("competitor prices in US dollars (2026-12-31)", () => {
     });
     expect(result.observations[1]!.inCad).toBeUndefined();
     expect(tool.description).toMatch(/inCad/);
+
+    fxRate.mode = "none";
+    const none = (await tool.run({ productId: "p1" }, ctx)) as typeof result;
+    expect(none.conversion).toMatch(/not converted: no USD\/CAD rate is on record/);
+    expect(none.observations[0]!.inCad).toBeUndefined();
+
+    fxRate.mode = "fail";
+    const failed = (await tool.run({ productId: "p1" }, ctx)) as typeof result;
+    expect(failed.conversion).toMatch(/could not be read just now/);
+    expect(failed.observations[0]!.inCad).toBeUndefined();
+    fxRate.mode = "rate";
+  });
+
+  it("is refused without pricing.view", async () => {
+    expect(await runAssistantTool("competitor_prices", { productId: "p1" }, ctx)).toEqual({
+      ok: false,
+      error: 'The person asking may not use "competitor_prices".',
+    });
   });
 });

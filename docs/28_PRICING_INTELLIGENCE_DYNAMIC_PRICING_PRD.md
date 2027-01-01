@@ -1496,7 +1496,11 @@ recorded currency is treated as a Canadian run, so with no rate stored, or only 
 days old (the worker has stopped), a US observation is refused, never read as Canadian dollars.
 
 The recommendation page shows each US observation in Canadian dollars with the listed US price
-beneath it, and names the rate under the proposal: the rate the calculation would have used when the
-recommendation was made (the latest dated and stored by then, and no more than seven days old;
-`getUsdCadRateAsOf`). The assistant's `competitor_prices` tool returns a US observation with its
+beneath it, and names the rate under the proposal: the rate the recommendation's reason names, which
+is the one the calculation used. When the reason names none, no US price was used, and the rate then
+on record (the latest dated and stored by the recommendation's time, no more than seven days old;
+`getUsdCadRateAsOf`) only shows US prices in CAD for reference. A recommendation calculated before
+conversion began (`USD_CONVERSION_SINCE`) that has US evidence carries a warning that a US price may
+have been read as Canadian dollars and should be generated again before approval. A failed rate read
+is said to be one, not a missing rate. The wording is in `recommendation-currency.ts`. The assistant's `competitor_prices` tool returns a US observation with its
 Canadian equivalent (`inCad`) and the rate (`conversion`), and is told to quote the rate.

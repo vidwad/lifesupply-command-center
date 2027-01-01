@@ -909,13 +909,27 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
       });
       // US-dollar prices come with their CAD equivalent and the rate (2026-12-31).
       const usd = observations.filter((o) => (o.currency ?? "").trim().toUpperCase() === "USD");
-      const rate = usd.length > 0 ? await getLatestUsdCadRate().catch(() => null) : null;
+      let rateReadFailed = false;
+      const rate =
+        usd.length > 0
+          ? await getLatestUsdCadRate().catch(() => {
+              rateReadFailed = true;
+              return null;
+            })
+          : null;
       const inCad = (value: unknown): number | null =>
         value == null ? null : (toCad(Number(value), "USD", rate)?.cad ?? null);
       return {
         competitors,
         storeCurrency: STORE_CURRENCY,
-        conversion: usd.length === 0 ? null : rate ? conversionNote(rate) : NO_RATE_NOTE,
+        conversion:
+          usd.length === 0
+            ? null
+            : rate
+              ? conversionNote(rate)
+              : rateReadFailed
+                ? "The USD/CAD rate could not be read just now: US-dollar prices are not converted."
+                : NO_RATE_NOTE,
         observations: observations.map((o) => {
           const safe = toJsonSafe(o) as Record<string, unknown>;
           if (!rate || !usd.includes(o)) return safe;

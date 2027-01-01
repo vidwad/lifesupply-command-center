@@ -24,8 +24,12 @@ import {
   showsApproveControl,
   showsRejectControl,
 } from "@/server/services/pricing/approval";
-import { conversionNote, toCad } from "@/server/services/fx/convert";
 import { getUsdCadRateAsOf } from "@/server/services/fx/rate-read";
+import {
+  evidenceRate,
+  recommendationCurrencyNote,
+  type EvidenceRate,
+} from "@/server/services/pricing/recommendation-currency";
 import { getRecommendation, runCurrencyFrom } from "@/server/services/pricing/recommendations";
 import {
   canUserWriteBack,
@@ -57,22 +61,23 @@ const percent = (value: unknown): string =>
   value == null ? "—" : `${(Number(value) * 100).toFixed(1)}%`;
 const when = (value: Date | null): string => (value == null ? "—" : value.toISOString());
 
-/** An observed price; a US-dollar one in CAD with the listed price beneath. */
+/** An observed price in its currency; a US-dollar one in CAD with the listed price beneath. */
 function EvidencePrice({
   value,
-  usd,
+  currency,
   rate,
 }: {
   value: unknown;
-  usd: boolean;
-  rate: Parameters<typeof toCad>[2];
+  currency: string | null;
+  rate: EvidenceRate | null;
 }): React.JSX.Element {
-  if (value == null || !usd) return <>{money(value)}</>;
-  const converted = toCad(Number(value), "USD", rate);
-  if (!converted) return <>US{money(value)}</>;
+  const code = (currency ?? "").trim().toUpperCase();
+  if (value == null || code === "" || code === "CAD") return <>{money(value)}</>;
+  if (code !== "USD") return <>{`${code} ${money(value)}`}</>;
+  if (!rate) return <>US{money(value)}</>;
   return (
     <>
-      CA{money(converted.cad)}
+      CA{money(Math.round(Number(value) * rate.rate * 100) / 100)}
       <span className="block text-xs text-muted-foreground">US{money(value)}</span>
     </>
   );
@@ -114,8 +119,25 @@ export default async function RecommendationDetailPage({
   const isUsd = (currency: string | null): boolean =>
     (currency ?? "").trim().toUpperCase() === "USD";
   const hasUsd = item.observations.some((observation) => isUsd(observation.currency));
+  let rateReadFailed = false;
   const rateThen =
-    inCad && hasUsd ? await getUsdCadRateAsOf(recommendation.createdAt).catch(() => null) : null;
+    inCad && hasUsd && !recommendation.reason?.includes("Converted at 1 USD")
+      ? await getUsdCadRateAsOf(recommendation.createdAt).catch(() => {
+          rateReadFailed = true;
+          return null;
+        })
+      : null;
+  // The rate the reason names is the one used; the rate then on record is
+  // only for showing US prices in CAD for reference.
+  const shownRate = inCad ? evidenceRate(recommendation.reason, rateThen) : null;
+  const currencyNote = recommendationCurrencyNote({
+    runCurrency,
+    hasUsd,
+    reason: recommendation.reason,
+    rateThen,
+    rateReadFailed,
+    createdAt: recommendation.createdAt,
+  });
   const asItem = { status: item.status, blockedReason: item.blockedReason };
   const decisionArgs = { recommendation: asRule, item: asItem, user, now };
   const canApproveHere = showsApproveControl(decisionArgs);
@@ -191,14 +213,15 @@ export default async function RecommendationDetailPage({
             <Figure label="Margin after" value={percent(recommendation.marginAfter)} />
             <Figure label="Confidence" value={percent(item.confidence)} />
             <Figure label="Evidence expires" value={when(recommendation.expiresAt)} />
-            {inCad ? (
-              <p className="col-span-full text-xs text-muted-foreground">
-                Prices are in Canadian dollars.{" "}
-                {hasUsd
-                  ? rateThen
-                    ? `US-dollar competitor prices were converted. ${conversionNote(rateThen)}`
-                    : "No current USD/CAD rate was on record when this was calculated, so US-dollar prices were not converted and are shown as listed."
-                  : null}
+            {currencyNote ? (
+              <p
+                className={
+                  currencyNote.tone === "warning"
+                    ? "col-span-full rounded-md border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900"
+                    : "col-span-full text-xs text-muted-foreground"
+                }
+              >
+                {currencyNote.text}
               </p>
             ) : null}
           </CardContent>
@@ -423,8 +446,8 @@ export default async function RecommendationDetailPage({
                       <td className="py-2 pr-3 text-right">
                         <EvidencePrice
                           value={observation.observedEffectivePrice}
-                          usd={isUsd(observation.currency)}
-                          rate={inCad ? rateThen : null}
+                          currency={observation.currency}
+                          rate={shownRate}
                         />
                       </td>
                       <td className="py-2 pr-3">{observation.currency ?? "—"}</td>
