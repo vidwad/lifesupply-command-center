@@ -7,6 +7,13 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/server/db/client", () => ({ prisma: {} }));
+vi.mock("@/server/services/fx/rate-read", () => ({
+  getLatestUsdCadRate: async () => ({
+    rate: 1.4434,
+    rateDate: "2026-12-31",
+    source: "Bank of Canada",
+  }),
+}));
 vi.mock("@/server/services/ai", () => ({ filterDashboardForAi: () => ({}) }));
 vi.mock("@/server/services/dashboard", () => ({ getDashboardData: async () => ({}) }));
 vi.mock("@/server/services/exceptions", () => ({ listExceptions: async () => [] }));
@@ -84,6 +91,7 @@ vi.mock("@/server/integrations/bigcommerce/store-credentials", () => ({
 }));
 
 import { PERMISSIONS } from "@/lib/permissions";
+import { prisma } from "@/server/db/client";
 
 import { ASSISTANT_TOOLS, canQueryDatabase, runAssistantTool, toolsForPermissions } from "./tools";
 import { buildBcQuery, isAllowedBcPath } from "./bigcommerce-read";
@@ -436,5 +444,42 @@ describe("order_detail and pricing.view (2026-12-29)", () => {
     )) as { items: { unitCost: number }[]; costHidden?: string };
     expect(result.items[0]!.unitCost).toBe(40);
     expect(result.costHidden).toBeUndefined();
+  });
+});
+
+describe("competitor prices in US dollars (2026-12-31)", () => {
+  it("carry their CAD equivalent and the rate, and CAD prices are left as they are", async () => {
+    const observation = (currency: string, price: number) => ({
+      competitorUrl: "https://example.com/p",
+      observedRegularPrice: price,
+      observedSalePrice: null,
+      observedEffectivePrice: price,
+      currency,
+      availability: "in_stock",
+      checkedAt: new Date("2027-01-01T10:00:00Z"),
+      competitor: { name: "Seller" },
+      pricingRunItem: { floorPrice: 70, createdAt: new Date("2027-01-01T09:00:00Z") },
+    });
+    (prisma as unknown as Record<string, unknown>).competitorPriceObservation = {
+      findMany: async () => [observation("USD", 100), observation("CAD", 140)],
+    };
+    const tool = ASSISTANT_TOOLS.find((t) => t.name === "competitor_prices")!;
+    const result = (await tool.run(
+      { productId: "p1" },
+      { userId: "u", permissions: [], now: new Date() },
+    )) as {
+      storeCurrency: string;
+      conversion: string;
+      observations: Array<{ currency: string; inCad?: { effective: number; sale: null } }>;
+    };
+    expect(result.storeCurrency).toBe("CAD");
+    expect(result.conversion).toContain("1 USD = 1.4434 CAD (Bank of Canada");
+    expect(result.observations[0]!.inCad).toEqual({
+      regular: 144.34,
+      sale: null,
+      effective: 144.34,
+    });
+    expect(result.observations[1]!.inCad).toBeUndefined();
+    expect(tool.description).toMatch(/inCad/);
   });
 });

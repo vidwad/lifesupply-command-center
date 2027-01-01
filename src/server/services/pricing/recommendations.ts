@@ -17,7 +17,7 @@
  * anything.
  */
 import { freshRate } from "@/server/services/fx/convert";
-import { getLatestUsdCadRate } from "@/server/services/fx/rates";
+import { getLatestUsdCadRate } from "@/server/services/fx/rate-read";
 import { findGoverningRule } from "./rule-resolution";
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
@@ -397,7 +397,7 @@ export async function getRecommendation(id: string) {
       pricingRunItem: {
         include: {
           store: { select: { id: true, name: true } },
-          pricingRun: { select: { id: true, sourceType: true, status: true } },
+          pricingRun: { select: { id: true, sourceType: true, status: true, metadata: true } },
           // Source ids only. DP-6 needs them to resolve the BigCommerce target;
           // loading the whole product here would pull catalogue content into a
           // pricing page that has no use for it.

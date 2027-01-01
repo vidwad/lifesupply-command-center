@@ -24,7 +24,9 @@ import {
   showsApproveControl,
   showsRejectControl,
 } from "@/server/services/pricing/approval";
-import { getRecommendation } from "@/server/services/pricing/recommendations";
+import { conversionNote, toCad } from "@/server/services/fx/convert";
+import { getUsdCadRateAsOf } from "@/server/services/fx/rate-read";
+import { getRecommendation, runCurrencyFrom } from "@/server/services/pricing/recommendations";
 import {
   canUserWriteBack,
   canWriteBack,
@@ -55,6 +57,27 @@ const percent = (value: unknown): string =>
   value == null ? "—" : `${(Number(value) * 100).toFixed(1)}%`;
 const when = (value: Date | null): string => (value == null ? "—" : value.toISOString());
 
+/** An observed price; a US-dollar one in CAD with the listed price beneath. */
+function EvidencePrice({
+  value,
+  usd,
+  rate,
+}: {
+  value: unknown;
+  usd: boolean;
+  rate: Parameters<typeof toCad>[2];
+}): React.JSX.Element {
+  if (value == null || !usd) return <>{money(value)}</>;
+  const converted = toCad(Number(value), "USD", rate);
+  if (!converted) return <>US{money(value)}</>;
+  return (
+    <>
+      CA{money(converted.cad)}
+      <span className="block text-xs text-muted-foreground">US{money(value)}</span>
+    </>
+  );
+}
+
 function Figure({ label, value }: { label: string; value: string }): React.JSX.Element {
   return (
     <div>
@@ -83,6 +106,16 @@ export default async function RecommendationDetailPage({
     expiresAt: recommendation.expiresAt,
   };
   const expired = isExpired(asRule, now);
+
+  // US-dollar evidence in CAD (owner instruction, 2026-12-31), at the rate the
+  // calculation would have used when the recommendation was made.
+  const runCurrency = runCurrencyFrom(item.pricingRun.metadata);
+  const inCad = runCurrency == null || runCurrency === "CAD";
+  const isUsd = (currency: string | null): boolean =>
+    (currency ?? "").trim().toUpperCase() === "USD";
+  const hasUsd = item.observations.some((observation) => isUsd(observation.currency));
+  const rateThen =
+    inCad && hasUsd ? await getUsdCadRateAsOf(recommendation.createdAt).catch(() => null) : null;
   const asItem = { status: item.status, blockedReason: item.blockedReason };
   const decisionArgs = { recommendation: asRule, item: asItem, user, now };
   const canApproveHere = showsApproveControl(decisionArgs);
@@ -158,6 +191,16 @@ export default async function RecommendationDetailPage({
             <Figure label="Margin after" value={percent(recommendation.marginAfter)} />
             <Figure label="Confidence" value={percent(item.confidence)} />
             <Figure label="Evidence expires" value={when(recommendation.expiresAt)} />
+            {inCad ? (
+              <p className="col-span-full text-xs text-muted-foreground">
+                Prices are in Canadian dollars.{" "}
+                {hasUsd
+                  ? rateThen
+                    ? `US-dollar competitor prices were converted. ${conversionNote(rateThen)}`
+                    : "No current USD/CAD rate was on record when this was calculated, so US-dollar prices were not converted and are shown as listed."
+                  : null}
+              </p>
+            ) : null}
           </CardContent>
         </Card>
 
@@ -378,7 +421,11 @@ export default async function RecommendationDetailPage({
                         </Badge>
                       </td>
                       <td className="py-2 pr-3 text-right">
-                        {money(observation.observedEffectivePrice)}
+                        <EvidencePrice
+                          value={observation.observedEffectivePrice}
+                          usd={isUsd(observation.currency)}
+                          rate={inCad ? rateThen : null}
+                        />
                       </td>
                       <td className="py-2 pr-3">{observation.currency ?? "—"}</td>
                       <td className="py-2 pr-3 text-right">

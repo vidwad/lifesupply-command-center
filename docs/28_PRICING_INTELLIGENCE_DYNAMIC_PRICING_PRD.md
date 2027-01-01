@@ -1494,3 +1494,9 @@ is calculated for a Canadian store, at the latest Bank of Canada rate the Comman
 (docs/27 §2.9). The recommendation's reason names the US price and the rate used. A run with no
 recorded currency is treated as a Canadian run, so with no rate stored, or only one more than seven
 days old (the worker has stopped), a US observation is refused, never read as Canadian dollars.
+
+The recommendation page shows each US observation in Canadian dollars with the listed US price
+beneath it, and names the rate under the proposal: the rate the calculation would have used when the
+recommendation was made (the latest dated and stored by then, and no more than seven days old;
+`getUsdCadRateAsOf`). The assistant's `competitor_prices` tool returns a US observation with its
+Canadian equivalent (`inCad`) and the rate (`conversion`), and is told to quote the rate.

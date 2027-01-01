@@ -13,7 +13,7 @@
  * business data; the only write is that thumbnail cache.
  */
 import { conversionNote, toCad, type UsdCadRate } from "@/server/services/fx/convert";
-import { getLatestUsdCadRate } from "@/server/services/fx/rates";
+import { getLatestUsdCadRate } from "@/server/services/fx/rate-read";
 
 import { getProductStudioProject, summarizeProjectAssets } from "./index";
 import { stripListingLinks } from "./listing-copy";
