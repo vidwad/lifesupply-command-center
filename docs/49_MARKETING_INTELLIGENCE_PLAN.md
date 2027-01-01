@@ -36,7 +36,7 @@ Checked in the code and, read-only, in production.
 | Lifecycle cohorts, replenishment drafts, consent and suppression | Built, no-send canaries | `services/marketing/cohorts/`, `replenishment-drafts/` |
 | Tasks and approvals | Built (`Task` with polymorphic related entity, `Approval`) | `services/tasks`, `services/approvals` |
 | Financial budgets | Built for finance (`Budget`, `BudgetLine`); not marketing budgets | `services/finance/budgets.ts` |
-| CSV serializer | Built; since January 1, 2027 it also neutralises formula injection in every export: a text cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a leading apostrophe, numbers and numeric text excepted (the supplier-update export's own earlier guard is now redundant and harmless). XLSX exports write text as text | `services/exports/csv.ts` |
+| CSV writers | Since January 1, 2027 every CSV the application writes (the shared serializer, the BigCommerce customer export and the forecast footer) goes through `src/lib/csv-cell.ts`: a cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return is written with a leading apostrophe, numbers and numeric text excepted, and a cell holding a comma, semicolon, quote or line break is quoted. XLSX exports write text as text | `lib/csv-cell.ts`, `services/exports/csv.ts` |
 | Spreadsheet upload: parse, stored draft, review, approve | Built for supplier sheets (reusable pattern) | `services/pricing/supplier-price-update/` |
 | Exchange rates | Bank of Canada USD/CAD stored daily since 2026-12-31 (display conversion only; no finance-approved consolidation policy) | `services/fx/` |
 | Stores | LifeSupply.ca and WellmartMedical.com (BigCommerce, CAD); Balkowitsch Worldwide (Amazon US) exists with no orders or connection | `stores` |
@@ -61,7 +61,7 @@ spend pipeline.
 | §4.D customers | New and returning customers, cohorts by first order, repeat rates, observed lifetime revenue | MI-03 (reuses cohorts) |
 | §4.F budget and ROI | Editable budgets and targets, expenses, pacing | MI-01 tables, MI-04 screen |
 | §4.G actions | Worklist on the existing `Task` model, rules with thresholds and cooldown | MI-04 |
-| §11 exports | Filtered CSVs through `exports/csv.ts`, whose `escapeCell` guards text cells against formula injection (done January 1, 2027, with a test): campaign names from ad platforms are untrusted text | MI-04 |
+| §11 exports | Filtered CSVs through `exports/csv.ts`, whose cells are guarded against formula injection (done January 1, 2027, with tests): campaign names from ad platforms are untrusted text | MI-04 |
 | §12 Phase 5 | UAT with Vid, Deep and Tyler; finance approval of definitions and the baseline | MI-05 |
 
 ## 3. Stages

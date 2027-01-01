@@ -15,6 +15,7 @@
  *     "forecast" → financials.approve). Everything is gated by the
  *     forecasting.enabled FeatureFlag.
  */
+import { escapeCsvCell } from "@/lib/csv-cell";
 import type { Prisma } from "@prisma/client";
 
 import { writeAudit } from "@/server/audit";
@@ -379,7 +380,11 @@ export function scenarioToCsv(scenario: {
     `# Source periods: ${sourceRefs?.sourcePeriods?.map((p) => `${p.name}(${p.status})`).join(" ") ?? "unknown"}`,
     `# Data freshness: ${JSON.stringify(sourceRefs?.dataFreshness ?? {})}`,
     ...limitations.map((l) => `# Limitation: ${l}`),
-  ].join("\n");
+  ]
+    // Each note is one cell of its own row, guarded and quoted, so a comma or
+    // a line break in a scenario's name or limitation cannot start a new cell.
+    .map((line) => escapeCsvCell(line))
+    .join("\n");
 
   return `${table}\n${footer}\n`;
 }
