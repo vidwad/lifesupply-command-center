@@ -264,6 +264,11 @@ model Store {
   priceWritebackLogs     PriceWritebackLog[]
   productStudioPublishLogs ProductStudioPublishLog[]
   clinicAccounts         ClinicAccount[]
+  adAccounts             AdAccount[]
+  marketingImportRuns    MarketingImportRun[]
+  adItemMappings         AdItemMapping[]
+  marketingTargets       MarketingTarget[]
+  marketingExpenses      MarketingExpense[]
 
   @@unique([sourceSystem, externalStoreId])
   @@index([divisionId])
@@ -3655,3 +3660,257 @@ model ExchangeRate {
   @@map("exchange_rates")
 }
 
+// =============================================================================
+// Marketing Intelligence — docs/49 §4 (MI-01, owner's brief of 2026-12-31)
+// =============================================================================
+// Paid-media figures as the platforms report them, imported from their own
+// exports (later read by read-only connectors). Every fact belongs to the
+// import run that brought it; a later run for the same campaign and day
+// supersedes it without overwriting it, and a reversed run stops counting
+// without anything being deleted. Amounts are in the account's currency at
+// source precision; CAD and USD are never totalled together.
+
+/// An advertising account and the store it serves.
+model AdAccount {
+  id            String    @id @default(cuid())
+  storeId       String
+  /// google_ads or microsoft_ads.
+  platform      String
+  /// The platform's own account id (customer id), as the platform writes it.
+  externalId    String
+  name          String?
+  /// ISO code of the account's currency; every amount imported for it is in this currency.
+  currency      String
+  /// The account's reporting time zone; report dates are days in this zone.
+  timeZone      String?
+  createdById   String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  store      Store                @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  campaigns  AdCampaign[]
+  importRuns MarketingImportRun[]
+
+  @@unique([platform, externalId])
+  @@index([storeId])
+  @@map("ad_accounts")
+}
+
+/// A campaign as its platform names it, with business labels of our own.
+model AdCampaign {
+  id           String   @id @default(cuid())
+  adAccountId  String
+  externalId   String
+  name         String
+  campaignType String?
+  status       String?
+  /// brand, non_brand, mixed or unknown; unknown until a person labels it.
+  brandClass   String   @default("unknown")
+  /// Strategic product tier, when one is assigned (docs/49, MI-04).
+  tier         String?
+  firstSeenAt  DateTime @default(now())
+  lastSeenAt   DateTime @default(now())
+
+  adAccount   AdAccount           @relation(fields: [adAccountId], references: [id], onDelete: Restrict)
+  daily       AdCampaignDaily[]
+  conversions AdConversionDaily[]
+  items       AdItemDaily[]
+
+  @@unique([adAccountId, externalId])
+  @@map("ad_campaigns")
+}
+
+/// One import of a platform export: staged as pending with a preview, then
+/// confirmed by a person; only confirmed, unreversed runs count.
+model MarketingImportRun {
+  id             String    @id @default(cuid())
+  storeId        String
+  adAccountId    String
+  /// google_ads_campaign_csv, microsoft_ads_campaign_csv, ...
+  source         String
+  fileName       String
+  /// SHA-256 of the file's bytes: the same file is not imported twice.
+  checksum       String
+  /// campaign_daily or conversion_daily: which facts the file held.
+  grain          String
+  dateFrom       DateTime? @db.Date
+  dateTo         DateTime? @db.Date
+  currency       String
+  rowsRead       Int       @default(0)
+  rowsStored     Int       @default(0)
+  rowsRejected   Int       @default(0)
+  /// pending, confirmed, discarded or reversed.
+  status         String    @default("pending")
+  /// The preview as shown to the person who confirmed it (totals, checks, rejects sample).
+  preview        Json?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  confirmedById  String?
+  confirmedAt    DateTime?
+  reversedById   String?
+  reversedAt     DateTime?
+  reverseReason  String?
+
+  store      Store               @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  adAccount  AdAccount           @relation(fields: [adAccountId], references: [id], onDelete: Restrict)
+  daily      AdCampaignDaily[]
+  conversions AdConversionDaily[]
+  items      AdItemDaily[]
+
+  @@index([adAccountId, status, confirmedAt])
+  @@index([storeId, status])
+  @@index([checksum])
+  @@map("marketing_import_runs")
+}
+
+/// Spend, impressions and clicks for a campaign and day, as one run reported them.
+model AdCampaignDaily {
+  id           String   @id @default(cuid())
+  importRunId  String
+  adAccountId  String
+  adCampaignId String
+  /// The day in the account's time zone.
+  date         DateTime @db.Date
+  spend        Decimal  @db.Decimal(14, 4)
+  impressions  Int?
+  clicks       Int?
+
+  importRun  MarketingImportRun @relation(fields: [importRunId], references: [id], onDelete: Restrict)
+  adCampaign AdCampaign         @relation(fields: [adCampaignId], references: [id], onDelete: Restrict)
+
+  @@unique([importRunId, adCampaignId, date])
+  @@index([adCampaignId, date])
+  @@index([adAccountId, date])
+  @@map("ad_campaign_daily")
+}
+
+/// Conversions for a campaign, day and conversion action, under the
+/// platform's attribution; spend is never repeated here.
+model AdConversionDaily {
+  id               String   @id @default(cuid())
+  importRunId      String
+  adAccountId      String
+  adCampaignId     String
+  date             DateTime @db.Date
+  /// The action as the platform names it, or "reported_total" for a report's
+  /// Conversions column, which counts every action the account includes.
+  conversionAction String
+  /// The attribution model and window, when the export states them.
+  attribution      String?
+  conversions      Decimal? @db.Decimal(14, 4)
+  conversionValue  Decimal? @db.Decimal(14, 4)
+
+  importRun  MarketingImportRun @relation(fields: [importRunId], references: [id], onDelete: Restrict)
+  adCampaign AdCampaign         @relation(fields: [adCampaignId], references: [id], onDelete: Restrict)
+
+  @@unique([importRunId, adCampaignId, date, conversionAction])
+  @@index([adCampaignId, date])
+  @@index([adAccountId, date])
+  @@map("ad_conversion_daily")
+}
+
+/// Advertised item (offer) figures: a separate grain, never summed with
+/// campaign facts; the advertised item is not the purchased item.
+model AdItemDaily {
+  id              String   @id @default(cuid())
+  importRunId     String
+  adAccountId     String
+  adCampaignId    String
+  date            DateTime @db.Date
+  itemId          String
+  offerId         String?
+  spend           Decimal? @db.Decimal(14, 4)
+  impressions     Int?
+  clicks          Int?
+  conversions     Decimal? @db.Decimal(14, 4)
+  conversionValue Decimal? @db.Decimal(14, 4)
+
+  importRun  MarketingImportRun @relation(fields: [importRunId], references: [id], onDelete: Restrict)
+  adCampaign AdCampaign         @relation(fields: [adCampaignId], references: [id], onDelete: Restrict)
+
+  @@unique([importRunId, adCampaignId, date, itemId])
+  @@index([adAccountId, date])
+  @@index([itemId])
+  @@map("ad_item_daily")
+}
+
+/// Which product and variant a platform's item or offer id stands for.
+/// Ambiguous and unmapped ids are kept as such; names never settle a join.
+model AdItemMapping {
+  id            String    @id @default(cuid())
+  storeId       String
+  platform      String
+  itemId        String
+  productId     String?
+  variantId     String?
+  /// mapped, ambiguous or unmapped.
+  status        String    @default("unmapped")
+  /// How it was matched: sku, product_id, variant_id, manual.
+  method        String?
+  reviewedById  String?
+  reviewedAt    DateTime?
+  effectiveFrom DateTime  @default(now()) @db.Date
+  effectiveTo   DateTime? @db.Date
+  createdAt     DateTime  @default(now())
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Restrict)
+
+  @@unique([storeId, platform, itemId, effectiveFrom])
+  @@index([productId])
+  @@map("ad_item_mappings")
+}
+
+/// A management target or budget, effective-dated and versioned: a revision
+/// supersedes the previous row and keeps it.
+model MarketingTarget {
+  id           String    @id @default(cuid())
+  storeId      String
+  /// store, channel or campaign.
+  scope        String
+  /// The channel (google_ads) or campaign id the scope names; null for store.
+  scopeRef     String?
+  /// net_sales, media_budget, roas, acos, tacos, contribution, ...
+  metric       String
+  periodStart  DateTime  @db.Date
+  periodEnd    DateTime  @db.Date
+  value        Decimal   @db.Decimal(14, 4)
+  /// Currency of a money target; null for ratios.
+  currency     String?
+  version      Int       @default(1)
+  comment      String?
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  supersededAt DateTime?
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Restrict)
+
+  @@index([storeId, metric, periodStart])
+  @@map("marketing_targets")
+}
+
+/// Marketing expenses other than media (agency, creative, tools, other),
+/// kept apart from media spend; voided, never deleted.
+model MarketingExpense {
+  id               String    @id @default(cuid())
+  storeId          String
+  periodStart      DateTime  @db.Date
+  periodEnd        DateTime  @db.Date
+  /// agency, creative, tools or other.
+  category         String
+  amount           Decimal   @db.Decimal(14, 4)
+  currency         String
+  /// Whether the amount includes media spend (an agency invoice that passes media through).
+  includesMedia    Boolean   @default(false)
+  /// unallocated until an approved allocation says otherwise.
+  allocationStatus String    @default("unallocated")
+  note             String?
+  createdById      String?
+  createdAt        DateTime  @default(now())
+  voidedAt         DateTime?
+  voidedById       String?
+
+  store Store @relation(fields: [storeId], references: [id], onDelete: Restrict)
+
+  @@index([storeId, periodStart])
+  @@map("marketing_expenses")
+}

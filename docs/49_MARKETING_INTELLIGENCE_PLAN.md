@@ -144,3 +144,26 @@ granted to a named LifeSupply account or by OAuth consent once a connector exist
   cases (partial cost coverage, missing cost, zero denominators, confirmed zeros, refunds, a source
   not connected, mixed currencies) come out as explicit statuses, never inflated totals.
 - No migration, no screen change, no external call, no write to any store or platform.
+
+## 8. MI-01a: paid-media tables and the export import (coded December 31, 2026)
+
+**Held for D-8:** the pull request carries the additive migration
+`20270108120000_marketing_intelligence_foundation` (the nine tables of §4) and is not merged until the
+owner approves merging migrations for this program.
+
+| Piece | Where |
+|---|---|
+| Reading a Google Ads or Microsoft Advertising campaign export: header found under title lines, totals rows kept for the check, Microsoft's report block and footer skipped, dates read without guessing (ISO, slashed in a stated order, named months), "--" kept unknown, rejects with line and reason, the same campaign and day twice refuses the file, spend split by conversion action refused | `services/marketing-intelligence/ad-report.ts` |
+| Which figure counts: the latest confirmed run per campaign and day (and action); pending, discarded and reversed runs never count | `facts.ts` |
+| Accounts; stage (preview with dates, sums, the file's own totals check, rejects, campaigns new and known, what it supersedes); confirm (within a day, atomically); discard; reverse with a reason. The same file twice is refused; a file for another account or currency is refused | `import.ts` |
+| Campaign figures per account in the account's currency; conversions are the report's reported total, labelled with their basis; accounts in different currencies never totalled | `reads.ts` |
+
+A campaign report's Conversions column counts every action the account includes in it, so it is
+kept as `reported_total` and labelled so; purchase-only figures need a report split by conversion
+action (stored as its own grain, with no spend). The module calls no platform, store, model or
+background job, writes only its own tables and the audit log, and deletes nothing; a test reads the
+module for it. Tests use synthetic reports and an in-memory database only.
+
+Next, MI-01b: the Marketing Intelligence route (Overview, Channels and Campaigns, Data Health, the
+import page) on these reads, gated by `marketing.view`, imports also needing
+`admin.manage_integrations`.
