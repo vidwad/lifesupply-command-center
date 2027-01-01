@@ -74,7 +74,10 @@ const bump = (counts: SkipCounts, key: string, by = 1): void => {
 function safeHost(raw: string | null | undefined): string | null {
   if (!raw) return null;
   try {
-    return new URL(raw).hostname.toLowerCase().replace(/^www\./, "");
+    return new URL(raw).hostname
+      .toLowerCase()
+      .replace(/^www\./, "")
+      .replace(/\.$/, "");
   } catch {
     return null;
   }

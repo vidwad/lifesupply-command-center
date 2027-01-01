@@ -241,7 +241,8 @@ export function validatePricingRuleInput(input: PricingRuleInput): PricingRuleIn
 export function competitorHostKey(url: string): string | null {
   try {
     const host = new URL(url).hostname.toLowerCase();
-    return host.replace(/^www\./, "") || null;
+    // "example.com." reaches the same site as "example.com".
+    return host.replace(/^www\./, "").replace(/\.$/, "") || null;
   } catch {
     return null;
   }

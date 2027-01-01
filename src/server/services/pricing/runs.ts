@@ -43,9 +43,8 @@ export async function resolveMinCostMultiplier(storeId: string): Promise<number>
 }
 
 export async function resolveDailyBatchSize(storeId: string): Promise<number> {
-  const rule =
-    (await prisma.pricingRule.findFirst({ where: { enabled: true, storeId } })) ??
-    (await prisma.pricingRule.findFirst({ where: { enabled: true, storeId: null } }));
+  // The same governing rule as the multiplier (rule-resolution.ts).
+  const rule = await findGoverningRule(storeId);
   return rule?.dailyBatchSize ?? 300;
 }
 
