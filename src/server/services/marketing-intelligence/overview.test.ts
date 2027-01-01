@@ -89,8 +89,19 @@ describe("platform figures", () => {
   });
 });
 
+// The period under test ends 2026-11-30; the sync ran after it.
+const PERIOD_END = new Date("2026-12-01T00:00:00Z");
+const SYNCED = new Date("2026-12-01T06:00:00Z");
+
 describe("store-wide efficiency", () => {
-  const sales = { kind: "value" as const, amount: 2000, orderCount: 40, lineItemCoverage: 1 };
+  const sales = {
+    kind: "value" as const,
+    amount: 2000,
+    orderCount: 40,
+    lineItemCoverage: 1,
+    syncedAt: SYNCED,
+    periodEnd: PERIOD_END,
+  };
   it("TACoS and MER from same-currency spend, estimates that name the day boundary", () => {
     const p = platformFigures(account(), 30);
     const b = storeBlended({ storeCurrency: "CAD", platforms: [p], sales });
@@ -435,9 +446,57 @@ describe("re-check fixes (2026-12-31)", () => {
     const b = storeBlended({
       storeCurrency: "CAD",
       platforms: [p],
-      sales: { kind: "value", amount: 0, orderCount: 0, lineItemCoverage: 0 },
+      sales: {
+        kind: "value",
+        amount: 0,
+        orderCount: 0,
+        lineItemCoverage: 0,
+        syncedAt: SYNCED,
+        periodEnd: PERIOD_END,
+      },
     });
     expect(b.tacos).toMatchObject({ kind: "unavailable", note: "Spend with no sales" });
+  });
+
+  it("an order sync older than the period's end withholds the ratios, never a zero", () => {
+    const p = platformFigures(account(), 30);
+    for (const orderCount of [0, 12]) {
+      const b = storeBlended({
+        storeCurrency: "CAD",
+        platforms: [p],
+        sales: {
+          kind: "value",
+          amount: orderCount * 50,
+          orderCount,
+          lineItemCoverage: 1,
+          syncedAt: new Date("2026-11-20T04:00:00Z"),
+          periodEnd: PERIOD_END,
+        },
+      });
+      expect(b.tacos).toMatchObject({ kind: "unavailable", reason: "missing" });
+      expect(b.mer).toMatchObject({ kind: "unavailable", reason: "missing" });
+      expect((b.mer as { note: string }).note).toMatch(/synced only to 2026-11-20/);
+    }
+  });
+
+  it("a day whose rows an import rejected is not covered", () => {
+    const span = { from: new Date("2026-11-01T00:00:00Z"), to: new Date("2026-11-30T00:00:00Z") };
+    const held = new Set<number>();
+    for (let d = 1; d <= 30; d++) {
+      if (d !== 14) held.add(Date.UTC(2026, 10, d));
+    }
+    expect(daysCoveredBySpans([{ ...span, heldDays: held }], "2026-11-01", "2026-11-30")).toBe(29);
+    // Another import that holds the day covers it.
+    expect(
+      daysCoveredBySpans(
+        [
+          { ...span, heldDays: held },
+          { from: span.from, to: span.to },
+        ],
+        "2026-11-01",
+        "2026-11-30",
+      ),
+    ).toBe(30);
   });
 
   it("on the first of the month the presets say what they show", () => {

@@ -179,9 +179,13 @@ export function summariseCampaigns(
   };
 }
 
-/** Pure: how many days of [from, to] fall inside any of the spans. */
+/**
+ * Pure: how many days of [from, to] fall inside any of the spans. A span
+ * with `heldDays` (an import that rejected rows) covers only the days it
+ * holds rows for: a day whose rows were all rejected is not covered.
+ */
 export function daysCoveredBySpans(
-  spans: ReadonlyArray<{ from: Date | null; to: Date | null }>,
+  spans: ReadonlyArray<{ from: Date | null; to: Date | null; heldDays?: ReadonlySet<number> }>,
   from: string,
   to: string,
 ): number {
@@ -192,7 +196,9 @@ export function daysCoveredBySpans(
     if (!span.from || !span.to) continue;
     const a = Math.max(start, span.from.getTime());
     const b = Math.min(end, span.to.getTime());
-    for (let t = a; t <= b; t += 86_400_000) covered.add(t);
+    for (let t = a; t <= b; t += 86_400_000) {
+      if (!span.heldDays || span.heldDays.has(t)) covered.add(t);
+    }
   }
   return covered.size;
 }
@@ -302,8 +308,16 @@ export async function storeAdPerformance(input: {
         dateFrom: { lte: range.lte },
         dateTo: { gte: range.gte },
       },
-      select: { dateFrom: true, dateTo: true },
+      select: { id: true, dateFrom: true, dateTo: true, rowsRejected: true },
     });
+    // Days each import holds rows for within the period, used only for an
+    // import that rejected rows: a day whose rows were all rejected is a gap.
+    const heldByRun = new Map<string, Set<number>>();
+    for (const f of daily) {
+      const held = heldByRun.get(f.importRun.id) ?? new Set<number>();
+      held.add(f.date.getTime());
+      heldByRun.set(f.importRun.id, held);
+    }
     const summary = summariseCampaigns(
       account.campaigns,
       daily.map((f) => ({ ...f, run: f.importRun })),
@@ -320,7 +334,11 @@ export async function storeAdPerformance(input: {
       conversionBasis: summary.conversionBasis,
       daysHeld: summary.daysHeld,
       daysCovered: daysCoveredBySpans(
-        spans.map((r) => ({ from: r.dateFrom, to: r.dateTo })),
+        spans.map((r) => ({
+          from: r.dateFrom,
+          to: r.dateTo,
+          ...(r.rowsRejected > 0 ? { heldDays: heldByRun.get(r.id) ?? new Set<number>() } : {}),
+        })),
         input.from,
         input.to,
       ),

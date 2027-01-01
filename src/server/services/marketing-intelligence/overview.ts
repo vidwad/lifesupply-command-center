@@ -147,7 +147,16 @@ export const DAY_BOUNDARY_NOTE =
   "Accounts report days in their own time zone; store sales are counted by UTC day";
 
 export type StoreSales =
-  | { kind: "value"; amount: number; orderCount: number; lineItemCoverage: number }
+  | {
+      kind: "value";
+      amount: number;
+      orderCount: number;
+      lineItemCoverage: number;
+      /** When the store's last successful order sync ran. */
+      syncedAt: Date;
+      /** The period's exclusive end (midnight UTC after its last day). */
+      periodEnd: Date;
+    }
   | { kind: "not_synced" }
   | { kind: "unreadable" };
 
@@ -192,7 +201,15 @@ export function storeBlended(input: {
   } else if (input.sales.kind === "not_synced") blocked = notConnected("No successful order sync");
   else if (input.sales.kind === "unreadable")
     blocked = missing("Store sales could not be read just now");
-  // With no orders there are no lines to miss: the sales are a true zero.
+  // Orders placed after the last sync are not held, so a period ending after
+  // it would read short sales, or none at all as a false zero.
+  else if (input.sales.syncedAt.getTime() < input.sales.periodEnd.getTime()) {
+    blocked = missing(
+      `Orders are synced only to ${input.sales.syncedAt.toISOString().slice(0, 16).replace("T", " ")} UTC, before the period ends`,
+    );
+  }
+  // With no orders in a fully synced period there are no lines to miss: the
+  // sales are a true zero.
   else if (input.sales.orderCount > 0 && input.sales.lineItemCoverage < MIN_LINE_COVERAGE) {
     blocked = missing(
       `Order lines held for ${(input.sales.lineItemCoverage * 100).toFixed(0)}% of the period's orders`,

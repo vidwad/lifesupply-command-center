@@ -235,6 +235,10 @@ Independent review (approve with fixes), fixed with tests:
   days an export leaves out for no activity are covered; a period with no orders has no sales
   rather than missing lines; on the first of a month "Month to date" and "Year to date" say they
   show the previous month or year; the outcome message shows only beside the redirect that set it.
+- Final check fixes: store-wide ratios are withheld whenever the last order sync ran before the
+  period ends (a stale sync no longer reads as no sales, or as short sales); an import that
+  rejected rows covers only the days it holds rows for, so a day whose rows were all rejected is a
+  gap, not a zero-spend day.
 - Owner decisions raised by the review: whether TACoS and MER should use net sales once order
   discounts are allocated (D-1), and whether a partially covered figure should be shown as partial
   or withheld (today: withheld for store-wide ratios, shown with its coverage for totals).

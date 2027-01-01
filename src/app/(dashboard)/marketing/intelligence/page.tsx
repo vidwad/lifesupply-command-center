@@ -172,8 +172,8 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
         )
       : Promise.resolve(null),
   ]);
-  const ordersSynced = health.some((h) => h.key === "orders" && h.state !== "not_connected");
-  const sales: StoreSales = !ordersSynced
+  const ordersSyncedAt = health.find((h) => h.key === "orders")?.lastSuccess ?? null;
+  const sales: StoreSales = !ordersSyncedAt
     ? { kind: "not_synced" }
     : !salesRead || !salesRead.ok
       ? { kind: "unreadable" }
@@ -182,6 +182,8 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           amount: salesRead.overview.lineRevenue,
           orderCount: salesRead.overview.orderCount,
           lineItemCoverage: salesRead.overview.lineItemCoverage,
+          syncedAt: ordersSyncedAt,
+          periodEnd: salesRead.overview.range.to,
         };
   const platforms = accounts.map((account) => platformFigures(account, periodDays));
   const blended = storeBlended({ platforms, storeCurrency: STORE_CURRENCY, sales });
