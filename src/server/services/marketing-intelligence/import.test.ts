@@ -38,10 +38,15 @@ vi.mock("@/server/db/client", () => {
         const run = db.marketingImportRun.find((r) => r.id === row.importRunId);
         return run != null && matches(run, cond as Row);
       }
+      if (key === "adAccount") {
+        const owner = db.adAccount.find((r) => r.id === row.adAccountId);
+        return owner != null && matches(owner, cond as Row);
+      }
       const value = row[key];
       if (cond && typeof cond === "object" && !(cond instanceof Date)) {
         const c = cond as Row;
         if ("in" in c) return (c.in as unknown[]).includes(value);
+        if ("not" in c) return value !== c.not;
         if ("gte" in c || "lte" in c) {
           const t = (value as Date).getTime();
           return (
@@ -70,7 +75,10 @@ vi.mock("@/server/db/client", () => {
               ((b.confirmedAt as Date)?.getTime() ?? 0) - ((a.confirmedAt as Date)?.getTime() ?? 0),
           );
         }
-        return found[0] ?? null;
+        const first = found[0] ?? null;
+        return first && name === "adCampaign"
+          ? { ...first, adAccount: db.adAccount.find((a) => a.id === first.adAccountId) }
+          : first;
       },
       findMany: async ({ where }: { where?: Row } = {}) =>
         rows()
@@ -306,7 +314,8 @@ describe("stage, confirm, reverse", () => {
       supersedes: { keys: 0 },
     });
     const period = { storeId: "store1", from: "2026-11-01", to: "2026-11-30" };
-    expect((await storeAdPerformance(period))[0]!.totals.spend).toBe(0);
+    // Nothing counts before confirmation: unknown, not zero.
+    expect((await storeAdPerformance(period))[0]!.totals.spend).toBeNull();
 
     expect(await confirmAdImport({ actorUserId: "u2", runId: staged.runId })).toEqual({ ok: true });
     const [performance] = await storeAdPerformance(period);
@@ -345,7 +354,12 @@ describe("stage, confirm, reverse", () => {
       bytes: REPORT("12.00"),
     });
     if (!revised.ok) throw new Error(revised.error);
-    expect(revised.preview.supersedes).toEqual({ keys: 2, spendBefore: 15, spendAfter: 17 });
+    expect(revised.preview.supersedes).toEqual({
+      keys: 2,
+      spendBefore: 15,
+      spendAfter: 17,
+      heldNotInFile: 0,
+    });
     await confirmAdImport({
       actorUserId: "u1",
       runId: revised.runId,
@@ -441,11 +455,179 @@ describe("stage, confirm, reverse", () => {
     ).toMatchObject({ ok: false, error: expect.stringMatching(/more than a day old/) });
   });
 
-  it("reads a UTF-16 export", () => {
+  it("reads a UTF-16 export, with or without a byte order mark", () => {
     const text = "Day,Campaign ID,Cost";
+    expect(decodeReport(Buffer.from(text, "utf16le"))).toBe(text);
     expect(
       decodeReport(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(text, "utf16le")])),
     ).toBe(text);
+  });
+});
+
+describe("review fixes (2026-12-31)", () => {
+  it("the same file cannot count under two accounts", async () => {
+    const lifesupply = await account("CAD", "111-111-1111");
+    const wellmart = await account("CAD", "222-222-2222");
+    const first = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: lifesupply,
+      fileName: "a.csv",
+      bytes: REPORT("10.00"),
+    });
+    if (!first.ok) throw new Error(first.error);
+    expect(first.preview.accountIdentity).toBe("none");
+    await confirmAdImport({ actorUserId: "u1", runId: first.runId });
+    expect(
+      await stageAdImport({
+        actorUserId: "u1",
+        adAccountId: wellmart,
+        fileName: "a.csv",
+        bytes: REPORT("10.00"),
+      }),
+    ).toMatchObject({ ok: false, error: expect.stringMatching(/under another account/) });
+  });
+
+  it("campaigns already held under another account are refused, whatever the file", async () => {
+    const lifesupply = await account("CAD", "111-111-1111");
+    const wellmart = await account("CAD", "222-222-2222");
+    const first = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: lifesupply,
+      fileName: "a.csv",
+      bytes: REPORT("10.00"),
+    });
+    if (!first.ok) throw new Error(first.error);
+    await confirmAdImport({ actorUserId: "u1", runId: first.runId });
+    // A different file (another cost) with the same campaign, under the other store's account.
+    expect(
+      await stageAdImport({
+        actorUserId: "u1",
+        adAccountId: wellmart,
+        fileName: "b.csv",
+        bytes: REPORT("11.00"),
+      }),
+    ).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/Campaign 111 is already recorded under account 111-111-1111/),
+    });
+  });
+
+  it("a Microsoft export is refused under a Google Ads account", async () => {
+    const adAccountId = await account();
+    const microsoft = Buffer.from("TimePeriod,CampaignId,Spend\n2026-11-01,1,1.00");
+    expect(
+      await stageAdImport({ actorUserId: "u1", adAccountId, fileName: "m.csv", bytes: microsoft }),
+    ).toMatchObject({ ok: false, error: expect.stringMatching(/Microsoft Advertising export/) });
+  });
+
+  it("a later file covering part of the days replaces those and leaves the rest standing", async () => {
+    const adAccountId = await account();
+    const first = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId,
+      fileName: "a.csv",
+      bytes: REPORT("10.00"),
+    });
+    if (!first.ok) throw new Error(first.error);
+    await confirmAdImport({ actorUserId: "u1", runId: first.runId });
+    const partial = Buffer.from(
+      "Day,Campaign ID,Campaign,Cost,Impr.,Clicks\n2026-11-01,111,Shopping A,20.00,100,10",
+    );
+    const second = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId,
+      fileName: "p.csv",
+      bytes: partial,
+    });
+    if (!second.ok) throw new Error(second.error);
+    expect(second.preview.supersedes).toMatchObject({ keys: 1, spendBefore: 10, spendAfter: 20 });
+    await confirmAdImport({
+      actorUserId: "u1",
+      runId: second.runId,
+      now: new Date(Date.now() + 1000),
+    });
+    const [performance] = await storeAdPerformance({
+      storeId: "store1",
+      from: "2026-11-01",
+      to: "2026-11-30",
+    });
+    // Day 1 from the later file (20), day 2 still the first file's (5).
+    expect(performance!.totals.spend).toBe(25);
+  });
+
+  it("two runs confirmed in the same millisecond are settled by id, not by read order", () => {
+    const at = new Date(5);
+    const a = {
+      adCampaignId: "c",
+      date: new Date("2026-11-01"),
+      v: "a",
+      run: { id: "run-a", status: "confirmed", confirmedAt: at },
+    };
+    const b = {
+      adCampaignId: "c",
+      date: new Date("2026-11-01"),
+      v: "b",
+      run: { id: "run-b", status: "confirmed", confirmedAt: at },
+    };
+    expect(currentFacts([a, b], campaignDayKey)[0]!.v).toBe("b");
+    expect(currentFacts([b, a], campaignDayKey)[0]!.v).toBe("b");
+  });
+
+  it("a campaign with conversions only has unknown spend, and partial click days are counted", () => {
+    const confirmed = { status: "confirmed", confirmedAt: new Date(1) };
+    const summary = summariseCampaigns(
+      [
+        {
+          id: "c1",
+          externalId: "1",
+          name: "A",
+          campaignType: null,
+          status: null,
+          brandClass: "unknown",
+        },
+        {
+          id: "c2",
+          externalId: "2",
+          name: "B",
+          campaignType: null,
+          status: null,
+          brandClass: "unknown",
+        },
+      ],
+      [
+        {
+          adCampaignId: "c1",
+          date: new Date("2026-11-01"),
+          spend: 10,
+          impressions: 100,
+          clicks: 5,
+          run: confirmed,
+        },
+        {
+          adCampaignId: "c1",
+          date: new Date("2026-11-02"),
+          spend: 10,
+          impressions: null,
+          clicks: null,
+          run: confirmed,
+        },
+      ],
+      [
+        {
+          adCampaignId: "c2",
+          date: new Date("2026-11-01"),
+          conversionAction: "reported_total",
+          conversions: 1,
+          conversionValue: 30,
+          run: confirmed,
+        },
+      ],
+    );
+    const b = summary.campaigns.find((c) => c.externalId === "2")!;
+    expect(b.spend).toBeNull();
+    const a = summary.campaigns.find((c) => c.externalId === "1")!;
+    expect(a).toMatchObject({ days: 2, daysWithClicks: 1, daysWithImpressions: 1 });
+    expect(totalsOf(summary.campaigns)).toMatchObject({ spend: 20, days: 2, daysWithClicks: 1 });
   });
 });
 
@@ -456,7 +638,9 @@ describe("boundaries", () => {
       (f) => f.endsWith(".ts") && !f.endsWith(".test.ts"),
     )) {
       const code = readFileSync(join(dir, file), "utf8");
-      expect(code, file).not.toMatch(/integrations\/|openai|inngest|fetch\(|feature-flags/);
+      expect(code, file).not.toMatch(
+        /integrations\/|openai|inngest|fetch\(|feature-flags|\$executeRaw|\$queryRaw|\$execute/,
+      );
       const writes = [
         ...code.matchAll(
           /(?:prisma|tx)\.(\w+)\.(create|createMany|update|updateMany|upsert|delete|deleteMany)\b/g,

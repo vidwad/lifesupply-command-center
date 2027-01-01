@@ -3678,6 +3678,8 @@ model AdAccount {
   platform      String
   /// The platform's own account id (customer id), as the platform writes it.
   externalId    String
+  /// The id with its digits only (123-456-7890 and 1234567890 are one account), unique per platform.
+  externalKey   String
   name          String?
   /// ISO code of the account's currency; every amount imported for it is in this currency.
   currency      String
@@ -3687,11 +3689,14 @@ model AdAccount {
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  store      Store                @relation(fields: [storeId], references: [id], onDelete: Restrict)
-  campaigns  AdCampaign[]
-  importRuns MarketingImportRun[]
+  store       Store                @relation(fields: [storeId], references: [id], onDelete: Restrict)
+  campaigns   AdCampaign[]
+  importRuns  MarketingImportRun[]
+  daily       AdCampaignDaily[]
+  conversions AdConversionDaily[]
+  items       AdItemDaily[]
 
-  @@unique([platform, externalId])
+  @@unique([platform, externalKey])
   @@index([storeId])
   @@map("ad_accounts")
 }
@@ -3775,6 +3780,7 @@ model AdCampaignDaily {
   impressions  Int?
   clicks       Int?
 
+  adAccount  AdAccount          @relation(fields: [adAccountId], references: [id], onDelete: Restrict)
   importRun  MarketingImportRun @relation(fields: [importRunId], references: [id], onDelete: Restrict)
   adCampaign AdCampaign         @relation(fields: [adCampaignId], references: [id], onDelete: Restrict)
 
@@ -3800,6 +3806,7 @@ model AdConversionDaily {
   conversions      Decimal? @db.Decimal(14, 4)
   conversionValue  Decimal? @db.Decimal(14, 4)
 
+  adAccount  AdAccount          @relation(fields: [adAccountId], references: [id], onDelete: Restrict)
   importRun  MarketingImportRun @relation(fields: [importRunId], references: [id], onDelete: Restrict)
   adCampaign AdCampaign         @relation(fields: [adCampaignId], references: [id], onDelete: Restrict)
 
@@ -3825,6 +3832,7 @@ model AdItemDaily {
   conversions     Decimal? @db.Decimal(14, 4)
   conversionValue Decimal? @db.Decimal(14, 4)
 
+  adAccount  AdAccount          @relation(fields: [adAccountId], references: [id], onDelete: Restrict)
   importRun  MarketingImportRun @relation(fields: [importRunId], references: [id], onDelete: Restrict)
   adCampaign AdCampaign         @relation(fields: [adCampaignId], references: [id], onDelete: Restrict)
 

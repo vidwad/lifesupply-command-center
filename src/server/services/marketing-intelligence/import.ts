@@ -51,8 +51,14 @@ export type ImportPreview = {
   sums: ReturnType<typeof reportSums>;
   fileTotals: ReturnType<typeof totalsCheck>;
   campaigns: { total: number; new: number };
-  /** Days already held that this file would supersede, and the spend on each side. */
-  supersedes: { keys: number; spendBefore: number; spendAfter: number };
+  /** "column" when the file names its account; "none" when it does not, which the preview says. */
+  accountIdentity: "column" | "none";
+  /**
+   * Days already held that this file would supersede, and the spend on each
+   * side; and days held in the file's date span that the file does not have,
+   * which keep their earlier figures.
+   */
+  supersedes: { keys: number; spendBefore: number; spendAfter: number; heldNotInFile: number };
   /** Campaign names and labels as the file gives them, applied on confirmation. */
   campaignMeta: Array<{
     externalId: string;
@@ -88,25 +94,32 @@ export async function createAdAccount(input: {
     select: { id: true },
   });
   if (!store) return { ok: false, error: "No such store." };
-  const existing = await prisma.adAccount.findMany({
-    where: { platform },
-    select: { id: true, externalId: true },
-  });
-  if (existing.some((account) => accountKey(account.externalId) === accountKey(externalId))) {
-    return { ok: false, error: "That account is already recorded." };
-  }
-  const account = await prisma.adAccount.create({
-    data: {
-      storeId: store.id,
-      platform,
-      externalId,
-      name: input.name?.trim() || null,
-      currency,
-      timeZone: input.timeZone?.trim() || null,
-      createdById: input.actorUserId,
-    },
+  const externalKey = accountKey(externalId);
+  const existing = await prisma.adAccount.findFirst({
+    where: { platform, externalKey },
     select: { id: true },
   });
+  if (existing) return { ok: false, error: "That account is already recorded." };
+  // The unique key (platform, externalKey) settles a race between two people.
+  const account = await prisma.adAccount
+    .create({
+      data: {
+        storeId: store.id,
+        platform,
+        externalId,
+        externalKey,
+        name: input.name?.trim() || null,
+        currency,
+        timeZone: input.timeZone?.trim() || null,
+        createdById: input.actorUserId,
+      },
+      select: { id: true },
+    })
+    .catch((error: { code?: string }) => {
+      if (error?.code === "P2002") return null;
+      throw error;
+    });
+  if (!account) return { ok: false, error: "That account is already recorded." };
   await writeAudit({
     actorUserId: input.actorUserId,
     action: "marketing.ad_account_created",
@@ -117,13 +130,24 @@ export async function createAdAccount(input: {
   return { ok: true, id: account.id };
 }
 
-/** The file's text: UTF-8, or UTF-16 when it starts with that byte order mark. */
+/**
+ * The file's text: UTF-8, or UTF-16 when it starts with that byte order mark
+ * or, without one, when its first characters are ASCII with zero bytes
+ * between them (how Excel's "Unicode text" and some report downloads save).
+ */
 export function decodeReport(bytes: Buffer): string {
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return bytes.subarray(2).toString("utf16le");
-  if (bytes[0] === 0xfe && bytes[1] === 0xff) {
-    const swapped = Buffer.from(bytes.subarray(2));
+  const bigEndian = (start: number) => {
+    const swapped = Buffer.from(bytes.subarray(start, start + ((bytes.length - start) & ~1)));
     swapped.swap16();
     return swapped.toString("utf16le");
+  };
+  if (bytes[0] === 0xfe && bytes[1] === 0xff) return bigEndian(2);
+  if (bytes.length >= 4 && bytes[0] !== 0 && bytes[1] === 0 && bytes[2] !== 0 && bytes[3] === 0) {
+    return bytes.toString("utf16le");
+  }
+  if (bytes.length >= 4 && bytes[0] === 0 && bytes[1] !== 0 && bytes[2] === 0 && bytes[3] !== 0) {
+    return bigEndian(0);
   }
   return bytes.toString("utf8");
 }
@@ -150,21 +174,31 @@ export async function stageAdImport(input: {
   }
 
   const checksum = createHash("sha256").update(input.bytes).digest("hex");
+  // The same file counts once, under whichever account took it first.
   const already = await prisma.marketingImportRun.findFirst({
-    where: { adAccountId: account.id, checksum, status: "confirmed" },
-    select: { id: true, confirmedAt: true },
+    where: { checksum, status: "confirmed" },
+    select: { id: true, adAccountId: true },
   });
   if (already) {
     return {
       ok: false,
-      error: `This file was already imported for this account (run ${already.id}). Reverse that run first to import it again.`,
+      error:
+        already.adAccountId === account.id
+          ? `This file was already imported for this account (run ${already.id}). Reverse that run first to import it again.`
+          : `This file was already imported under another account (run ${already.id}).`,
     };
   }
 
   const parsed = parseAdReport(decodeReport(input.bytes), {
-    slashDateOrder: input.slashDateOrder ?? "MDY",
+    slashDateOrder: input.slashDateOrder,
   });
   if (!parsed.ok) return { ok: false, error: parsed.error };
+  if (parsed.platformHint && parsed.platformHint !== account.platform) {
+    return {
+      ok: false,
+      error: `The file looks like a ${AD_PLATFORMS[parsed.platformHint]} export; the account is ${AD_PLATFORMS[account.platform]}.`,
+    };
+  }
   if (parsed.rows.length === 0) {
     return {
       ok: false,
@@ -210,6 +244,23 @@ export async function stageAdImport(input: {
     where: { adAccountId: account.id, externalId: { in: campaignMeta.map((c) => c.externalId) } },
     select: { id: true, externalId: true },
   });
+  // A campaign id belongs to one account: a file whose campaigns are already
+  // held under another account of the platform (another store's, say) is
+  // refused, so the same spend cannot count twice.
+  const elsewhere = await prisma.adCampaign.findFirst({
+    where: {
+      externalId: { in: campaignMeta.map((c) => c.externalId) },
+      adAccountId: { not: account.id },
+      adAccount: { platform: account.platform },
+    },
+    select: { externalId: true, adAccount: { select: { externalId: true } } },
+  });
+  if (elsewhere) {
+    return {
+      ok: false,
+      error: `Campaign ${elsewhere.externalId} is already recorded under account ${elsewhere.adAccount.externalId}. Import the file under that account.`,
+    };
+  }
 
   const supersedes = await supersededBy(
     account.id,
@@ -232,6 +283,7 @@ export async function stageAdImport(input: {
     sums: reportSums(parsed.rows),
     fileTotals: totalsCheck(parsed.rows, parsed.totalsRows),
     campaigns: { total: campaignMeta.length, new: campaignMeta.length - known.length },
+    accountIdentity: parsed.hasAccountColumn ? "column" : "none",
     supersedes,
     campaignMeta,
   };
@@ -347,15 +399,15 @@ async function supersededBy(
   dateFrom: string,
   dateTo: string,
 ): Promise<ImportPreview["supersedes"]> {
-  if (known.length === 0) return { keys: 0, spendBefore: 0, spendAfter: 0 };
   const idOf = new Map(known.map((c) => [c.externalId, c.id]));
+  // Every figure that counts for the account in the file's date span, so the
+  // preview can say both what the file replaces and what it leaves standing.
   const where = {
     adAccountId,
-    adCampaignId: { in: known.map((c) => c.id) },
     date: { gte: day(dateFrom), lte: day(dateTo) },
     importRun: { status: "confirmed" },
   };
-  const run = { select: { status: true, confirmedAt: true } } as const;
+  const run = { select: { id: true, status: true, confirmedAt: true } } as const;
   if (grain === "campaign_daily") {
     const held = currentFacts(
       (
@@ -370,16 +422,25 @@ async function supersededBy(
     let keys = 0;
     let spendBefore = 0;
     let spendAfter = 0;
+    const inFile = new Set<string>();
     for (const row of rows) {
       const id = idOf.get(row.campaignId);
       if (!id) continue;
-      const before = heldByKey.get(campaignDayKey({ adCampaignId: id, date: row.date }));
+      const key = campaignDayKey({ adCampaignId: id, date: row.date });
+      inFile.add(key);
+      const before = heldByKey.get(key);
       if (before == null) continue;
       keys += 1;
       spendBefore += before;
       spendAfter += row.spend ?? 0;
     }
-    return { keys, spendBefore: round4(spendBefore), spendAfter: round4(spendAfter) };
+    const heldNotInFile = [...heldByKey.keys()].filter((key) => !inFile.has(key)).length;
+    return {
+      keys,
+      spendBefore: round4(spendBefore),
+      spendAfter: round4(spendAfter),
+      heldNotInFile,
+    };
   }
   const held = currentFacts(
     (
@@ -391,20 +452,21 @@ async function supersededBy(
     conversionKey,
   );
   const heldKeys = new Set(held.map(conversionKey));
-  const keys = rows.filter((row) => {
+  const inFile = new Set<string>();
+  let keys = 0;
+  for (const row of rows) {
     const id = idOf.get(row.campaignId);
-    return (
-      id != null &&
-      heldKeys.has(
-        conversionKey({
-          adCampaignId: id,
-          date: row.date,
-          conversionAction: row.conversionAction!,
-        }),
-      )
-    );
-  }).length;
-  return { keys, spendBefore: 0, spendAfter: 0 };
+    if (!id) continue;
+    const key = conversionKey({
+      adCampaignId: id,
+      date: row.date,
+      conversionAction: row.conversionAction!,
+    });
+    inFile.add(key);
+    if (heldKeys.has(key)) keys += 1;
+  }
+  const heldNotInFile = [...heldKeys].filter((key) => !inFile.has(key)).length;
+  return { keys, spendBefore: 0, spendAfter: 0, heldNotInFile };
 }
 
 const round4 = (v: number) => Math.round(v * 10_000) / 10_000;
@@ -432,24 +494,29 @@ export async function confirmAdImport(input: {
     return { ok: false, error: "This preview is more than a day old. Upload the file again." };
   }
   const duplicate = await prisma.marketingImportRun.findFirst({
-    where: { adAccountId: run.adAccountId, checksum: run.checksum, status: "confirmed" },
+    where: { checksum: run.checksum, status: "confirmed" },
     select: { id: true },
   });
-  if (duplicate)
+  if (duplicate) {
     return { ok: false, error: `This file was already imported (run ${duplicate.id}).` };
+  }
 
+  // The status flips on its own, atomically: only a run still pending moves,
+  // so a second confirmation (or a reversal in between) changes nothing.
+  const flipped = await prisma.marketingImportRun.updateMany({
+    where: { id: run.id, status: "pending" },
+    data: { status: "confirmed", confirmedAt: now, confirmedById: input.actorUserId },
+  });
+  if (flipped.count !== 1) return { ok: false, error: "This import was changed by someone else." };
+  // Campaign names and labels as the file gives them: cosmetic, and after the
+  // figures already count, so a failure here leaves the import confirmed.
   const meta = ((run.preview as unknown as ImportPreview | null)?.campaignMeta ?? []).slice(
     0,
     5000,
   );
-  const changed = await prisma.$transaction(async (tx) => {
-    const flipped = await tx.marketingImportRun.updateMany({
-      where: { id: run.id, status: "pending" },
-      data: { status: "confirmed", confirmedAt: now, confirmedById: input.actorUserId },
-    });
-    if (flipped.count !== 1) return false;
+  try {
     for (const campaign of meta) {
-      await tx.adCampaign.updateMany({
+      await prisma.adCampaign.updateMany({
         where: { adAccountId: run.adAccountId, externalId: campaign.externalId },
         data: {
           name: campaign.name,
@@ -459,9 +526,9 @@ export async function confirmAdImport(input: {
         },
       });
     }
-    return true;
-  });
-  if (!changed) return { ok: false, error: "This import was changed by someone else." };
+  } catch {
+    // Left as they were; the next import updates them.
+  }
   await writeAudit({
     actorUserId: input.actorUserId,
     action: "marketing.ad_import_confirmed",

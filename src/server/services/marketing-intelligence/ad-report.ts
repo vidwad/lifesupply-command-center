@@ -51,6 +51,10 @@ export type AdReportParse =
       /** campaign_daily: spend by campaign and day; conversion_daily: conversions by action, no spend. */
       grain: "campaign_daily" | "conversion_daily";
       headerLine: number;
+      /** The platform the column names point to, when they do. */
+      platformHint: AdPlatform | null;
+      /** Whether the file names its account (a Customer ID or account column). */
+      hasAccountColumn: boolean;
       rows: AdReportRow[];
       rejects: Array<{ line: number; reason: string }>;
       totalsRows: AdReportTotals[];
@@ -126,9 +130,15 @@ export function parseReportNumber(raw: string | undefined): number | null | "inv
   const text = raw.trim();
   if (text === "" || text === "--" || text === "—") return null;
   const negative = /^\(.*\)$/.test(text);
-  const cleaned = text.replace(/^\((.*)\)$/, "$1").replace(/[$€£\s,]|CA\$|US\$/g, "");
-  if (!/^-?\d+(\.\d+)?$/.test(cleaned)) return "invalid";
-  const value = Number(cleaned);
+  // Currency marks come off; a comma is read only as a thousands separator
+  // (1,234.56). A decimal comma (12,50 or 1.234,56) or a space inside the
+  // number is refused rather than read as a different amount.
+  const bare = text
+    .replace(/^\((.*)\)$/, "$1")
+    .replace(/CA\$|US\$|[$€£]/g, "")
+    .trim();
+  if (!/^-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?$/.test(bare)) return "invalid";
+  const value = Number(bare.replace(/,/g, ""));
   return negative ? -value : value;
 }
 
@@ -147,11 +157,46 @@ function findColumns(cells: string[]): Partial<Record<Column, number>> {
 /** The account id with only its digits, so 123-456-7890 and 1234567890 agree. */
 export const accountKey = (id: string): string => id.replace(/\D/g, "") || id.trim();
 
+/**
+ * The order of slashed dates in a file, from the dates themselves: a first
+ * part above 12 can only be a day, a second part above 12 only a day. Null
+ * when the file has no slashed date; "conflict" when both appear;
+ * "unknown" when no date settles it.
+ */
+export function inferSlashOrder(
+  rawDates: readonly string[],
+): SlashDateOrder | "conflict" | "unknown" | null {
+  let any = false;
+  let dmy = false;
+  let mdy = false;
+  for (const raw of rawDates) {
+    const match = raw.trim().match(/^(\d{1,2})\/(\d{1,2})\/\d{4}$/);
+    if (!match) continue;
+    any = true;
+    if (Number(match[1]) > 12) dmy = true;
+    if (Number(match[2]) > 12) mdy = true;
+  }
+  if (!any) return null;
+  if (dmy && mdy) return "conflict";
+  return dmy ? "DMY" : mdy ? "MDY" : "unknown";
+}
+
+/** Which platform's export the header looks like, when its column names say. */
+export function platformOfHeader(cells: readonly string[]): AdPlatform | null {
+  const names = cells.map(normalise);
+  const google = ["impr.", "conv. value", "customer id", "day", "cost"].some((n) =>
+    names.includes(n),
+  );
+  const microsoft = ["timeperiod", "spend", "accountnumber", "revenue", "campaignid"].some((n) =>
+    names.includes(n),
+  );
+  return google && !microsoft ? "google_ads" : microsoft && !google ? "microsoft_ads" : null;
+}
+
 export function parseAdReport(
   text: string,
   options: { slashDateOrder?: SlashDateOrder } = {},
 ): AdReportParse {
-  const slashOrder = options.slashDateOrder ?? "MDY";
   const parsed = Papa.parse<string[]>(text.replace(/^﻿/, ""), { skipEmptyLines: false });
   const lines = parsed.data;
 
@@ -196,6 +241,38 @@ export function parseAdReport(
     return index == null ? undefined : row[index];
   };
 
+  // Slashed dates are read in the order the file itself shows, or the one the
+  // person stated; never a default.
+  const inferred = inferSlashOrder(
+    lines.slice(headerIndex + 1).map((row) => cell(row, "date") ?? ""),
+  );
+  if (inferred === "conflict") {
+    return {
+      ok: false,
+      error:
+        "The file's dates are written both day-first and month-first. Export it again with one date format.",
+    };
+  }
+  let slashOrder: SlashDateOrder = "MDY";
+  if (inferred === "DMY" || inferred === "MDY") {
+    if (options.slashDateOrder && options.slashDateOrder !== inferred) {
+      return {
+        ok: false,
+        error: `The file's dates can only be ${inferred === "DMY" ? "day/month/year" : "month/day/year"}, not the order chosen.`,
+      };
+    }
+    slashOrder = inferred;
+  } else if (inferred === "unknown") {
+    if (!options.slashDateOrder) {
+      return {
+        ok: false,
+        error:
+          "The file's dates could be read as day/month or month/day. Choose the order the account uses and upload it again.",
+      };
+    }
+    slashOrder = options.slashDateOrder;
+  }
+
   const rows: AdReportRow[] = [];
   const rejects: Array<{ line: number; reason: string }> = [];
   const totalsRows: AdReportTotals[] = [];
@@ -217,7 +294,13 @@ export function parseAdReport(
     };
     const num = (v: number | null | "invalid"): number | null => (v === "invalid" ? null : v);
 
-    if (/^total/i.test(first) || /^total/i.test((cell(row, "campaignName") ?? "").trim())) {
+    // A totals row has no campaign id; a campaign whose name starts with
+    // "Total" is a campaign.
+    const idCell = (cell(row, "campaignId") ?? "").trim();
+    const isTotals =
+      (idCell === "" || idCell === "--") &&
+      (/^total/i.test(first) || /^total/i.test((cell(row, "campaignName") ?? "").trim()));
+    if (isTotals) {
       totalsRows.push({
         line,
         label: first || (cell(row, "campaignName") ?? "").trim(),
@@ -312,6 +395,8 @@ export function parseAdReport(
     ok: true,
     grain: byAction ? "conversion_daily" : "campaign_daily",
     headerLine: headerIndex + 1,
+    platformHint: platformOfHeader(lines[headerIndex] ?? []),
+    hasAccountColumn: columns.accountId != null,
     rows,
     rejects,
     totalsRows,
