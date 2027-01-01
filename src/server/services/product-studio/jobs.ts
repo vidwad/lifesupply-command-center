@@ -219,6 +219,9 @@ export async function runProductStudioResearch(args: {
           confirmedTitle: listing.title,
           finalDescription: listing.shortDescription,
           longDescription: listing.longDescription,
+          // New text must be chosen for the store afresh (2026-12-31).
+          descriptionUploadApprovedAt: null,
+          descriptionUploadApprovedById: null,
           currency: research.market.currency.toUpperCase(),
           marketLow: research.market.low,
           marketHigh: research.market.high,

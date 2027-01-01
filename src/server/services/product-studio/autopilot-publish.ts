@@ -181,8 +181,14 @@ export async function publishForRun(args: {
       (asset) => asset.compositionSlot === 1 && asset.status === "approved",
     );
     if (first) {
-      await setMainImage({ ...common, projectId: project.id, assetId: first.id });
-      marked.push("main image");
+      // A refusal (a choice a Super Admin made by hand, say) skips this step
+      // rather than failing the product (2026-12-31).
+      try {
+        await setMainImage({ ...common, projectId: project.id, assetId: first.id });
+        marked.push("main image");
+      } catch (error) {
+        if (!(error instanceof ProductStudioInputError)) throw error;
+      }
     }
   }
 

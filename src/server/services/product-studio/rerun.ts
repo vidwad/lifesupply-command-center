@@ -35,6 +35,7 @@ import { prisma } from "@/server/db/client";
 import { requireFeature } from "@/server/services/feature-flags";
 
 import { prepareProductStudioIntake, ProductStudioInputError } from "./index";
+import { mainImageMark, mayChangeProjectWork } from "./super-admin-work";
 import { MAX_SOURCE_PHOTOS } from "./source-photos";
 import { isCompositionLocked } from "./workflow-progress";
 
@@ -161,6 +162,7 @@ export async function loadStartAgainState(
 export async function startProjectAgain(args: {
   projectId: string;
   actorUserId: string;
+  actorPermissions: readonly string[];
   /** The new photograph(s); none leaves the project ready for a seller-image search. */
   files: File[];
 }): Promise<{ setAside: number; photographs: number }> {
@@ -201,7 +203,10 @@ export async function startProjectAgain(args: {
         select: {
           status: true,
           mainImageAssetId: true,
+          mainImageChosenById: true,
+          mainImageChosenAt: true,
           descriptionUploadApprovedAt: true,
+          descriptionUploadApprovedById: true,
           assets: {
             where: { kind: { in: ["source", "generated"] } },
             select: {
@@ -215,10 +220,36 @@ export async function startProjectAgain(args: {
               keepForListing: true,
               publishedAt: true,
               bigCommerceImageId: true,
+              uploadApprovedAt: true,
+              uploadApprovedById: true,
             },
           },
         },
       });
+      // A restart clears upload marks and the main-image choice; a Super
+      // Admin's set by hand are cleared only by a Super Admin (owner,
+      // 2026-12-31). What an unattended run set is the run's work, which an
+      // Admin may clear whoever started the run (owner, 2026-12-31). Marks on
+      // drafts already published are part of the record, not cleared.
+      const marksCleared = [
+        ...(before.descriptionUploadApprovedAt
+          ? [
+              {
+                userId: before.descriptionUploadApprovedById,
+                at: before.descriptionUploadApprovedAt,
+              },
+            ]
+          : []),
+        ...before.assets
+          .filter((a) => a.kind === "generated" && a.uploadApprovedAt && !a.publishedAt)
+          .map((a) => ({ userId: a.uploadApprovedById, at: a.uploadApprovedAt })),
+        ...mainImageMark(before),
+      ];
+      if (!(await mayChangeProjectWork(args.actorPermissions, args.projectId, marksCleared))) {
+        throw new ProductStudioInputError(
+          "A Super Admin marked this project's content for upload or chose its main image by hand, so only a Super Admin can start it again.",
+        );
+      }
       // A store photo kept for the product stays kept (as on "Replace all").
       const keptIds = before.assets
         .filter((a) => a.kind === "source" && a.origin === "store" && a.keepForListing)
@@ -244,6 +275,8 @@ export async function startProjectAgain(args: {
           errorMessage: null,
           startedAgainAt: new Date(),
           mainImageAssetId: null,
+          mainImageChosenById: null,
+          mainImageChosenAt: null,
           descriptionUploadApprovedAt: null,
           descriptionUploadApprovedById: null,
         },

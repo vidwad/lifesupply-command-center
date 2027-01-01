@@ -1,4 +1,10 @@
 import { createHash } from "node:crypto";
+import {
+  mainImageMark,
+  mayChangeProjectWork,
+  mayChangeWorkOf,
+  type ProjectMark,
+} from "./super-admin-work";
 import { normaliseOperatorInstructions } from "./prompt-controls";
 import { parseDepictableSpec, parseProductMode } from "./depiction";
 import { compileProductImagePrompt } from "./prompts";
@@ -493,6 +499,26 @@ export async function getProductStudioAssetThumbnail(id: string) {
 }
 
 /**
+ * The choices a Super Admin may have made about one draft: its upload mark,
+ * and being the project's main image. Pure.
+ */
+export function draftChoiceMarks(
+  draft: { id: string; uploadApprovedAt: Date | null; uploadApprovedById: string | null },
+  project: {
+    mainImageAssetId: string | null;
+    mainImageChosenById: string | null;
+    mainImageChosenAt: Date | null;
+  },
+): ProjectMark[] {
+  return [
+    ...(draft.uploadApprovedAt
+      ? [{ userId: draft.uploadApprovedById, at: draft.uploadApprovedAt }]
+      : []),
+    ...(project.mainImageAssetId === draft.id ? mainImageMark(project) : []),
+  ];
+}
+
+/**
  * Refuses a manual step while an unattended run owns the project
  * (2026-10-27). The run re-derives its next step from the project's rows, so
  * a person's research, generation, review or deletion landing in between
@@ -518,6 +544,8 @@ export async function assertNotUnderAutopilot(
 export async function queueProductStudioResearch(args: {
   projectId: string;
   actorUserId: string;
+  /** Research rewrites the description; a Super Admin's mark on it stays theirs. */
+  actorPermissions?: readonly string[];
 }): Promise<void> {
   await requireFeature(FEATURE_FLAGS.PRODUCT_STUDIO);
   const project = await prisma.productStudioProject.findUniqueOrThrow({
@@ -525,6 +553,16 @@ export async function queueProductStudioResearch(args: {
     include: { _count: { select: { assets: { where: { kind: "generated" } } } } },
   });
   await assertNotUnderAutopilot(project, "Research");
+  if (
+    project.descriptionUploadApprovedAt &&
+    !(await mayChangeProjectWork(args.actorPermissions ?? [], project.id, [
+      { userId: project.descriptionUploadApprovedById, at: project.descriptionUploadApprovedAt },
+    ]))
+  ) {
+    throw new ProductStudioInputError(
+      "A Super Admin marked this project's description for upload, so only a Super Admin can research it again.",
+    );
+  }
   if (project._count.assets > 0) {
     throw new ProductStudioInputError(
       "Research cannot be replaced after image generation. Start a new project to preserve provenance.",
@@ -575,6 +613,8 @@ export async function queueProductStudioGeneration(args: {
    * was published, the revision replaces it on the store when published.
    */
   revise?: boolean;
+  /** The requester's permissions; revising may not undo a Super Admin's choice. */
+  actorPermissions?: readonly string[];
 }): Promise<void> {
   await Promise.all([
     requireFeature(FEATURE_FLAGS.PRODUCT_STUDIO),
@@ -624,8 +664,27 @@ export async function queueProductStudioGeneration(args: {
   const latest = await prisma.productStudioAsset.findFirst({
     where: { projectId: args.projectId, kind: "generated", compositionSlot: args.slot },
     orderBy: { revision: "desc" },
-    select: { revision: true, status: true },
+    select: {
+      id: true,
+      revision: true,
+      status: true,
+      uploadApprovedAt: true,
+      uploadApprovedById: true,
+      project: {
+        select: { mainImageAssetId: true, mainImageChosenById: true, mainImageChosenAt: true },
+      },
+    },
   });
+  // A new revision replaces the approved draft as the slot's latest, voiding
+  // its upload mark and a main-image choice of it (owner, 2026-12-31).
+  if (args.revise === true && latest) {
+    const marks = draftChoiceMarks(latest, latest.project);
+    if (!(await mayChangeProjectWork(args.actorPermissions ?? [], args.projectId, marks))) {
+      throw new ProductStudioInputError(
+        "A Super Admin marked this image for upload or chose it as the main image, so only a Super Admin can revise it.",
+      );
+    }
+  }
   if (planGenerationRevision(latest, { revise: args.revise === true }).action === "reuse") {
     throw new ProductStudioInputError(
       latest?.status === "approved"
@@ -685,6 +744,8 @@ export async function reviewProductStudioAsset(args: {
   assetId: string;
   actorUserId: string;
   decision: "approved" | "rejected";
+  /** The reviewer's permissions; a manual review may not undo a Super Admin's choice. */
+  actorPermissions?: readonly string[];
   /**
    * Set when an unattended run decides from the QA scores (2026-10-27). The
    * draft is stamped as automatically reviewed and the audit entry says so;
@@ -697,11 +758,30 @@ export async function reviewProductStudioAsset(args: {
   await requireFeature(FEATURE_FLAGS.PRODUCT_STUDIO);
   const asset = await prisma.productStudioAsset.findUniqueOrThrow({
     where: { id: args.assetId },
-    include: { project: { select: { autopilotRunId: true } } },
+    include: {
+      project: {
+        select: {
+          autopilotRunId: true,
+          mainImageAssetId: true,
+          mainImageChosenById: true,
+          mainImageChosenAt: true,
+        },
+      },
+    },
   });
   if (!args.automatic) await assertNotUnderAutopilot(asset.project, "Review");
   if (asset.kind !== "generated") {
     throw new ProductStudioInputError("Only generated draft images can be approved or rejected.");
+  }
+  // Rejecting a draft a Super Admin marked for upload or chose as the main
+  // image by hand would void that choice (owner, 2026-12-31).
+  if (!args.automatic && args.decision === "rejected") {
+    const marks = draftChoiceMarks(asset, asset.project);
+    if (!(await mayChangeProjectWork(args.actorPermissions ?? [], asset.projectId, marks))) {
+      throw new ProductStudioInputError(
+        "A Super Admin marked this image for upload or chose it as the main image, so only a Super Admin can reject it.",
+      );
+    }
   }
   if (asset.compositionSlot == null) {
     throw new ProductStudioInputError("Generated asset is missing its composition slot.");
@@ -795,6 +875,7 @@ export async function reviewProductStudioAsset(args: {
 export async function deleteProductStudioProject(args: {
   projectId: string;
   actorUserId: string;
+  actorPermissions: readonly string[];
 }): Promise<void> {
   const project = await prisma.productStudioProject.findUniqueOrThrow({
     where: { id: args.projectId },
@@ -803,6 +884,12 @@ export async function deleteProductStudioProject(args: {
       _count: { select: { assets: true, researchSources: true, priceObservations: true } },
     },
   });
+  // A Super Admin's project is deleted only by a Super Admin (owner, 2026-12-31).
+  if (!(await mayChangeWorkOf(args.actorPermissions, [project.createdById]))) {
+    throw new ProductStudioInputError(
+      "A Super Admin created this project, so only a Super Admin can delete it.",
+    );
+  }
 
   await assertNotUnderAutopilot(project, "Deletion");
   // Refuse while a worker job is in flight. Deleting mid-run would leave the
@@ -856,6 +943,7 @@ export const MAX_BULK_DELETE = 100;
 export async function deleteProductStudioProjects(args: {
   projectIds: readonly string[];
   actorUserId: string;
+  actorPermissions: readonly string[];
 }): Promise<{ deleted: number; refused: { title: string; reason: string }[] }> {
   const ids = [...new Set(args.projectIds.filter((id) => id.trim().length > 0))];
   if (ids.length === 0) throw new ProductStudioInputError("Select at least one project.");
@@ -872,7 +960,11 @@ export async function deleteProductStudioProjects(args: {
   const refused: { title: string; reason: string }[] = [];
   for (const project of found) {
     try {
-      await deleteProductStudioProject({ projectId: project.id, actorUserId: args.actorUserId });
+      await deleteProductStudioProject({
+        projectId: project.id,
+        actorUserId: args.actorUserId,
+        actorPermissions: args.actorPermissions,
+      });
       deleted += 1;
     } catch (error) {
       if (isNotFound(error)) continue;

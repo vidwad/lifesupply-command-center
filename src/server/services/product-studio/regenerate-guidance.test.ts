@@ -104,7 +104,18 @@ vi.mock("@/server/db/client", () => {
     }),
   };
   const assetApi = {
-    findFirst: async ({ where }: { where: { compositionSlot?: number } }) => latestFor(where),
+    findFirst: async ({ where }: { where: { compositionSlot?: number } }) => {
+      const latest = latestFor(where);
+      // No upload mark and no main-image choice in these tests (2026-12-31).
+      return latest
+        ? {
+            ...latest,
+            uploadApprovedAt: null,
+            uploadApprovedById: null,
+            project: { mainImageAssetId: null, mainImageChosenById: null, mainImageChosenAt: null },
+          }
+        : null;
+    },
     findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
       const a = db.assets.find((x) => x.id === where.id);
       if (!a) throw new Error("not found");

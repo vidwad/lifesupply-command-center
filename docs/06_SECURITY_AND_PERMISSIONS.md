@@ -90,6 +90,34 @@ which stay with the Super Admin. The role is created in production by
 `pnpm auth:create-admin-role` (dry run by default), from the seed's `ROLE_PERMISSIONS.Admin`;
 the owner assigns it to people from Admin → Users.
 
+**A Super Admin's work stays theirs (owner decisions, 2026-12-31: "Admin should not be able to
+delete or change any Super Admin settings", applied to every role but Super Admin, Product Managers
+included).** In Product Studio, no one but a Super Admin may:
+- stop or delete a run a Super Admin started;
+- clear an upload mark a Super Admin set, on an image or the description, or change their
+  main-image choice;
+- reject, or revise, a draft a Super Admin marked for upload or chose as the main image;
+- edit, reformat or research again a description while a Super Admin's upload mark stands
+  (research now also clears any mark on the text it rewrites);
+- start a project again over a Super Admin's marks or main-image choice;
+- restore a listing a Super Admin published to, or whose pending marks a Super Admin set;
+- unlink a listing a Super Admin linked or approved;
+- delete a project a Super Admin created.
+
+**What an unattended run did is the run's work.** A mark or main-image choice the run's creator set
+while that run was working on this product (from when the run took the product up to when it
+finished with it) may be cleared by an Admin, whoever started the run (owner decision, 2026-12-31).
+What a Super Admin set by hand, before or after, stays protected; so does anything set while a run
+item is unfinished or stalled. When a run's record is deleted its spans are lost, and its marks are
+then treated as set by hand.
+
+A Super Admin is whoever holds `admin.manage_roles`, read from their roles now
+(`product-studio/super-admin-work.ts`); a person who loses the role loses this protection for their
+work. The main-image choice records who chose it and when (`mainImageChosenById`,
+`mainImageChosenAt`). The settings pages themselves (users, roles, feature flags, AI settings,
+integrations, system settings) need permissions the Admin role does not hold. Pricing rules, the
+competitor list and supplier price updates are protected in the same way in a following change.
+
 ## 4.7 Customer Service
 
 Access to customer profiles, orders, order status, support tasks, and customer notes. Restricted from full financials, investor data, admin settings, and sensitive integrations.

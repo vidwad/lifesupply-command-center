@@ -24,6 +24,8 @@ type Asset = {
   keepForListing: boolean;
   publishedAt: Date | null;
   bigCommerceImageId: number | null;
+  uploadApprovedAt?: Date | null;
+  uploadApprovedById?: string | null;
 };
 
 const db = vi.hoisted(() => ({
@@ -31,12 +33,16 @@ const db = vi.hoisted(() => ({
     status: "approved",
     autopilotRunId: null as string | null,
     mainImageAssetId: "g1" as string | null,
+    mainImageChosenById: "u0" as string | null,
+    mainImageChosenAt: new Date("2026-12-31T20:08:30Z") as Date | null,
     startedAgainAt: null as Date | null,
     descriptionUploadApprovedAt: new Date("2026-12-31T20:08:00Z") as Date | null,
     descriptionUploadApprovedById: "u0" as string | null,
     errorMessage: null as string | null,
   },
   runStatus: "succeeded",
+  /** The unattended runs that worked on the project: creator and span. */
+  runWindows: [] as { createdById: string; createdAt: Date; completedAt: Date | null }[],
   compositions: [] as { slot: number; status: string; updatedAt: Date }[],
   assets: [] as Asset[],
   searches: [] as { status: string }[],
@@ -92,6 +98,22 @@ vi.mock("@/server/db/client", () => {
         db.listings.filter(
           (row) => row.publishingUntil != null && row.publishingUntil > where.publishingUntil.gt,
         ).length,
+    },
+    // Who holds the Super Admin marker (owner decision, 2026-12-31): "u0" set
+    // the description's upload mark in the fixture.
+    userRole: {
+      findMany: async ({ where }: { where: { userId: { in: string[] } } }) =>
+        where.userId.in.filter((id) => id === "u0").map((userId) => ({ userId })),
+    },
+    productStudioRunItem: {
+      findMany: async () =>
+        db.runWindows
+          .filter((run) => run.completedAt != null)
+          .map((run) => ({
+            startedAt: run.createdAt,
+            completedAt: run.completedAt,
+            run: { createdById: run.createdById },
+          })),
     },
     $queryRaw: async () => {
       db.locks += 1;
@@ -175,12 +197,15 @@ beforeEach(() => {
     status: "approved",
     autopilotRunId: "run-1",
     mainImageAssetId: "g1",
+    mainImageChosenById: "u0",
+    mainImageChosenAt: new Date("2026-12-31T20:08:30Z"),
     startedAgainAt: null,
     descriptionUploadApprovedAt: new Date("2026-12-31T20:08:00Z"),
     descriptionUploadApprovedById: "u0",
     errorMessage: null,
   };
   db.runStatus = "succeeded";
+  db.runWindows = [];
   db.compositions = [1, 2, 3, 4].map((slot) => ({
     slot,
     status: slot === 1 ? "generated" : "planned",
@@ -261,6 +286,7 @@ describe("startProjectAgain", () => {
     const result = await startProjectAgain({
       projectId: "p",
       actorUserId: "u1",
+      actorPermissions: ["admin.manage_roles"],
       files: [photo()],
     });
     expect(result).toEqual({ setAside: 2, photographs: 1 });
@@ -298,7 +324,12 @@ describe("startProjectAgain", () => {
   });
 
   it("with no file, leaves the project with no photograph for a seller search", async () => {
-    await startProjectAgain({ projectId: "p", actorUserId: "u1", files: [] });
+    await startProjectAgain({
+      projectId: "p",
+      actorUserId: "u1",
+      actorPermissions: ["admin.manage_roles"],
+      files: [],
+    });
     expect(db.assets.filter((a) => a.kind === "source")).toEqual([]);
     expect(db.project.status).toBe("draft");
   });
@@ -309,6 +340,7 @@ describe("startProjectAgain", () => {
       startProjectAgain({
         projectId: "p",
         actorUserId: "u1",
+        actorPermissions: ["admin.manage_roles"],
         files: [new File([Buffer.alloc(10, 1)], "notes.txt", { type: "text/plain" })],
       }),
     ).rejects.toThrow(/JPEG, PNG, or WebP/);
@@ -320,7 +352,12 @@ describe("startProjectAgain", () => {
   it("refuses while an unattended run holds the project", async () => {
     db.runStatus = "running";
     await expect(
-      startProjectAgain({ projectId: "p", actorUserId: "u1", files: [photo()] }),
+      startProjectAgain({
+        projectId: "p",
+        actorUserId: "u1",
+        actorPermissions: ["admin.manage_roles"],
+        files: [photo()],
+      }),
     ).rejects.toThrow(/unattended run/);
     expect(db.assets.some((a) => a.kind === "superseded")).toBe(false);
   });
@@ -328,12 +365,22 @@ describe("startProjectAgain", () => {
   it("refuses while a seller search runs or a linked-listing copy holds its lease", async () => {
     db.searches = [{ status: "running" }];
     await expect(
-      startProjectAgain({ projectId: "p", actorUserId: "u1", files: [photo()] }),
+      startProjectAgain({
+        projectId: "p",
+        actorUserId: "u1",
+        actorPermissions: ["admin.manage_roles"],
+        files: [photo()],
+      }),
     ).rejects.toThrow(/seller-image search/);
     db.searches = [];
     db.listings = [{ publishingUntil: new Date(Date.now() + 60_000) }];
     await expect(
-      startProjectAgain({ projectId: "p", actorUserId: "u1", files: [photo()] }),
+      startProjectAgain({
+        projectId: "p",
+        actorUserId: "u1",
+        actorPermissions: ["admin.manage_roles"],
+        files: [photo()],
+      }),
     ).rejects.toThrow(/linked listing/);
     expect(db.project.status).toBe("approved");
   });
@@ -343,7 +390,12 @@ describe("startProjectAgain", () => {
       db.searches.push({ status: "queued" });
     };
     await expect(
-      startProjectAgain({ projectId: "p", actorUserId: "u1", files: [photo()] }),
+      startProjectAgain({
+        projectId: "p",
+        actorUserId: "u1",
+        actorPermissions: ["admin.manage_roles"],
+        files: [photo()],
+      }),
     ).rejects.toThrow(/seller-image search/);
     expect(db.locks).toBe(1);
     expect(db.assets.some((a) => a.kind === "superseded")).toBe(false);
@@ -354,9 +406,82 @@ describe("startProjectAgain", () => {
   it("refuses while a publish is going", async () => {
     db.publishLogs.push({ status: "queued", createdAt: new Date() });
     await expect(
-      startProjectAgain({ projectId: "p", actorUserId: "u1", files: [photo()] }),
+      startProjectAgain({
+        projectId: "p",
+        actorUserId: "u1",
+        actorPermissions: ["admin.manage_roles"],
+        files: [photo()],
+      }),
     ).rejects.toThrow(/publish to the store/);
     expect(db.project.status).toBe("approved");
+  });
+
+  const asAdmin = () =>
+    startProjectAgain({
+      projectId: "p",
+      actorUserId: "admin",
+      actorPermissions: ["products.update", "products.approve_bigcommerce_update"],
+      files: [photo()],
+    });
+  const RUN = {
+    createdById: "u0",
+    createdAt: new Date("2026-12-31T20:04:00Z"),
+    completedAt: new Date("2026-12-31T20:10:00Z"),
+  };
+
+  it("an Admin cannot start again over a Super Admin's marks made by hand", async () => {
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin can start it again/);
+    expect(db.assets.some((a) => a.kind === "superseded")).toBe(false);
+    expect(db.project.status).toBe("approved");
+  });
+
+  it("each kind of hand mark is protected on its own", async () => {
+    // Only the description's mark.
+    db.project.mainImageAssetId = null;
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin/);
+    // Only the main-image choice.
+    db.project.mainImageAssetId = "g1";
+    db.project.descriptionUploadApprovedAt = null;
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin/);
+    // Only an upload mark on an unpublished draft.
+    db.project.mainImageAssetId = null;
+    db.assets.push({
+      id: "g2",
+      kind: "generated",
+      compositionSlot: 2,
+      revision: 1,
+      status: "approved",
+      contentHash: "h-g2",
+      origin: null,
+      keepForListing: false,
+      publishedAt: null,
+      bigCommerceImageId: null,
+      uploadApprovedAt: new Date("2026-12-31T21:00:00Z"),
+      uploadApprovedById: "u0",
+    });
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin/);
+    expect(db.project.status).toBe("approved");
+  });
+
+  it("an Admin may start again when the marks were an unattended run's, whoever started it", async () => {
+    db.runWindows = [RUN];
+    await asAdmin();
+    expect(db.project.status).toBe("draft");
+    expect(db.project.mainImageChosenById).toBeNull();
+    expect(db.project.mainImageChosenAt).toBeNull();
+  });
+
+  it("a Super Admin's choice made by hand after the run stays protected", async () => {
+    db.runWindows = [RUN];
+    db.project.mainImageChosenAt = new Date("2026-12-31T21:30:00Z");
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin/);
+  });
+
+  it("an Admin may start again a project no Super Admin marked", async () => {
+    db.project.descriptionUploadApprovedAt = null;
+    db.project.mainImageAssetId = null;
+    await asAdmin();
+    expect(db.project.status).toBe("draft");
   });
 
   it("refuses more than four photographs", async () => {
@@ -364,6 +489,7 @@ describe("startProjectAgain", () => {
       startProjectAgain({
         projectId: "p",
         actorUserId: "u1",
+        actorPermissions: ["admin.manage_roles"],
         files: [photo("a.jpg"), photo("b.jpg"), photo("c.jpg"), photo("d.jpg"), photo("e.jpg")],
       }),
     ).rejects.toThrow(/at most 4/);

@@ -55,6 +55,7 @@ import {
 } from "./autopilot-policy";
 import { publishForRun } from "./autopilot-publish";
 import { applyRunVisibility, makeVisibleForRun } from "./autopilot-visibility";
+import { mayChangeWorkOf } from "./super-admin-work";
 import {
   describeAutopilotSettings,
   parseAutopilotSettings,
@@ -261,9 +262,15 @@ export async function cancelProductStudioRun(args: {
   requireAutopilotPermission(args.actorPermissions);
   const run = await prisma.productStudioRun.findUnique({
     where: { id: args.runId },
-    select: { id: true, status: true, cancelRequestedAt: true },
+    select: { id: true, status: true, cancelRequestedAt: true, createdById: true },
   });
   if (!run) throw new ProductStudioInputError("Run not found.");
+  // A Super Admin's run is stopped only by a Super Admin (owner, 2026-12-31).
+  if (!(await mayChangeWorkOf(args.actorPermissions, [run.createdById]))) {
+    throw new ProductStudioInputError(
+      "A Super Admin started this run, so only a Super Admin can stop it.",
+    );
+  }
   if (!LIVE_RUN_STATUSES.has(run.status)) {
     throw new ProductStudioInputError("This run has already finished.");
   }
@@ -307,10 +314,17 @@ export async function deleteProductStudioRun(args: {
       imagesGenerated: true,
       stopReason: true,
       settings: true,
+      createdById: true,
       _count: { select: { items: true, projects: true } },
     },
   });
   if (!run) throw new ProductStudioInputError("Run not found.");
+  // A Super Admin's run record is deleted only by a Super Admin (owner, 2026-12-31).
+  if (!(await mayChangeWorkOf(args.actorPermissions, [run.createdById]))) {
+    throw new ProductStudioInputError(
+      "A Super Admin started this run, so only a Super Admin can delete its record.",
+    );
+  }
   if (LIVE_RUN_STATUSES.has(run.status)) {
     throw new ProductStudioInputError(
       "This run is still in progress. Stop it and let it finish before deleting its record.",

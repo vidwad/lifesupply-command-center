@@ -52,6 +52,7 @@ export async function unlinkTwinAction(
       projectId,
       productId: String(formData.get("productId") ?? ""),
       actorUserId: user.id,
+      actorPermissions: user.permissions,
     });
   } catch (error) {
     if (error instanceof ProductStudioInputError) return { error: error.message };
