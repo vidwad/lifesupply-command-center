@@ -2,6 +2,41 @@ import { buildDepictionQaRules, buildDepictionRules, type ProductMode } from "./
 import { aspectPhrase, detectAspect } from "./prompt-controls";
 import type { ProductStudioCompositionBrief } from "./types";
 
+/** A site on the operator's competitor list, as the prompts name it. */
+export type PromptListedSite = { name: string; host: string; siteType: string };
+
+const SITE_KIND: Record<string, string> = {
+  manufacturer: "manufacturer",
+  distributor: "distributor",
+  competitor_retailer: "retailer",
+  marketplace: "marketplace",
+};
+
+/**
+ * The operator's list in a prompt (owner decisions, 2026-12-31). Restricted:
+ * the search is limited to these sites by the tool, and the model is told so.
+ * Open: the list is named as the sites to look at first.
+ */
+export function listedSitesBlock(
+  sites: readonly PromptListedSite[] | undefined,
+  restricted: boolean,
+): string {
+  if (!sites || sites.length === 0) return "";
+  const lines = sites
+    .map((site) => `  - ${site.name} (${site.host}, ${SITE_KIND[site.siteType] ?? "site"})`)
+    .join("\n");
+  return restricted
+    ? `OPERATOR'S LISTED SITES (this search is limited to them; manufacturers first)
+${lines}
+If none of these sites has the exact product, return what you found, however little, and say so in warnings. Do not guess from other sites.
+
+`
+    : `OPERATOR'S LISTED SITES (search these first, manufacturers first; use other sites only for what they do not have)
+${lines}
+
+`;
+}
+
 export function buildProductResearchPrompt(args: {
   title: string;
   shortDescription: string;
@@ -11,6 +46,9 @@ export function buildProductResearchPrompt(args: {
    * than a photograph of the operator's own stock (competitor-images.ts).
    */
   referenceNotes?: readonly string[];
+  /** The operator's list (2026-12-31), and whether the search is limited to it. */
+  listedSites?: readonly PromptListedSite[];
+  restrictedToListedSites?: boolean;
 }): string {
   const notes = args.referenceNotes ?? [];
   const provenance =
@@ -28,7 +66,7 @@ USER-SUPPLIED INPUT
 - Authoritative reference photographs attached: ${args.sourcePhotoCount}
 ${provenance}- Research date: ${new Date().toISOString().slice(0, 10)}
 
-TASK
+${listedSitesBlock(args.listedSites, args.restrictedToListedSites === true)}TASK
 0. Classify the product as "new_sealed" or "used" in identifiedProduct.productMode. Use "new_sealed" only for a factory-sealed, mass-produced retail item whose contents are identical across every unit and are published by the manufacturer. Use "used" for second-hand, open-box, refurbished, or any item whose condition and included accessories vary per unit. When in doubt choose "used".
    Then populate identifiedProduct.depictableSpec: the manufacturer-specified physical attributes a product photograph may legitimately show, each stated precisely enough to draw and each traceable to a source you cite (for example the exact graduation scale and range, needle gauge and length, cap colour, pack configuration, case count). Leave it empty for "used" products. Never include serial numbers, lot codes, expiry dates, or regulatory identifiers such as NRC/NDC, GS1/DI, or UDI — those are unit-specific or regulated and must never be depicted.
 1. Identify the exact product variant shown. Treat attached photographs as authoritative for physical identity and condition. If text and photographs conflict, flag the conflict and do not silently substitute a different generation or model.
@@ -73,6 +111,9 @@ export function buildSellerImageSearchPrompt(args: {
   identifiers: readonly string[];
   ownStoreHosts: readonly string[];
   maxCandidates: number;
+  /** The operator's list (2026-12-31), and whether the search is limited to it. */
+  listedSites?: readonly PromptListedSite[];
+  restrictedToListedSites?: boolean;
 }): string {
   const identifiers =
     args.identifiers.length > 0 ? args.identifiers.map((item) => "- " + item).join("\n") : "- none";
@@ -87,7 +128,7 @@ PRODUCT
 ${identifiers}
 - Research date: ${new Date().toISOString().slice(0, 10)}
 
-TASK
+${listedSitesBlock(args.listedSites, args.restrictedToListedSites === true)}TASK
 1. Identify the exact product: brand, model or product code, size or variant, and pack configuration. State it in one line in productIdentified. If the title and description do not pin down one variant, say so in warnings and keep only listings that match every identifier given.
 2. Search for current listings of this exact product. Look for the manufacturer's own product page first, then authorised distributors, then specialist retailers and marketplaces. Return up to ${String(args.maxCandidates)} candidates, at most one per seller, each with sourceType set accordingly.
 3. For each candidate give the listing page URL and the direct URL of the listing's main product image: the image file a browser would load (typically ending in .jpg, .jpeg, .png or .webp, or served by an image CDN), not the page URL, not a thumbnail sprite, not a logo, not a search-results page. Prefer a plain packshot of the product or its retail packaging on a neutral background (imageKind "packshot" or "packaging") over lifestyle photography or composites with text overlays; record imageKind honestly.

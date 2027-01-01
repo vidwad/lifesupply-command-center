@@ -4,8 +4,10 @@ import { ExternalLink, Globe, ImageOff, Loader2, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { latestImageSearch } from "@/server/services/product-studio/competitor-images";
+import { loadListedSites } from "@/server/services/product-studio/listed-sites";
 
 import { queueImageSearchAction, selectSellerImageAction } from "../actions";
+import { ListedBadge } from "../listed-badge";
 import { StudioActionForm } from "../studio-action-form";
 import { SearchPoller } from "./search-poller";
 
@@ -45,7 +47,10 @@ export async function SellerImagePanel({
   projectId: string;
   enabled: boolean;
 }): Promise<React.JSX.Element> {
-  const search = await latestImageSearch(projectId);
+  const [search, photoSites] = await Promise.all([
+    latestImageSearch(projectId),
+    loadListedSites("photos"),
+  ]);
   const busy = search?.status === "queued" || search?.status === "running";
   const candidates = search?.status === "succeeded" ? search.candidates : [];
   return (
@@ -137,6 +142,7 @@ export async function SellerImagePanel({
                     <Badge variant="outline" className="text-[10px]">
                       {SOURCE_LABEL[candidate.sourceType ?? ""] ?? "Seller"}
                     </Badge>
+                    <ListedBadge url={candidate.pageUrl} sites={photoSites} />
                     <span>{KIND_LABEL[candidate.imageKind ?? ""] ?? "image"}</span>
                     {candidate.width && candidate.height ? (
                       <span>

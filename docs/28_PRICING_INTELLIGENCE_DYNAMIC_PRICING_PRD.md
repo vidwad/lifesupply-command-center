@@ -1484,6 +1484,6 @@ up, or one from before creators were recorded, governs ahead of any newer rule
 
 Managing the list needs `pricing.manage_competitors`; it is no longer behind the Pricing
 Intelligence switch, since it changes nothing outside the Command Center and Product Studio reads it
-too. Product Studio's searches use the list in the next change: listed sites first, the open web only
-when none of them has the product, with those results labelled.
+too. Product Studio's searches use the list (docs/27 §2.8): listed sites first, the open web only when
+none of them has the product, with those results labelled.
 

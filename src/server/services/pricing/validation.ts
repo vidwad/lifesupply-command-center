@@ -6,6 +6,8 @@
  * before persistence so audit before/after diffs stay meaningful.
  */
 
+import { isOwnStoreHost } from "@/lib/own-stores";
+
 export class PricingValidationError extends Error {
   constructor(message: string) {
     super(message);
@@ -104,6 +106,12 @@ export function validateCompetitorInput(input: CompetitorInput): CompetitorInput
     );
   }
   const baseUrl = requireHttpUrl(input.baseUrl, "Base URL");
+  const host = competitorHostKey(baseUrl);
+  if (host && isOwnStoreHost(host)) {
+    throw new PricingValidationError(
+      "That is one of our own stores, so it cannot be on the competitor list.",
+    );
+  }
   const currency = input.currency.trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) {
     throw new PricingValidationError("Currency must be a 3-letter ISO code (e.g. CAD).");

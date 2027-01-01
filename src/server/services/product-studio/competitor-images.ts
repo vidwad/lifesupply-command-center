@@ -30,17 +30,26 @@ import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import sharp from "sharp";
 
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
+import { isOwnStoreHost } from "@/lib/own-stores";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
+import { logger } from "@/server/logger";
 import { inngest } from "@/server/inngest/client";
 import { requireFeature } from "@/server/services/feature-flags";
 
 import { assertNotUnderAutopilot, ProductStudioInputError } from "./index";
-import { searchSellerProductImages } from "./openai";
+import {
+  allowedDomainsOf,
+  listedSiteFor,
+  loadListedSites,
+  MAX_ALLOWED_DOMAINS,
+  type ListedSite,
+} from "./listed-sites";
+import { isNothingFound, searchSellerProductImages, UnverifiableResearchError } from "./openai";
 import { shrinkForReport } from "./report-images";
 import { reportThumbnailFor } from "./report-thumbnails";
 import { MAX_SOURCE_PHOTOS, sourcePhotosLocked } from "./source-photos";
@@ -52,13 +61,7 @@ const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 20_000;
 
-/** The operator's own storefronts. Their images are the catalogue's, never a competitor's. */
-export const OWN_STORE_HOSTS = [
-  "lifesupply.ca",
-  "wellmartmedical.com",
-  "lifesupplyclinics.com",
-  "balkowitsch.com",
-];
+export { isOwnStoreHost, OWN_STORE_HOSTS } from "@/lib/own-stores";
 
 /** The registrable host of a URL, www-insensitive; "" when it does not parse. */
 export function hostOf(url: string): string {
@@ -67,11 +70,6 @@ export function hostOf(url: string): string {
   } catch {
     return "";
   }
-}
-
-export function isOwnStoreHost(host: string): boolean {
-  const h = host.replace(/^www\./i, "").toLowerCase();
-  return OWN_STORE_HOSTS.some((own) => h === own || h.endsWith("." + own));
 }
 
 const SOURCE_RANK: Record<SellerImageCandidate["sourceType"], number> = {
@@ -335,14 +333,19 @@ function rankCandidate(a: ChoosableCandidate, b: ChoosableCandidate): number {
 export function chooseSellerImage(
   candidates: readonly ChoosableCandidate[],
   exclude: { hashes?: ReadonlySet<string>; pageUrls?: ReadonlySet<string> } = {},
+  /** The sites ticked for photos (2026-12-31): one of theirs is preferred. */
+  listedSites: readonly ListedSite[] = [],
 ): { candidateId: string; reason: string } | null {
-  const usable = candidates.filter(
+  const allUsable = candidates.filter(
     (item) =>
       item.contentHash &&
       !item.fetchError &&
       !exclude.hashes?.has(item.contentHash) &&
       !(item.pageUrl != null && exclude.pageUrls?.has(item.pageUrl)),
   );
+  // A usable image from a listed site is taken before any other.
+  const fromList = allUsable.filter((item) => listedSiteFor(item.pageUrl, listedSites) != null);
+  const usable = fromList.length > 0 ? fromList : allUsable;
   if (usable.length === 0) return null;
   const byHash = new Map<string, ChoosableCandidate[]>();
   for (const item of usable) {
@@ -493,10 +496,24 @@ export async function sourceSellerImageForRun(args: {
   runId: string;
 }): Promise<RunSellerImageOutcome> {
   await requireFeature(FEATURE_FLAGS.PRODUCT_STUDIO);
+  // What the project was started again from (2026-12-31) is not taken again,
+  // and does not count as a usable image when deciding whether the listed
+  // sites were enough.
+  const setAside = await prisma.productStudioAsset.findMany({
+    where: { projectId: args.projectId, kind: "superseded", compositionSlot: null },
+    select: { contentHash: true, sellerCandidate: { select: { pageUrl: true } } },
+  });
+  const exclude = {
+    hashes: new Set(setAside.map((asset) => asset.contentHash)),
+    pageUrls: new Set(
+      setAside.flatMap((asset) => (asset.sellerCandidate ? [asset.sellerCandidate.pageUrl] : [])),
+    ),
+  };
   const { search } = await createSearchRow(args.projectId, args.actorUserId);
   const result = await runCompetitorImageSearch({
     searchId: search.id,
     actorUserId: args.actorUserId,
+    exclude,
   });
   const candidates = await prisma.productStudioImageCandidate.findMany({
     where: { searchId: search.id },
@@ -513,17 +530,7 @@ export async function sourceSellerImageForRun(args: {
       fetchError: true,
     },
   });
-  // What the project was started again from (2026-12-31) is not taken again.
-  const setAside = await prisma.productStudioAsset.findMany({
-    where: { projectId: args.projectId, kind: "superseded", compositionSlot: null },
-    select: { contentHash: true, sellerCandidate: { select: { pageUrl: true } } },
-  });
-  const choice = chooseSellerImage(candidates, {
-    hashes: new Set(setAside.map((asset) => asset.contentHash)),
-    pageUrls: new Set(
-      setAside.flatMap((asset) => (asset.sellerCandidate ? [asset.sellerCandidate.pageUrl] : [])),
-    ),
-  });
+  const choice = chooseSellerImage(candidates, exclude, await loadListedSites("photos"));
   if (!choice) return { searchId: search.id, candidates: result.candidates, chosen: null };
   const chosen = candidates.find((item) => item.id === choice.candidateId)!;
   const assetId = await selectCompetitorImage({
@@ -550,6 +557,98 @@ export type ImageSearchJobResult = {
   fetched: number;
 };
 
+type SearchPass = {
+  scope: "listed" | "open_web";
+  call: Awaited<ReturnType<typeof searchSellerProductImages>>;
+  kept: SellerImageCandidate[];
+  dropped: { host: string; reason: string }[];
+  dropWarnings: string[];
+  rows: Prisma.ProductStudioImageCandidateCreateManyInput[];
+  fetched: number;
+};
+
+/** Fetched images of a search that are not excluded (set aside after a restart). Pure. */
+export function usableCount(
+  pass: Pick<SearchPass, "rows">,
+  exclude: { hashes?: ReadonlySet<string>; pageUrls?: ReadonlySet<string> } = {},
+): number {
+  return pass.rows.filter(
+    (row) =>
+      row.contentHash != null &&
+      !row.fetchError &&
+      !exclude.hashes?.has(row.contentHash) &&
+      !exclude.pageUrls?.has(row.pageUrl),
+  ).length;
+}
+
+/** Checks one search's listings against its evidence and fetches their images. */
+async function gatherPass(
+  scope: SearchPass["scope"],
+  call: SearchPass["call"],
+  searchId: string,
+  projectId: string,
+): Promise<SearchPass> {
+  const { kept, dropped } = reconcileCandidatesWithEvidence(
+    call.result.candidates,
+    call.evidenceUrls,
+  );
+  const dropWarnings =
+    dropped.length > 0
+      ? [
+          "Dropped " +
+            String(dropped.length) +
+            " listing" +
+            (dropped.length === 1 ? "" : "s") +
+            ": " +
+            dropped.map((item) => item.host + " (" + item.reason + ")").join(", ") +
+            ".",
+        ]
+      : [];
+  // One fetch at a time: each image is up to 8 MiB and the thumbnail is
+  // made before the next is read, so the worker holds one image at once.
+  const rows: Prisma.ProductStudioImageCandidateCreateManyInput[] = [];
+  let fetched = 0;
+  for (const [index, candidate] of kept.entries()) {
+    const outcome = await fetchCandidateImage(candidate.imageUrl);
+    const base = {
+      searchId,
+      projectId,
+      sellerName: candidate.sellerName,
+      pageTitle: candidate.pageTitle,
+      pageUrl: candidate.pageUrl,
+      imageUrl: candidate.imageUrl,
+      sourceType: candidate.sourceType,
+      imageKind: candidate.imageKind,
+      notes: candidate.whyMatch,
+      matchConfidence: candidate.matchConfidence,
+      sortOrder: index,
+    };
+    if (!outcome.ok) {
+      rows.push({ ...base, fetchError: outcome.reason });
+      continue;
+    }
+    const thumbnail = await shrinkForReport({
+      contentType: outcome.image.contentType,
+      data: outcome.image.data,
+    });
+    if (!thumbnail) {
+      rows.push({ ...base, fetchError: "The image could not be decoded for a thumbnail." });
+      continue;
+    }
+    fetched += 1;
+    rows.push({
+      ...base,
+      contentType: outcome.image.contentType,
+      bytes: outcome.image.bytes,
+      width: outcome.image.width,
+      height: outcome.image.height,
+      contentHash: outcome.image.contentHash,
+      thumbnail: Buffer.from(thumbnail.data),
+    });
+  }
+  return { scope, call, kept, dropped, dropWarnings, rows, fetched };
+}
+
 /**
  * Runs one queued search on the worker: the web-search call, the evidence
  * check, then one bounded fetch per kept seller, sequentially so memory
@@ -559,6 +658,12 @@ export type ImageSearchJobResult = {
 export async function runCompetitorImageSearch(args: {
   searchId: string;
   actorUserId: string;
+  /**
+   * Images that do not count as usable (a run's set-aside photographs after a
+   * restart, 2026-12-31): a listed search that finds only these goes on to
+   * the open web.
+   */
+  exclude?: { hashes?: ReadonlySet<string>; pageUrls?: ReadonlySet<string> };
 }): Promise<ImageSearchJobResult> {
   await requireFeature(FEATURE_FLAGS.PRODUCT_STUDIO);
   const search = await prisma.productStudioImageSearch.update({
@@ -577,74 +682,157 @@ export async function runCompetitorImageSearch(args: {
   });
   const project = search.project;
   try {
-    const call = await searchSellerProductImages({
-      title: project.title,
-      shortDescription: project.shortDescription,
-      identifiers: [
-        project.product?.brand ? "Brand: " + project.product.brand : null,
-        project.product?.sku ? "SKU: " + project.product.sku : null,
-        project.product?.name ? "Catalogue name: " + project.product.name : null,
-      ].filter((item): item is string => item != null),
+    const identifiers = [
+      project.product?.brand ? "Brand: " + project.product.brand : null,
+      project.product?.sku ? "SKU: " + project.product.sku : null,
+      project.product?.name ? "Catalogue name: " + project.product.name : null,
+    ].filter((item): item is string => item != null);
+    // Listed sites first (owner decisions, 2026-12-31): a search limited to
+    // the sites ticked for photos, and the open web only when none of them
+    // gave a usable image. Each search is logged as its own AI output.
+    const sites = await loadListedSites("photos");
+    const sent = sites.slice(0, MAX_ALLOWED_DOMAINS);
+    const passes: SearchPass[] = [];
+    const scopeWarnings: string[] = [];
+    // Each search is logged as soon as it returns, so a later failure cannot
+    // lose the record of one already made (and billed).
+    const logPass = async (
+      scope: SearchPass["scope"],
+      made: {
+        prompt: string;
+        rawOutput: string;
+        modelName: string;
+        usage: unknown;
+        evidenceUrls: string[];
+      },
+      details: {
+        structured: unknown;
+        kept: string[];
+        dropped: unknown;
+        fetched: number;
+        warnings: string[];
+        used: boolean;
+      },
+    ) => {
+      // Best effort: a failed log must never stop the search going on to the
+      // open web (the call is still in the usage ledger).
+      try {
+        await prisma.aiOutput.create({
+          data: {
+            userId: args.actorUserId,
+            modelProvider: "openai",
+            modelName: made.modelName,
+            module: "product_studio_image_search",
+            prompt: made.prompt,
+            output: made.rawOutput,
+            // A JSON column takes Prisma.JsonNull, never a plain null.
+            structuredOutput:
+              details.structured == null
+                ? Prisma.JsonNull
+                : (details.structured as Prisma.InputJsonValue),
+            sourceReferences: {
+              projectId: project.id,
+              searchId: search.id,
+              searchScope: scope,
+              usedForCandidates: details.used,
+              listedSites: sent.map((site) => site.host),
+              keptListingUrls: details.kept,
+              droppedListings: details.dropped as Prisma.InputJsonValue,
+              verifiedWebSearchUrls: made.evidenceUrls,
+              fetchedImages: details.fetched,
+              observedAt: new Date().toISOString(),
+            },
+            tokenUsage: made.usage as Prisma.InputJsonValue,
+            status: "generated",
+            assumptions: [],
+            warnings: details.warnings,
+            confidence: null,
+          },
+        });
+      } catch (error) {
+        logger.error(
+          {
+            projectId: project.id,
+            message: error instanceof Error ? error.message : String(error),
+          },
+          "product studio: could not log a listed-sites search",
+        );
+      }
+    };
+    let listedOutcome: "not_tried" | "used" | "no_usable_image" | "nothing_checkable" | "refused" =
+      "not_tried";
+    if (sent.length > 0) {
+      try {
+        const call = await searchSellerProductImages({
+          title: project.title,
+          shortDescription: project.shortDescription,
+          identifiers,
+          // The restricted prompt names only the sites the tool is given.
+          listedSites: sent,
+          allowedDomains: allowedDomainsOf(sent),
+        });
+        passes.push(await gatherPass("listed", call, search.id, project.id));
+      } catch (error) {
+        if (!isNothingFound(error)) throw error;
+        listedOutcome =
+          error instanceof UnverifiableResearchError ? "nothing_checkable" : "refused";
+        if (error instanceof UnverifiableResearchError && error.call) {
+          await logPass("listed", error.call, {
+            structured: null,
+            kept: [],
+            dropped: [],
+            fetched: 0,
+            warnings: [error.message],
+            used: false,
+          });
+        }
+        scopeWarnings.push(
+          "The listed sites gave nothing that could be checked: " +
+            (error instanceof Error ? error.message : String(error)),
+        );
+      }
+    }
+    let chosen = passes.find((pass) => usableCount(pass, args.exclude) > 0);
+    if (passes.length > 0) {
+      const listed = passes[0]!;
+      if (!chosen) listedOutcome = "no_usable_image";
+      else listedOutcome = "used";
+      if (!chosen) {
+        await logPass("listed", listed.call, {
+          structured: listed.call.result,
+          kept: listed.kept.map((item) => item.pageUrl),
+          dropped: listed.dropped,
+          fetched: listed.fetched,
+          warnings: [...listed.call.result.warnings, ...listed.dropWarnings],
+          used: false,
+        });
+      }
+    }
+    if (!chosen) {
+      const call = await searchSellerProductImages({
+        title: project.title,
+        shortDescription: project.shortDescription,
+        identifiers,
+        listedSites: sites,
+      });
+      chosen = await gatherPass("open_web", call, search.id, project.id);
+      passes.push(chosen);
+      if (sites.length > 0) {
+        scopeWarnings.push(
+          "None of the listed sites had a usable image of this product, so the open web was searched. These images are from sites outside the list.",
+        );
+      }
+    }
+    const { call, kept, dropped, rows, fetched } = chosen;
+    const warnings = [...call.result.warnings, ...chosen.dropWarnings, ...scopeWarnings];
+    await logPass(chosen.scope, call, {
+      structured: call.result,
+      kept: kept.map((item) => item.pageUrl),
+      dropped,
+      fetched,
+      warnings,
+      used: true,
     });
-    const { kept, dropped } = reconcileCandidatesWithEvidence(
-      call.result.candidates,
-      call.evidenceUrls,
-    );
-    const warnings = [...call.result.warnings];
-    if (dropped.length > 0) {
-      warnings.push(
-        "Dropped " +
-          String(dropped.length) +
-          " listing" +
-          (dropped.length === 1 ? "" : "s") +
-          ": " +
-          dropped.map((item) => item.host + " (" + item.reason + ")").join(", ") +
-          ".",
-      );
-    }
-
-    // One fetch at a time: each image is up to 8 MiB and the thumbnail is
-    // made before the next is read, so the worker holds one image at once.
-    const rows: Prisma.ProductStudioImageCandidateCreateManyInput[] = [];
-    let fetched = 0;
-    for (const [index, candidate] of kept.entries()) {
-      const outcome = await fetchCandidateImage(candidate.imageUrl);
-      const base = {
-        searchId: search.id,
-        projectId: project.id,
-        sellerName: candidate.sellerName,
-        pageTitle: candidate.pageTitle,
-        pageUrl: candidate.pageUrl,
-        imageUrl: candidate.imageUrl,
-        sourceType: candidate.sourceType,
-        imageKind: candidate.imageKind,
-        notes: candidate.whyMatch,
-        matchConfidence: candidate.matchConfidence,
-        sortOrder: index,
-      };
-      if (!outcome.ok) {
-        rows.push({ ...base, fetchError: outcome.reason });
-        continue;
-      }
-      const thumbnail = await shrinkForReport({
-        contentType: outcome.image.contentType,
-        data: outcome.image.data,
-      });
-      if (!thumbnail) {
-        rows.push({ ...base, fetchError: "The image could not be decoded for a thumbnail." });
-        continue;
-      }
-      fetched += 1;
-      rows.push({
-        ...base,
-        contentType: outcome.image.contentType,
-        bytes: outcome.image.bytes,
-        width: outcome.image.width,
-        height: outcome.image.height,
-        contentHash: outcome.image.contentHash,
-        thumbnail: Buffer.from(thumbnail.data),
-      });
-    }
 
     await prisma.$transaction(async (tx) => {
       if (rows.length > 0) {
@@ -659,31 +847,6 @@ export async function runCompetitorImageSearch(args: {
           completedAt: new Date(),
         },
       });
-      await tx.aiOutput.create({
-        data: {
-          userId: args.actorUserId,
-          modelProvider: "openai",
-          modelName: call.modelName,
-          module: "product_studio_image_search",
-          prompt: call.prompt,
-          output: call.rawOutput,
-          structuredOutput: call.result as Prisma.InputJsonValue,
-          sourceReferences: {
-            projectId: project.id,
-            searchId: search.id,
-            keptListingUrls: kept.map((item) => item.pageUrl),
-            droppedListings: dropped,
-            verifiedWebSearchUrls: call.evidenceUrls,
-            fetchedImages: fetched,
-            observedAt: new Date().toISOString(),
-          },
-          tokenUsage: call.usage,
-          status: "generated",
-          assumptions: [],
-          warnings,
-          confidence: null,
-        },
-      });
     });
     await writeAudit({
       actorUserId: args.actorUserId,
@@ -694,6 +857,8 @@ export async function runCompetitorImageSearch(args: {
         searchId: search.id,
         model: call.modelName,
         productIdentified: call.result.productIdentified,
+        searchScope: chosen.scope,
+        listedOutcome,
         candidates: rows.length,
         fetched,
         listingUrls: kept.map((item) => item.pageUrl),

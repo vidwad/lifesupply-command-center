@@ -77,7 +77,12 @@ describe("choosing a seller image after a restart", () => {
     expect(code).toContain(
       'where: { projectId: args.projectId, kind: "superseded", compositionSlot: null },',
     );
-    expect(code).toContain("const choice = chooseSellerImage(candidates, {");
+    // The set-aside images are excluded from the search's "usable" count and
+    // from the choice (2026-12-31).
+    expect(code).toContain("exclude,\n  });");
+    expect(code).toContain(
+      'const choice = chooseSellerImage(candidates, exclude, await loadListedSites("photos"));',
+    );
     expect(code).toContain("hashes: new Set(setAside.map((asset) => asset.contentHash)),");
   });
 });
