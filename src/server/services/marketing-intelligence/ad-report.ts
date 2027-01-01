@@ -473,6 +473,24 @@ export function reportSums(rows: readonly AdReportRow[]): {
   };
 }
 
+/** Which figures the rows carry at all: a sum over a column the file lacks is not a zero. */
+export function reportPresence(rows: readonly AdReportRow[]): {
+  spend: boolean;
+  impressions: boolean;
+  clicks: boolean;
+  conversions: boolean;
+  conversionValue: boolean;
+} {
+  const has = (pick: (r: AdReportRow) => number | null) => rows.some((r) => pick(r) != null);
+  return {
+    spend: has((r) => r.spend),
+    impressions: has((r) => r.impressions),
+    clicks: has((r) => r.clicks),
+    conversions: has((r) => r.conversions),
+    conversionValue: has((r) => r.conversionValue),
+  };
+}
+
 /**
  * Whether the rows read add up to one of the file's own totals rows (Google
  * writes several: account, campaigns, filtered). "none" when the file has no

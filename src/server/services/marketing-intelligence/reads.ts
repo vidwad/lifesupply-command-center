@@ -27,6 +27,8 @@ export type CampaignFigures = {
   /** Days that carried impressions and clicks: fewer than `days` means those sums are partial. */
   daysWithImpressions: number;
   daysWithClicks: number;
+  /** Campaign-days with a reported conversions figure; fewer than `days` makes ROAS partial. */
+  daysWithConversions: number;
   /** The platform's reported conversions; null when the imports held none. */
   conversions: number | null;
   conversionValue: number | null;
@@ -48,6 +50,12 @@ export type AccountPerformance = {
   conversionBasis: string[];
   /** The days held for the period, from the figures that count. */
   daysHeld: number;
+  /**
+   * Days of the period inside a confirmed spend import's date span. An
+   * export leaves out days with no activity, so a day covered by an import
+   * but absent from it is a day of no spend, not a missing day.
+   */
+  daysCovered: number;
   firstDate: string | null;
   lastDate: string | null;
   lastConfirmedAt: Date | null;
@@ -117,15 +125,18 @@ export function summariseCampaigns(
       clicks: null,
       daysWithImpressions: 0,
       daysWithClicks: 0,
+      daysWithConversions: 0,
       conversions: null,
       conversionValue: null,
       days: 0,
     });
   }
   const dates: string[] = [];
+  const spendDays = new Set<string>();
   for (const fact of daily) {
     const figures = byCampaign.get(fact.adCampaignId);
     if (!figures) continue;
+    spendDays.add(campaignDayKey(fact));
     figures.spend = (figures.spend ?? 0) + Number(fact.spend);
     figures.impressions = add(figures.impressions, fact.impressions);
     figures.clicks = add(figures.clicks, fact.clicks);
@@ -140,6 +151,14 @@ export function summariseCampaigns(
     if (!figures) continue;
     figures.conversions = add(figures.conversions, n(fact.conversions));
     figures.conversionValue = add(figures.conversionValue, n(fact.conversionValue));
+    // Counted against the spend days: a conversion on a day with no spend row
+    // is still in the totals, but does not stand in for a spend day's figure.
+    if (
+      (fact.conversions != null || fact.conversionValue != null) &&
+      spendDays.has(campaignDayKey(fact))
+    ) {
+      figures.daysWithConversions += 1;
+    }
   }
   const list = [...byCampaign.values()]
     .filter((c) => c.days > 0 || c.conversions != null)
@@ -160,6 +179,30 @@ export function summariseCampaigns(
   };
 }
 
+/**
+ * Pure: how many days of [from, to] fall inside any of the spans. A span
+ * with `heldDays` (an import that rejected rows) covers only the days it
+ * holds rows for: a day whose rows were all rejected is not covered.
+ */
+export function daysCoveredBySpans(
+  spans: ReadonlyArray<{ from: Date | null; to: Date | null; heldDays?: ReadonlySet<number> }>,
+  from: string,
+  to: string,
+): number {
+  const start = Date.parse(from + "T00:00:00Z");
+  const end = Date.parse(to + "T00:00:00Z");
+  const covered = new Set<number>();
+  for (const span of spans) {
+    if (!span.from || !span.to) continue;
+    const a = Math.max(start, span.from.getTime());
+    const b = Math.min(end, span.to.getTime());
+    for (let t = a; t <= b; t += 86_400_000) {
+      if (!span.heldDays || span.heldDays.has(t)) covered.add(t);
+    }
+  }
+  return covered.size;
+}
+
 export function totalsOf(campaigns: readonly CampaignFigures[]): AccountPerformance["totals"] {
   let total: AccountPerformance["totals"] = {
     spend: null,
@@ -167,6 +210,7 @@ export function totalsOf(campaigns: readonly CampaignFigures[]): AccountPerforma
     clicks: null,
     daysWithImpressions: 0,
     daysWithClicks: 0,
+    daysWithConversions: 0,
     conversions: null,
     conversionValue: null,
     days: 0,
@@ -178,6 +222,7 @@ export function totalsOf(campaigns: readonly CampaignFigures[]): AccountPerforma
       clicks: add(total.clicks, c.clicks),
       daysWithImpressions: total.daysWithImpressions + c.daysWithImpressions,
       daysWithClicks: total.daysWithClicks + c.daysWithClicks,
+      daysWithConversions: total.daysWithConversions + c.daysWithConversions,
       conversions: add(total.conversions, c.conversions),
       conversionValue: add(total.conversionValue, c.conversionValue),
       // Campaign-days, so the impression and click day counts compare with it.
@@ -255,6 +300,24 @@ export async function storeAdPerformance(input: {
         select: { confirmedAt: true },
       }),
     ]);
+    const spans = await prisma.marketingImportRun.findMany({
+      where: {
+        adAccountId: account.id,
+        status: "confirmed",
+        grain: "campaign_daily",
+        dateFrom: { lte: range.lte },
+        dateTo: { gte: range.gte },
+      },
+      select: { id: true, dateFrom: true, dateTo: true, rowsRejected: true },
+    });
+    // Days each import holds rows for within the period, used only for an
+    // import that rejected rows: a day whose rows were all rejected is a gap.
+    const heldByRun = new Map<string, Set<number>>();
+    for (const f of daily) {
+      const held = heldByRun.get(f.importRun.id) ?? new Set<number>();
+      held.add(f.date.getTime());
+      heldByRun.set(f.importRun.id, held);
+    }
     const summary = summariseCampaigns(
       account.campaigns,
       daily.map((f) => ({ ...f, run: f.importRun })),
@@ -270,6 +333,15 @@ export async function storeAdPerformance(input: {
       totals: totalsOf(summary.campaigns),
       conversionBasis: summary.conversionBasis,
       daysHeld: summary.daysHeld,
+      daysCovered: daysCoveredBySpans(
+        spans.map((r) => ({
+          from: r.dateFrom,
+          to: r.dateTo,
+          ...(r.rowsRejected > 0 ? { heldDays: heldByRun.get(r.id) ?? new Set<number>() } : {}),
+        })),
+        input.from,
+        input.to,
+      ),
       firstDate: summary.firstDate,
       lastDate: summary.lastDate,
       lastConfirmedAt: last?.confirmedAt ?? null,
@@ -310,6 +382,26 @@ export async function listAdAccountsWithRuns(storeId?: string) {
           reverseReason: true,
         },
       },
+    },
+  });
+}
+
+/** One import with its preview, for the confirmation screen. */
+export async function getImportRun(id: string) {
+  return prisma.marketingImportRun.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      status: true,
+      fileName: true,
+      grain: true,
+      preview: true,
+      createdAt: true,
+      confirmedAt: true,
+      adAccount: {
+        select: { id: true, platform: true, externalId: true, name: true, currency: true },
+      },
+      store: { select: { name: true } },
     },
   });
 }

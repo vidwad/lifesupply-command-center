@@ -186,6 +186,64 @@ action (stored as its own grain, with no spend). The module calls no platform, s
 background job, writes only its own tables and the audit log, and deletes nothing; a test reads the
 module for it. Tests use synthetic reports and an in-memory database only.
 
-Next, MI-01b: the Marketing Intelligence route (Overview, Channels and Campaigns, Data Health, the
-import page) on these reads, gated by `marketing.view`, imports also needing
-`admin.manage_integrations`.
+## 9. MI-01b: the Marketing Intelligence screen (coded December 31, 2026)
+
+Stacked on MI-01a and held with it (D-8). `/marketing/intelligence`, in the sidebar under Marketing &
+Analytics and linked from the Marketing page; `marketing.view`.
+
+- **Filters:** store; period (last 7, 30 or 90 days, month to date, prior month, year to date,
+  trailing 12 months, custom), inclusive days, with a period that includes today marked incomplete
+  (`period.ts`).
+- **Overview:** store-wide spend, TACoS and net sales per ad dollar from accounts in the store's
+  currency only (others named, never added), against the store's gross product sales for the same
+  days, as estimates that say account days and store days have different boundaries; then each
+  account's spend, reported conversion value, platform-reported ROAS and ACoS, reported
+  conversions, cost per reported conversion, CTR and CPC (`overview.ts`, all from `metrics.ts`).
+  An account with no imported days is unknown; part of the period imported is partial and says
+  so; with no account every paid figure is "not connected". A "Not yet available" card names
+  contribution after marketing, de-duplicated paid revenue, new-customer CAC, incremental ROI and
+  the MI-03 sources, and why.
+- **Channels & Campaigns:** each account's campaigns with spend, impressions, clicks, CTR, CPC,
+  reported conversions and value, ROAS and days, in the account's currency; unknown shown as
+  unknown; partial click days noted.
+- **Data Health:** orders (last successful sync), GA4 (days held, stale), each ad account (imports
+  confirmed and pending, days held, rejects, stale), Google Ads and Microsoft Advertising when no
+  account exists, Search Console and Merchant Center not connected (`health.ts`).
+- **Import** (`/marketing/intelligence/import`, also `admin.manage_integrations`, checked on the
+  server by every action): record an account, upload, preview, confirm or discard, reverse with a
+  reason; import history per account.
+
+Independent review (approve with fixes), fixed with tests:
+
+- **Same days on both sides.** TACoS and gross sales per ad dollar are shown only when every account
+  in the store's currency holds spend for every day of the period, and order lines are held for at
+  least 99% of the period's orders; otherwise they are unavailable and say why. Presets end
+  yesterday, since today is never complete in orders or exports.
+- **The sales basis is named:** "TACoS (gross sales)" and "Gross sales per ad dollar (MER)", over
+  order-line sales before tax and order discounts, not net sales.
+- **Ratios over matching days only:** CPC and CTR are unavailable when clicks or impressions cover
+  fewer campaign-days than spend; ROAS, ACoS and cost per conversion when conversions do. The
+  campaigns table follows the same rule (`campaignRatios`).
+- **The import preview** says "Not in the file" for a figure the file lacks, never zero.
+- **Bounded reads:** a custom period is at most 366 days; the Data Health view reads no ad figures.
+- Built-in object names and impossible dates are refused in the filters; a failed sales read says
+  so rather than "not connected"; outcome messages travel in a short-lived cookie, not the address;
+  the upload's size is checked before it is read; the reversal reason is labelled; definitions
+  are listed on the page as well as in tooltips.
+- Re-check fixes: a conversion counts as a spend day's figure only on a day with spend (conversions
+  on other days stay in the totals); day coverage comes from the confirmed imports' date spans, so
+  days an export leaves out for no activity are covered; a period with no orders has no sales
+  rather than missing lines; on the first of a month "Month to date" and "Year to date" say they
+  show the previous month or year; the outcome message shows only beside the redirect that set it.
+- Final check fixes: store-wide ratios are withheld whenever the last order sync ran before the
+  period ends (a stale sync no longer reads as no sales, or as short sales); an import that
+  rejected rows covers only the days it holds rows for, so a day whose rows were all rejected is a
+  gap, not a zero-spend day.
+- Owner decisions raised by the review: whether TACoS and MER should use net sales once order
+  discounts are allocated (D-1), and whether a partially covered figure should be shown as partial
+  or withheld (today: withheld for store-wide ratios, shown with its coverage for totals).
+
+Not opened in a browser: the local database cannot take this migration (an unrelated earlier
+local migration is marked failed), and the page needs its tables. The figures are covered by the
+unit tests; the page by the type check, the build and review. Brand and tier labels for campaigns,
+targets, expenses and the remaining views are MI-04.

@@ -162,6 +162,12 @@ export const PRIMARY_NAV: NavItem[] = [
     permission: PERMISSIONS.MARKETING_VIEW,
   },
   {
+    label: "Marketing Intelligence",
+    href: "/marketing/intelligence",
+    icon: TrendingUp,
+    permission: PERMISSIONS.MARKETING_VIEW,
+  },
+  {
     label: "Analytics",
     href: "/analytics",
     icon: LineChart,
@@ -263,7 +269,7 @@ const GROUP_HREFS: ReadonlyArray<readonly [label: string, hrefs: readonly string
     ],
   ],
   ["Fulfillment", ["/suppliers"]],
-  ["Marketing & Analytics", ["/marketing", "/analytics"]],
+  ["Marketing & Analytics", ["/marketing", "/marketing/intelligence", "/analytics"]],
   ["Finance & Growth", ["/financials", "/investors", "/opportunities"]],
   ["Intelligence", ["/ai-analyst", "/reports"]],
   ["Workflow", ["/tasks", "/approvals"]],
