@@ -10,9 +10,19 @@
  *
  * The figures come from the order's stored store record (the order sync
  * keeps BigCommerce's own payload), because the order columns hold shipping
- * including tax and only the manual discount. An order whose record lacks a
- * total is left out and counted, so the caller can show coverage rather than
- * a short figure presented as whole.
+ * including tax and only the manual discount.
+ *
+ * An order is left out and counted as unmeasured, so the caller shows
+ * coverage rather than a short figure presented as whole, when its record
+ * lacks a total, when its transaction currency is not the one asked for, or
+ * when its net comes out below zero (a shipping promotion recorded as a
+ * discount while the shipping line keeps its full rate).
+ *
+ * Refunds are an estimate: spreading each refund evenly over product, tax and
+ * shipping can overstate or understate a given order's deduction; each
+ * order's refund is capped at its grand total. A refund reduces the period of
+ * the order's date, not the refund's date. Exact item-level refunds come with
+ * the product grain (MI-03).
  *
  * Orders are chosen by the shared sale rule first (`REVENUE_ORDER_WHERE`),
  * then only their stored figures are read, so the rule is never restated
@@ -43,7 +53,10 @@ type Row = { measured: bigint; net: Prisma.Decimal | null; refunds: Prisma.Decim
 type Range = { from: Date; to: Date };
 type Scope = { storeId?: string; divisionId?: string };
 
-export async function getNetSales(range: Range, scope: Scope = {}): Promise<NetSales> {
+export async function getNetSales(
+  range: Range,
+  scope: Scope & { currency: string },
+): Promise<NetSales> {
   const where: Prisma.OrderWhereInput = {
     orderDate: { gte: range.from, lt: range.to },
     ...REVENUE_ORDER_WHERE,
@@ -69,13 +82,16 @@ export async function getNetSales(range: Range, scope: Scope = {}): Promise<NetS
       WHERE o.id = ANY(${ids}::text[])
         AND o."deletedAt" IS NULL
         AND NULLIF(o.metadata->'bcRaw'->>'total_ex_tax', '') IS NOT NULL
+        AND upper(COALESCE(NULLIF(o.metadata->'bcRaw'->>'default_currency_code', ''), o.currency))
+          = upper(${scope.currency})
     )
     SELECT
       count(*) AS measured,
       sum(net) AS net,
-      sum(CASE WHEN refunded > 0 AND grand > 0 THEN refunded * GREATEST(net, 0) / grand ELSE 0 END)
+      sum(CASE WHEN refunded > 0 AND grand > 0 THEN LEAST(refunded, grand) * net / grand ELSE 0 END)
         AS refunds
     FROM figures
+    WHERE net >= 0
   `);
   const row = rows[0];
   const measured = Number(row?.measured ?? 0);

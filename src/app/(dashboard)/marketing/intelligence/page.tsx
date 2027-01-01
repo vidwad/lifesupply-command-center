@@ -162,7 +162,10 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       : storeAdPerformance({ storeId, from: period.from, to: period.to }),
     view === "health" || view === "overview" ? storeDataHealth(storeId, now) : Promise.resolve([]),
     view === "overview"
-      ? getNetSales({ from: periodStart, to: periodEnd }, { storeId }).then(
+      ? getNetSales(
+          { from: periodStart, to: periodEnd },
+          { storeId, currency: STORE_CURRENCY },
+        ).then(
           (net) => ({ ok: true as const, net }),
           () => ({ ok: false as const }),
         )

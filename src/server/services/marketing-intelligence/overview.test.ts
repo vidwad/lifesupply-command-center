@@ -133,6 +133,12 @@ describe("store-wide efficiency", () => {
       sales: { ...sales, coverage: 0.8 },
     });
     expect(b.tacos).toMatchObject({ kind: "unavailable", note: expect.stringMatching(/80%/) });
+    const edge = storeBlended({
+      storeCurrency: "CAD",
+      platforms: [p],
+      sales: { ...sales, coverage: 0.9496 },
+    });
+    expect(edge.tacos).toMatchObject({ note: expect.stringMatching(/94\.9%/) });
     expect(b.sales).toMatchObject({ kind: "value", coverage: 0.8 });
   });
 
@@ -490,6 +496,8 @@ describe("re-check fixes (2026-12-31)", () => {
       expect(b.tacos).toMatchObject({ kind: "unavailable", reason: "missing" });
       expect(b.mer).toMatchObject({ kind: "unavailable", reason: "missing" });
       expect((b.mer as { note: string }).note).toMatch(/synced only to 2026-11-20/);
+      // The net sales total is as unknown as the ratios, never a short figure shown as whole.
+      expect(b.sales).toMatchObject({ kind: "unavailable", reason: "missing" });
     }
   });
 

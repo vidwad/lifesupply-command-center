@@ -209,6 +209,7 @@ export function storeBlended(input: {
   ).figure;
 
   let blocked: Figure | null = null;
+  let stale = false;
   const short = same.find((p) => p.dayCoverage < 1);
   if (spend.kind === "unavailable") blocked = spend;
   else if (short) {
@@ -221,6 +222,7 @@ export function storeBlended(input: {
   // Orders placed after the last sync are not held, so a period ending after
   // it would read short sales, or none at all as a false zero.
   else if (input.sales.syncedAt.getTime() < input.sales.periodEnd.getTime()) {
+    stale = true;
     blocked = missing(
       `Orders are synced only to ${input.sales.syncedAt.toISOString().slice(0, 16).replace("T", " ")} UTC, before the period ends`,
     );
@@ -228,19 +230,23 @@ export function storeBlended(input: {
   // With no orders in a fully synced period the sales are a true zero.
   else if (input.sales.orderCount > 0 && input.sales.coverage < MIN_SALES_COVERAGE) {
     blocked = missing(
-      `Net sales measured for ${(input.sales.coverage * 100).toFixed(0)}% of the period's orders`,
+      `Net sales measured for ${Math.floor(input.sales.coverage * 1000) / 10}% of the period's orders`,
     );
   }
+  // A stale sync leaves the period's later orders out, so the total is as
+  // unknown as the ratios.
   const salesFigure: Figure =
-    input.sales.kind === "value"
-      ? estimate(
-          input.sales.amount,
-          [NET_SALES_NOTE, DAY_BOUNDARY_NOTE],
-          input.sales.orderCount > 0 ? input.sales.coverage : 1,
-        )
-      : input.sales.kind === "not_synced"
-        ? notConnected("No successful order sync")
-        : missing("Store sales could not be read just now");
+    stale && blocked
+      ? blocked
+      : input.sales.kind === "value"
+        ? estimate(
+            input.sales.amount,
+            [NET_SALES_NOTE, DAY_BOUNDARY_NOTE],
+            input.sales.orderCount > 0 ? input.sales.coverage : 1,
+          )
+        : input.sales.kind === "not_synced"
+          ? notConnected("No successful order sync")
+          : missing("Store sales could not be read just now");
   if (blocked) {
     return { spend, sales: salesFigure, tacos: blocked, mer: blocked, excludedCurrencies };
   }
