@@ -2754,6 +2754,17 @@ model PricingCompetitor {
   lastSuccessfulCheckAt    DateTime?
   lastFailedCheckAt        DateTime?
   failureCount             Int                       @default(0)
+  /// What kind of site this is (owner decision, 2026-12-31). One list serves
+  /// price checks, product comparisons and photo searches.
+  siteType                 CompetitorSiteType        @default(competitor_retailer)
+  /// What the site may be used for. A manufacturer is never used for price
+  /// checks (validateCompetitorInput refuses it).
+  useForPriceChecks        Boolean                   @default(true)
+  useForComparisons        Boolean                   @default(true)
+  useForPhotos             Boolean                   @default(true)
+  /// Who added it, so a Super Admin's entry is changed only by a Super Admin
+  /// (owner decision, 2026-12-31). Null for rows from before.
+  createdById              String?
   createdAt                DateTime                  @default(now())
   updatedAt                DateTime                  @updatedAt
 
@@ -2762,6 +2773,14 @@ model PricingCompetitor {
 
   @@index([enabled])
   @@map("pricing_competitors")
+}
+
+/// The kind of site on the competitor list (owner decision, 2026-12-31).
+enum CompetitorSiteType {
+  manufacturer
+  distributor
+  competitor_retailer
+  marketplace
 }
 
 enum PricingTermsReviewStatus {
@@ -2790,6 +2809,9 @@ model PricingRule {
   autoApproveEligible   Boolean  @default(false)
   enabled               Boolean  @default(true)
   notes                 String?  @db.Text
+  /// Who created it, so a Super Admin's rule is changed only by a Super Admin
+  /// (owner decision, 2026-12-31). Null for rules from before.
+  createdById           String?
   createdAt             DateTime @default(now())
   updatedAt             DateTime @updatedAt
 

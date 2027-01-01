@@ -37,6 +37,10 @@ const flag = (formData: FormData, key: string): boolean => formData.get(key) ===
 function competitorInputFromForm(formData: FormData): CompetitorInput {
   return {
     name: text(formData, "name"),
+    siteType: text(formData, "siteType") || "competitor_retailer",
+    useForPriceChecks: flag(formData, "useForPriceChecks"),
+    useForComparisons: flag(formData, "useForComparisons"),
+    useForPhotos: flag(formData, "useForPhotos"),
     baseUrl: text(formData, "baseUrl"),
     country: optionalText(formData, "country"),
     currency: text(formData, "currency"),
@@ -84,7 +88,12 @@ export async function saveCompetitorAction(
   try {
     const input = competitorInputFromForm(formData);
     if (id) {
-      await updatePricingCompetitor({ actorUserId: user.id, id, input });
+      await updatePricingCompetitor({
+        actorUserId: user.id,
+        actorPermissions: user.permissions,
+        id,
+        input,
+      });
     } else {
       await createPricingCompetitor({ actorUserId: user.id, input });
     }
@@ -92,6 +101,7 @@ export async function saveCompetitorAction(
     return actionError(error, "Could not save the competitor.");
   }
   revalidatePath("/products/pricing/competitors");
+  revalidatePath("/admin/competitors");
   revalidatePath("/products/pricing");
   return { ok: id ? "Competitor updated." : "Competitor created." };
 }
@@ -104,6 +114,7 @@ export async function setCompetitorEnabledAction(
   try {
     await setPricingCompetitorEnabled({
       actorUserId: user.id,
+      actorPermissions: user.permissions,
       id: text(formData, "id"),
       enabled: text(formData, "enabled") === "true",
     });
@@ -111,6 +122,7 @@ export async function setCompetitorEnabledAction(
     return actionError(error, "Could not change the competitor state.");
   }
   revalidatePath("/products/pricing/competitors");
+  revalidatePath("/admin/competitors");
   revalidatePath("/products/pricing");
   return undefined;
 }
@@ -121,11 +133,16 @@ export async function deleteCompetitorAction(
 ): Promise<PricingActionState> {
   const user = await requirePermission(PERMISSIONS.PRICING_MANAGE_COMPETITORS);
   try {
-    await deletePricingCompetitor({ actorUserId: user.id, id: text(formData, "id") });
+    await deletePricingCompetitor({
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      id: text(formData, "id"),
+    });
   } catch (error) {
     return actionError(error, "Could not delete the competitor.");
   }
   revalidatePath("/products/pricing/competitors");
+  revalidatePath("/admin/competitors");
   revalidatePath("/products/pricing");
   return { ok: "Competitor deleted." };
 }
@@ -143,7 +160,12 @@ export async function saveRuleAction(
   try {
     const input = ruleInputFromForm(formData);
     if (id) {
-      await updatePricingRule({ actorUserId: user.id, id, input });
+      await updatePricingRule({
+        actorUserId: user.id,
+        actorPermissions: user.permissions,
+        id,
+        input,
+      });
     } else {
       await createPricingRule({ actorUserId: user.id, input });
     }
@@ -163,6 +185,7 @@ export async function setRuleEnabledAction(
   try {
     await setPricingRuleEnabled({
       actorUserId: user.id,
+      actorPermissions: user.permissions,
       id: text(formData, "id"),
       enabled: text(formData, "enabled") === "true",
     });
@@ -180,7 +203,11 @@ export async function deleteRuleAction(
 ): Promise<PricingActionState> {
   const user = await requirePermission(PERMISSIONS.PRICING_MANAGE_RULES);
   try {
-    await deletePricingRule({ actorUserId: user.id, id: text(formData, "id") });
+    await deletePricingRule({
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      id: text(formData, "id"),
+    });
   } catch (error) {
     return actionError(error, "Could not delete the pricing rule.");
   }

@@ -2085,9 +2085,10 @@ describe("deciding lines an approved update left undecided (2026-12-28)", () => 
       await import("../supplier-price-update/service");
     return decideApprovedSupplierPriceUpdateItems({
       actorUserId: "user1",
+      actorPermissions: ["admin.manage_roles"],
       updateId: "u1",
       ...input,
-    } as Parameters<typeof decideApprovedSupplierPriceUpdateItems>[0]);
+    } as unknown as Parameters<typeof decideApprovedSupplierPriceUpdateItems>[0]);
   };
 
   it("marks waiting new products to add or to ignore, by tick and by group, and nothing else", async () => {

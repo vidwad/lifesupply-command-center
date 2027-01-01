@@ -1940,6 +1940,8 @@ describe("this stage cannot reach a store", () => {
     // Pure: how a sheet's SKU is recognised under another way of writing it.
     "@/lib/sku-match",
     "@/server/audit",
+    // Who may change whose work (owner decision, 2026-12-31): reads roles only.
+    "@/server/services/super-admin",
     "@/server/db/client",
     "@/server/permissions",
     "@/server/services/exports/csv",

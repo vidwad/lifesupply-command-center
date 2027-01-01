@@ -17,7 +17,23 @@ const competitor = (over: Partial<Parameters<typeof canContactCompetitor>[0]> = 
   enabled: true,
   termsReviewStatus: "reviewed_allowed",
   rateLimitPerHour: 60,
+  siteType: "competitor_retailer",
+  useForPriceChecks: true,
   ...over,
+});
+
+describe("the competitor list's ticks (2026-12-31)", () => {
+  it("contacts only a site ticked for price checks, and never a manufacturer", () => {
+    expect(
+      canContactCompetitor(competitor({ useForPriceChecks: false }), { checksInLastHour: 0 }),
+    ).toEqual({ allowed: false, reason: "not_for_price_checks" });
+    expect(
+      canContactCompetitor(competitor({ siteType: "manufacturer" }), { checksInLastHour: 0 }),
+    ).toEqual({ allowed: false, reason: "not_for_price_checks" });
+    expect(
+      canContactCompetitor(competitor({ siteType: "distributor" }), { checksInLastHour: 0 }),
+    ).toEqual({ allowed: true });
+  });
 });
 
 const item = (over: Partial<Parameters<typeof isItemEligible>[0]> = {}) => ({

@@ -10,6 +10,7 @@
  * re-checks the module flag so direct calls fail closed when disabled, and
  * writes an audit entry with before/after data.
  */
+import { isSuperAdmin, mayChangeWorkOf } from "@/server/services/super-admin";
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
@@ -54,12 +55,15 @@ export async function createPricingCompetitor(args: {
   actorUserId: string;
   input: CompetitorInput;
 }): Promise<string> {
-  await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
+  // The list serves Product Studio too (2026-12-31), so it is not behind the
+  // Pricing Intelligence switch; it changes nothing outside the Command Center.
   const input = validateCompetitorInput(args.input);
   const existing = await prisma.pricingCompetitor.findUnique({ where: { name: input.name } });
   if (existing)
     throw new PricingValidationError(`A competitor named "${input.name}" already exists.`);
-  const competitor = await prisma.pricingCompetitor.create({ data: input });
+  const competitor = await prisma.pricingCompetitor.create({
+    data: { ...input, createdById: args.actorUserId },
+  });
   await writeAudit({
     actorUserId: args.actorUserId,
     action: "pricing.competitor_created",
@@ -72,12 +76,13 @@ export async function createPricingCompetitor(args: {
 
 export async function updatePricingCompetitor(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   id: string;
   input: CompetitorInput;
 }): Promise<void> {
-  await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const input = validateCompetitorInput(args.input);
   const before = await prisma.pricingCompetitor.findUniqueOrThrow({ where: { id: args.id } });
+  await assertMayChangePricingRecord(args.actorPermissions, before.createdById, "competitor");
   const clash = await prisma.pricingCompetitor.findUnique({ where: { name: input.name } });
   if (clash && clash.id !== args.id) {
     throw new PricingValidationError(`A competitor named "${input.name}" already exists.`);
@@ -102,11 +107,12 @@ export async function updatePricingCompetitor(args: {
 
 export async function setPricingCompetitorEnabled(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   id: string;
   enabled: boolean;
 }): Promise<void> {
-  await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const before = await prisma.pricingCompetitor.findUniqueOrThrow({ where: { id: args.id } });
+  await assertMayChangePricingRecord(args.actorPermissions, before.createdById, "competitor");
   if (before.enabled === args.enabled) return;
   await prisma.pricingCompetitor.update({
     where: { id: args.id },
@@ -124,13 +130,14 @@ export async function setPricingCompetitorEnabled(args: {
 
 export async function deletePricingCompetitor(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   id: string;
 }): Promise<void> {
-  await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const before = await prisma.pricingCompetitor.findUniqueOrThrow({
     where: { id: args.id },
     include: { _count: { select: { observations: true, productUrls: true } } },
   });
+  await assertMayChangePricingRecord(args.actorPermissions, before.createdById, "competitor");
   if (before._count.observations > 0 || before._count.productUrls > 0) {
     throw new PricingValidationError(
       "This competitor has price evidence or URL mappings. Disable it instead of deleting so history stays auditable.",
@@ -144,6 +151,34 @@ export async function deletePricingCompetitor(args: {
     entityId: args.id,
     beforeData: { name: before.name, baseUrl: before.baseUrl, enabled: before.enabled },
   });
+}
+
+/**
+ * Whether the actor may change a competitor or a rule with this creator
+ * (owner decision, 2026-12-31). A Super Admin may change anything; anyone
+ * else only what no Super Admin created. A row with no recorded creator
+ * (set up before creators were recorded, such as the bootstrapped global
+ * rule) is treated as a Super Admin's.
+ */
+export async function mayChangePricingRecord(
+  actorPermissions: readonly string[],
+  createdById: string | null,
+): Promise<boolean> {
+  if (isSuperAdmin(actorPermissions)) return true;
+  if (!createdById) return false;
+  return mayChangeWorkOf(actorPermissions, [createdById]);
+}
+
+async function assertMayChangePricingRecord(
+  actorPermissions: readonly string[],
+  createdById: string | null,
+  what: "competitor" | "rule",
+): Promise<void> {
+  if (!(await mayChangePricingRecord(actorPermissions, createdById))) {
+    throw new PricingValidationError(
+      `A Super Admin set up this ${what}, so only a Super Admin can change or delete it.`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -199,7 +234,9 @@ export async function createPricingRule(args: {
     const store = await prisma.store.count({ where: { id: input.storeId } });
     if (!store) throw new PricingValidationError("The selected store no longer exists.");
   }
-  const rule = await prisma.pricingRule.create({ data: input });
+  const rule = await prisma.pricingRule.create({
+    data: { ...input, createdById: args.actorUserId },
+  });
   await writeAudit({
     actorUserId: args.actorUserId,
     action: "pricing.rule_created",
@@ -212,12 +249,14 @@ export async function createPricingRule(args: {
 
 export async function updatePricingRule(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   id: string;
   input: PricingRuleInput;
 }): Promise<void> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const input = validatePricingRuleInput(args.input);
   const before = await prisma.pricingRule.findUniqueOrThrow({ where: { id: args.id } });
+  await assertMayChangePricingRecord(args.actorPermissions, before.createdById, "rule");
   const clash = await prisma.pricingRule.findUnique({ where: { name: input.name } });
   if (clash && clash.id !== args.id) {
     throw new PricingValidationError(`A rule named "${input.name}" already exists.`);
@@ -247,11 +286,13 @@ export async function updatePricingRule(args: {
 
 export async function setPricingRuleEnabled(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   id: string;
   enabled: boolean;
 }): Promise<void> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const before = await prisma.pricingRule.findUniqueOrThrow({ where: { id: args.id } });
+  await assertMayChangePricingRecord(args.actorPermissions, before.createdById, "rule");
   if (before.enabled === args.enabled) return;
   if (!args.enabled) await assertNotLastGlobalRule(args.id);
   await prisma.pricingRule.update({ where: { id: args.id }, data: { enabled: args.enabled } });
@@ -265,9 +306,14 @@ export async function setPricingRuleEnabled(args: {
   });
 }
 
-export async function deletePricingRule(args: { actorUserId: string; id: string }): Promise<void> {
+export async function deletePricingRule(args: {
+  actorUserId: string;
+  actorPermissions: readonly string[];
+  id: string;
+}): Promise<void> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const before = await prisma.pricingRule.findUniqueOrThrow({ where: { id: args.id } });
+  await assertMayChangePricingRecord(args.actorPermissions, before.createdById, "rule");
   await assertNotLastGlobalRule(args.id);
   await prisma.pricingRule.delete({ where: { id: args.id } });
   await writeAudit({

@@ -8,6 +8,7 @@
  * Every mutation re-checks pricing.intelligence so a direct call fails closed,
  * and writes an audit entry. pricing.writebacks is deliberately not referenced.
  */
+import { mayChangeWorkOf } from "@/server/services/super-admin";
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
@@ -329,10 +330,17 @@ export async function recordUploadProcessed(args: {
 
 export async function cancelDraftPricingRun(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   runId: string;
 }): Promise<void> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const run = await prisma.pricingRun.findUniqueOrThrow({ where: { id: args.runId } });
+  // A Super Admin's run is cancelled only by a Super Admin (owner, 2026-12-31).
+  if (!(await mayChangeWorkOf(args.actorPermissions, [run.createdById]))) {
+    throw new PricingValidationError(
+      "A Super Admin created this run, so only a Super Admin can cancel it.",
+    );
+  }
   if (run.status !== "draft") {
     throw new PricingValidationError("Only a draft run can be cancelled.");
   }

@@ -27,6 +27,8 @@ const ADMIN_VIEW_PERMISSIONS = [
   PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS,
   PERMISSIONS.ADMIN_VIEW_AUDIT_LOGS,
   PERMISSIONS.ADMIN_MANAGE_SYSTEM_SETTINGS,
+  // The competitor list (owner decision, 2026-12-31).
+  PERMISSIONS.PRICING_MANAGE_COMPETITORS,
 ] as const;
 
 type AdminTile = {
@@ -108,6 +110,14 @@ const TILES: AdminTile[] = [
     description: "Kill switches for supplier automation, AI actions, and write-backs.",
     icon: Flag,
     permission: PERMISSIONS.ADMIN_MANAGE_SYSTEM_SETTINGS,
+  },
+  {
+    href: "/admin/competitors",
+    title: "Competitors",
+    description:
+      "Manufacturers, distributors, competitor stores and marketplaces for price checks, comparisons and photos.",
+    icon: Building2,
+    permission: PERMISSIONS.PRICING_MANAGE_COMPETITORS,
   },
   {
     href: "/admin/audit-logs",

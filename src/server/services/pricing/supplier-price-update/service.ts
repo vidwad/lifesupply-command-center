@@ -16,6 +16,7 @@
  * Every mutation re-checks pricing.intelligence, so a direct call fails
  * closed, and writes an audit entry.
  */
+import { mayChangeWorkOf } from "@/server/services/super-admin";
 import type { Prisma } from "@prisma/client";
 
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
@@ -74,6 +75,26 @@ export const ITEMS_PAGE_SIZE = 100;
  * upload. Products the store no longer lists are left out, so a retired
  * listing can never be proposed a price or raised for archiving.
  */
+/**
+ * A Super Admin's price update is cancelled, approved or decided on only by a
+ * Super Admin (owner decision, 2026-12-31): whoever created or approved it.
+ */
+async function assertMayChangeUpdate(
+  actorPermissions: readonly string[],
+  updateId: string,
+): Promise<void> {
+  const update = await prisma.supplierPriceUpdate.findUnique({
+    where: { id: updateId },
+    select: { createdById: true, approvedById: true },
+  });
+  if (!update) return; // The caller reports a missing update in its own words.
+  if (!(await mayChangeWorkOf(actorPermissions, [update.createdById, update.approvedById]))) {
+    throw new PricingValidationError(
+      "A Super Admin created or approved this price update, so only a Super Admin can change it.",
+    );
+  }
+}
+
 export async function loadStoreCatalogue(storeId: string): Promise<{
   bySku: Map<string, CatalogueMatch[]>;
   byLooseSku: Map<string, CatalogueMatch[]>;
@@ -657,6 +678,7 @@ async function lockDraft(tx: Prisma.TransactionClient, updateId: string): Promis
  */
 export async function decideSupplierPriceUpdateItems(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   updateId: string;
   decision: ItemDecision;
   itemIds?: readonly string[];
@@ -664,6 +686,7 @@ export async function decideSupplierPriceUpdateItems(args: {
   /** Narrows a by-reason decision to one kind of line. */
   kind?: ItemKind | null;
 }): Promise<number> {
+  await assertMayChangeUpdate(args.actorPermissions, args.updateId);
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const ids = [...new Set(args.itemIds ?? [])].filter(Boolean).slice(0, MAX_DECISION_IDS);
   if (ids.length === 0 && !args.reason) {
@@ -788,12 +811,14 @@ export async function lateDecisionKindsOpen(updateId: string): Promise<ItemKind[
  */
 export async function decideApprovedSupplierPriceUpdateItems(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   updateId: string;
   decision: ItemDecision;
   kind: ItemKind | null;
   itemIds?: readonly string[];
   reason?: string | null;
 }): Promise<number> {
+  await assertMayChangeUpdate(args.actorPermissions, args.updateId);
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const kind = args.kind;
   const approvalType = kind ? LATE_DECISION_APPROVAL[kind] : undefined;
@@ -889,8 +914,10 @@ export async function decideApprovedSupplierPriceUpdateItems(args: {
  */
 export async function approveSupplierPriceUpdate(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   updateId: string;
 }): Promise<{ ready: number; waiting: number; kinds: Record<ItemKind, number> }> {
+  await assertMayChangeUpdate(args.actorPermissions, args.updateId);
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const result = await prisma.$transaction(async (tx) => {
     const approved = await tx.supplierPriceUpdate.updateMany({
@@ -951,8 +978,10 @@ export async function approveSupplierPriceUpdate(args: {
 
 export async function cancelSupplierPriceUpdate(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   updateId: string;
 }): Promise<void> {
+  await assertMayChangeUpdate(args.actorPermissions, args.updateId);
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const update = await prisma.supplierPriceUpdate.findUnique({ where: { id: args.updateId } });
   if (!update) throw new PricingValidationError("That price update no longer exists.");

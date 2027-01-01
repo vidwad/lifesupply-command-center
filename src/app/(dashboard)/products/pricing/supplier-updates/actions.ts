@@ -166,6 +166,7 @@ export async function decideSupplierPriceUpdateItemsAction(
     if (!DECISIONS.includes(decision)) throw new PricingValidationError("Unknown decision.");
     const input = {
       actorUserId: user.id,
+      actorPermissions: user.permissions,
       updateId,
       decision,
       itemIds: formData.getAll("itemId").map(String),
@@ -203,7 +204,11 @@ export async function approveSupplierPriceUpdateAction(
   const user = await requirePermission(PERMISSIONS.PRICING_APPROVE_RECOMMENDATIONS);
   const updateId = text(formData, "updateId");
   try {
-    const result = await approveSupplierPriceUpdate({ actorUserId: user.id, updateId });
+    const result = await approveSupplierPriceUpdate({
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      updateId,
+    });
     revalidatePath(`${BASE}/${updateId}`);
     revalidatePath(BASE);
     return {
@@ -225,7 +230,11 @@ export async function cancelSupplierPriceUpdateAction(
   const user = await requirePermission(PERMISSIONS.PRICING_CREATE_RUNS);
   const updateId = text(formData, "updateId");
   try {
-    await cancelSupplierPriceUpdate({ actorUserId: user.id, updateId });
+    await cancelSupplierPriceUpdate({
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      updateId,
+    });
     revalidatePath(`${BASE}/${updateId}`);
     revalidatePath(BASE);
     return { ok: "Price update cancelled." };

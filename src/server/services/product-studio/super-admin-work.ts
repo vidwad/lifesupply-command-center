@@ -21,47 +21,16 @@
  *   but not what a Super Admin set by hand). A mark is the run's when the
  *   run's creator set it while that run was working on the project.
  */
-import { PERMISSIONS } from "@/lib/permissions";
 import { prisma } from "@/server/db/client";
+import { isSuperAdmin, superAdminsAmong } from "@/server/services/super-admin";
 
-export const SUPER_ADMIN_MARKER = PERMISSIONS.ADMIN_MANAGE_ROLES;
-
-export const SUPER_ADMIN_WORK_MESSAGE =
-  "A Super Admin set this, so only a Super Admin can change or remove it.";
-
-export function isSuperAdmin(permissions: readonly string[]): boolean {
-  return permissions.includes(SUPER_ADMIN_MARKER);
-}
-
-type People = readonly (string | null | undefined)[];
-
-/** Which of these people hold the Super Admin marker through any role. */
-export async function superAdminsAmong(userIds: People): Promise<Set<string>> {
-  const ids = [...new Set(userIds.filter((id): id is string => Boolean(id)))];
-  if (ids.length === 0) return new Set();
-  const rows = await prisma.userRole.findMany({
-    where: {
-      userId: { in: ids },
-      role: { rolePermissions: { some: { permission: { key: SUPER_ADMIN_MARKER } } } },
-    },
-    select: { userId: true },
-  });
-  return new Set(rows.map((row) => row.userId));
-}
-
-/**
- * Whether the actor may change or remove work done by these people. True for
- * a Super Admin, and for anyone when none of them is a Super Admin.
- */
-export async function mayChangeWorkOf(
-  actorPermissions: readonly string[],
-  /** The people, or a function that reads them (only called for a non-Super Admin). */
-  owners: People | (() => Promise<People>),
-): Promise<boolean> {
-  if (isSuperAdmin(actorPermissions)) return true;
-  const ids = typeof owners === "function" ? await owners() : owners;
-  return (await superAdminsAmong(ids)).size === 0;
-}
+export {
+  isSuperAdmin,
+  mayChangeWorkOf,
+  SUPER_ADMIN_MARKER,
+  SUPER_ADMIN_WORK_MESSAGE,
+  superAdminsAmong,
+} from "@/server/services/super-admin";
 
 /** A mark on a project: who set it and when. */
 export type ProjectMark = { userId: string | null | undefined; at: Date | null | undefined };

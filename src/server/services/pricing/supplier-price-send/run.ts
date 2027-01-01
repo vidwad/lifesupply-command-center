@@ -40,6 +40,7 @@
  * This module has no client for the store. It reaches one only through the
  * two batch functions.
  */
+import { mayChangeWorkOf } from "@/server/services/super-admin";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { inngest } from "@/server/inngest/client";
@@ -233,6 +234,28 @@ export async function requestStopSupplierPriceRun(args: {
   if (!args.actorPermissions.includes(SEND_PERMISSION)) {
     throw new PricingValidationError(
       "You do not have permission to write prices to BigCommerce, so you cannot stop a run either.",
+    );
+  }
+  // A run a Super Admin started, or on a Super Admin's update, is stopped
+  // only by a Super Admin (owner decision, 2026-12-31).
+  const owners = await prisma.supplierPriceSendRun.findUnique({
+    where: { id: args.runId },
+    select: {
+      startedById: true,
+      update: { select: { createdById: true, approvedById: true } },
+    },
+  });
+  if (
+    owners &&
+    !(await mayChangeWorkOf(args.actorPermissions, [
+      owners.startedById,
+      // Optional: a test's fake may not resolve the relation.
+      owners.update?.createdById,
+      owners.update?.approvedById,
+    ]))
+  ) {
+    throw new PricingValidationError(
+      "A Super Admin started this run or owns its price update, so only a Super Admin can stop it.",
     );
   }
   const asked = await prisma.supplierPriceSendRun.updateMany({

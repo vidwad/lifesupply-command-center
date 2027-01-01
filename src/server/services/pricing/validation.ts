@@ -60,8 +60,21 @@ function requireNumber(
   return value;
 }
 
+/** The kinds of site on the competitor list (owner decision, 2026-12-31). */
+export const COMPETITOR_SITE_TYPES = [
+  "manufacturer",
+  "distributor",
+  "competitor_retailer",
+  "marketplace",
+] as const;
+export type CompetitorSiteType = (typeof COMPETITOR_SITE_TYPES)[number];
+
 export type CompetitorInput = {
   name: string;
+  siteType: string;
+  useForPriceChecks: boolean;
+  useForComparisons: boolean;
+  useForPhotos: boolean;
   baseUrl: string;
   country: string | null;
   currency: string;
@@ -76,8 +89,20 @@ export type CompetitorInput = {
 
 export function validateCompetitorInput(input: CompetitorInput): CompetitorInput & {
   termsReviewStatus: TermsReviewStatus;
+  siteType: CompetitorSiteType;
 } {
   const name = requireText(input.name, "Competitor name", 2, 120);
+  if (!COMPETITOR_SITE_TYPES.includes(input.siteType as CompetitorSiteType)) {
+    throw new PricingValidationError("Choose what kind of site this is.");
+  }
+  const siteType = input.siteType as CompetitorSiteType;
+  // A manufacturer's page is a source of facts and photos, not a price to
+  // compete with (owner decision, 2026-12-31).
+  if (siteType === "manufacturer" && input.useForPriceChecks) {
+    throw new PricingValidationError(
+      "A manufacturer's site is never used for price checks. Untick price checks, or choose another type.",
+    );
+  }
   const baseUrl = requireHttpUrl(input.baseUrl, "Base URL");
   const currency = input.currency.trim().toUpperCase();
   if (!/^[A-Z]{3}$/.test(currency)) {
@@ -106,6 +131,10 @@ export function validateCompetitorInput(input: CompetitorInput): CompetitorInput
 
   return {
     name,
+    siteType,
+    useForPriceChecks: input.useForPriceChecks,
+    useForComparisons: input.useForComparisons,
+    useForPhotos: input.useForPhotos,
     baseUrl,
     country,
     currency,

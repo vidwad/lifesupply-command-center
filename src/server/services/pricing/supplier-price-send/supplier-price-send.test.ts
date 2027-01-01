@@ -551,6 +551,8 @@ vi.mock("@/server/db/client", () => {
         }),
       },
       supplierPriceUpdateItem: table(() => db.lines, "item"),
+      // No one here is a Super Admin (owner decision, 2026-12-31).
+      userRole: { findMany: vi.fn(async () => []) },
       supplierPriceSendRun: {
         ...table(() => db.runs, "run"),
         create: vi.fn(async (args: { data: Row }) => {

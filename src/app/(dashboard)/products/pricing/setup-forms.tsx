@@ -103,6 +103,10 @@ export function RowActions(props: { id: string; enabled: boolean; kind: "competi
 export type CompetitorFormValues = {
   id?: string;
   name?: string;
+  siteType?: string;
+  useForPriceChecks?: boolean;
+  useForComparisons?: boolean;
+  useForPhotos?: boolean;
   baseUrl?: string;
   country?: string | null;
   currency?: string;
@@ -131,11 +135,46 @@ export function CompetitorForm({ values = {} }: { values?: CompetitorFormValues 
           <Input name="name" defaultValue={values.name} required minLength={2} maxLength={120} />
         </Field>
         <Field
-          label="Base URL"
-          hint="Stored for research traceability only — never contacted in this phase."
+          label="Website"
+          hint="The site's home page. Its domain is what searches are limited to."
         >
           <Input name="baseUrl" type="url" defaultValue={values.baseUrl} required />
         </Field>
+        <Field
+          label="Kind of site"
+          hint="A manufacturer is the best source of photos and facts, and is never used for price checks."
+        >
+          <select
+            name="siteType"
+            defaultValue={values.siteType ?? "competitor_retailer"}
+            className={selectClass}
+          >
+            <option value="manufacturer">Manufacturer</option>
+            <option value="distributor">Distributor</option>
+            <option value="competitor_retailer">Competitor retailer</option>
+            <option value="marketplace">Marketplace</option>
+          </select>
+        </Field>
+        <fieldset className="space-y-1 text-sm font-medium">
+          <legend>Used for</legend>
+          <div className="flex flex-wrap gap-4 pt-1 font-normal">
+            <Checkbox
+              name="useForPriceChecks"
+              label="Price checks"
+              defaultChecked={values.useForPriceChecks ?? true}
+            />
+            <Checkbox
+              name="useForComparisons"
+              label="Product comparisons"
+              defaultChecked={values.useForComparisons ?? true}
+            />
+            <Checkbox
+              name="useForPhotos"
+              label="Photos"
+              defaultChecked={values.useForPhotos ?? true}
+            />
+          </div>
+        </fieldset>
         <Field label="Country (optional)">
           <Input name="country" defaultValue={values.country ?? ""} maxLength={56} />
         </Field>
