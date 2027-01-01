@@ -5,6 +5,17 @@ import type { ApprovalStatus, Prisma } from "@prisma/client";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { PERMISSIONS, type PermissionKey } from "@/lib/permissions";
+import { mayChangeWorkOf } from "@/server/services/super-admin";
+
+/**
+ * The approval types that authorise a store write on a supplier price update
+ * (services/pricing/supplier-*\/approval.ts; a test ties the two lists).
+ */
+export const SUPPLIER_UPDATE_APPROVAL_TYPES: ReadonlySet<string> = new Set([
+  "supplier_price_send",
+  "supplier_listing_archive",
+  "supplier_product_create",
+]);
 import {
   assertMayDecideClinicDraft,
   settleClinicDraftApproval,
@@ -318,8 +329,11 @@ export async function getApprovalCounts(currentUserId: string, viewerPermissions
 // -----------------------------------------------------------------------------
 
 export class ApprovalPermissionError extends Error {
-  constructor(public readonly approvalType: string) {
-    super(`You do not have permission to decide on a ${approvalType} approval.`);
+  constructor(
+    public readonly approvalType: string,
+    message = `You do not have permission to decide on a ${approvalType} approval.`,
+  ) {
+    super(message);
     this.name = "ApprovalPermissionError";
   }
 }
@@ -372,6 +386,31 @@ async function decide(args: {
   }
   if (!canUserApprove(args.actor, before.approvalType)) {
     throw new ApprovalPermissionError(before.approvalType);
+  }
+  // A store write on a Super Admin's price update (sending its prices,
+  // hiding listings, creating products) is approved only by a Super Admin,
+  // who may approve their own (owner decision, January 1, 2027).
+  if (
+    SUPPLIER_UPDATE_APPROVAL_TYPES.has(before.approvalType) &&
+    before.relatedEntityType === "SupplierPriceUpdate" &&
+    before.relatedEntityId
+  ) {
+    const update = await prisma.supplierPriceUpdate.findUnique({
+      where: { id: before.relatedEntityId },
+      select: { createdById: true, approvedById: true },
+    });
+    if (
+      !(await mayChangeWorkOf(args.actor.permissions, [
+        update?.createdById,
+        update?.approvedById,
+        before.requestedById,
+      ]))
+    ) {
+      throw new ApprovalPermissionError(
+        before.approvalType,
+        "A Super Admin created, approved or asked for this, so only a Super Admin can decide it.",
+      );
+    }
   }
   // A clinic draft is reviewed by a second person, and only while it waits.
   if (before.approvalType === CLINIC_APPROVAL_TYPE) {
