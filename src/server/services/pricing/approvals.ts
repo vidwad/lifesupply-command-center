@@ -65,9 +65,22 @@ async function loadForDecision(recommendationId: string) {
  * decide their own run's recommendations, so they never wait on a second
  * person.
  */
-async function assertMayDecide(actorPermissions: readonly string[], row: LoadedRow): Promise<void> {
+async function assertMayDecide(
+  actorUserId: string,
+  actorPermissions: readonly string[],
+  row: LoadedRow,
+  intent: "approve" | "reject",
+): Promise<void> {
   const owner = row.pricingRunItem?.pricingRun?.createdById ?? null;
   if (!(await mayChangeWorkOf(actorPermissions, [owner]))) {
+    await writeAudit({
+      actorUserId,
+      action: "pricing.recommendation_approval_refused",
+      entityType: "PriceRecommendation",
+      entityId: row.id,
+      beforeData: { status: row.status },
+      afterData: { ...auditContext(row), intent, refusedBecause: "super_admin_work" },
+    });
     throw new PricingValidationError(
       "A Super Admin created this pricing run, so only a Super Admin can approve or reject its recommendations.",
     );
@@ -168,7 +181,7 @@ export async function approveRecommendation(args: {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const now = args.now ?? new Date();
   const row = await loadForDecision(args.recommendationId);
-  await assertMayDecide(args.actorPermissions, row);
+  await assertMayDecide(args.actorUserId, args.actorPermissions, row, "approve");
 
   const verdict = canApprove(toRecommendationLike(row), toRunItemLike(row), now);
   if (!verdict.allowed) {
@@ -231,7 +244,7 @@ export async function rejectRecommendation(args: {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const now = args.now ?? new Date();
   const row = await loadForDecision(args.recommendationId);
-  await assertMayDecide(args.actorPermissions, row);
+  await assertMayDecide(args.actorUserId, args.actorPermissions, row, "reject");
 
   const verdict = canReject({ status: row.status }, args.reason);
   if (!verdict.allowed) {

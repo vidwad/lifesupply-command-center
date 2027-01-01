@@ -7,6 +7,13 @@ import { prisma } from "@/server/db/client";
 import { PERMISSIONS, type PermissionKey } from "@/lib/permissions";
 import { mayChangeWorkOf } from "@/server/services/super-admin";
 
+import {
+  assertMayDecideClinicDraft,
+  settleClinicDraftApproval,
+  CLINIC_APPROVAL_ENTITY,
+  CLINIC_APPROVAL_TYPE,
+} from "@/server/services/clinic/draft-decision";
+
 /**
  * The approval types that authorise a store write on a supplier price update
  * (services/pricing/supplier-*\/approval.ts; a test ties the two lists).
@@ -16,12 +23,6 @@ export const SUPPLIER_UPDATE_APPROVAL_TYPES: ReadonlySet<string> = new Set([
   "supplier_listing_archive",
   "supplier_product_create",
 ]);
-import {
-  assertMayDecideClinicDraft,
-  settleClinicDraftApproval,
-  CLINIC_APPROVAL_ENTITY,
-  CLINIC_APPROVAL_TYPE,
-} from "@/server/services/clinic/draft-decision";
 
 // -----------------------------------------------------------------------------
 // Approval types → required permission to approve/reject
@@ -406,6 +407,17 @@ async function decide(args: {
         before.requestedById,
       ]))
     ) {
+      await writeAudit({
+        actorUserId: args.actor.id,
+        action: "approval.decision_refused",
+        entityType: "Approval",
+        entityId: before.id,
+        afterData: {
+          approvalType: before.approvalType,
+          intent: args.decision,
+          refusedBecause: "super_admin_work",
+        },
+      });
       throw new ApprovalPermissionError(
         before.approvalType,
         "A Super Admin created, approved or asked for this, so only a Super Admin can decide it.",

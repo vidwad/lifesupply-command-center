@@ -66,6 +66,7 @@ vi.mock("./approval", () => ({
   isExpired: () => false,
 }));
 
+import { writeAudit } from "@/server/audit";
 import { approve, SUPPLIER_UPDATE_APPROVAL_TYPES } from "@/server/services/approvals";
 
 import { approveRecommendation, rejectRecommendation } from "./approvals";
@@ -81,6 +82,7 @@ beforeEach(() => {
   db.update = { createdById: "vid", approvedById: null };
   db.approval = { ...db.approval, requestedById: "vid", approvalType: "supplier_price_send" };
   db.writes = [];
+  vi.mocked(writeAudit).mockClear();
 });
 
 describe("recommendations in a Super Admin's pricing run", () => {
@@ -169,5 +171,31 @@ describe("store-write approvals on a Super Admin's price update", () => {
       actor: { id: "bob", permissions: ADMIN },
     });
     expect(db.writes).toEqual(["approval"]);
+  });
+});
+
+describe("refusals are audited", () => {
+  it("a refused recommendation decision and a refused approval each leave a row", async () => {
+    await expect(
+      approveRecommendation({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        recommendationId: "rec1",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      approve({ approvalId: "ap1", decisionNotes: "", actor: { id: "amy", permissions: ADMIN } }),
+    ).rejects.toThrow();
+    const rows = vi.mocked(writeAudit).mock.calls.map(([row]) => row);
+    expect(rows).toEqual([
+      expect.objectContaining({
+        action: "pricing.recommendation_approval_refused",
+        afterData: expect.objectContaining({ refusedBecause: "super_admin_work" }),
+      }),
+      expect.objectContaining({
+        action: "approval.decision_refused",
+        afterData: expect.objectContaining({ refusedBecause: "super_admin_work" }),
+      }),
+    ]);
   });
 });
