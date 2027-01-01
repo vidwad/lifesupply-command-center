@@ -230,6 +230,11 @@ Independent review (approve with fixes), fixed with tests:
   so rather than "not connected"; outcome messages travel in a short-lived cookie, not the address;
   the upload's size is checked before it is read; the reversal reason is labelled; definitions
   are listed on the page as well as in tooltips.
+- Re-check fixes: a conversion counts as a spend day's figure only on a day with spend (conversions
+  on other days stay in the totals); day coverage comes from the confirmed imports' date spans, so
+  days an export leaves out for no activity are covered; a period with no orders has no sales
+  rather than missing lines; on the first of a month "Month to date" and "Year to date" say they
+  show the previous month or year; the outcome message shows only beside the redirect that set it.
 - Owner decisions raised by the review: whether TACoS and MER should use net sales once order
   discounts are allocated (D-1), and whether a partially covered figure should be shown as partial
   or withheld (today: withheld for store-wide ratios, shown with its coverage for totals).

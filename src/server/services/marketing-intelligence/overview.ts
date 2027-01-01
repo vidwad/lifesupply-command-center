@@ -78,8 +78,10 @@ const partOf = (held: number, of: number, what: string): Figure =>
 export function platformFigures(account: AccountPerformance, periodDays: number): PlatformFigures {
   const label = `${PLATFORM_LABEL[account.platform] ?? account.platform} ${account.name ?? account.externalId}`;
   const t = account.totals;
-  const coverage = Math.min(1, account.daysHeld / Math.max(1, periodDays));
-  const partial = coverage < 1 ? [`${account.daysHeld} of ${periodDays} days imported`] : [];
+  // Coverage from the imports' date spans: a day inside a confirmed import
+  // that has no row had no activity (exports leave such days out).
+  const coverage = Math.min(1, account.daysCovered / Math.max(1, periodDays));
+  const partial = coverage < 1 ? [`${account.daysCovered} of ${periodDays} days imported`] : [];
   const held = account.daysHeld > 0 && t.spend != null;
 
   const spend = held
@@ -145,7 +147,7 @@ export const DAY_BOUNDARY_NOTE =
   "Accounts report days in their own time zone; store sales are counted by UTC day";
 
 export type StoreSales =
-  | { kind: "value"; amount: number; lineItemCoverage: number }
+  | { kind: "value"; amount: number; orderCount: number; lineItemCoverage: number }
   | { kind: "not_synced" }
   | { kind: "unreadable" };
 
@@ -190,7 +192,8 @@ export function storeBlended(input: {
   } else if (input.sales.kind === "not_synced") blocked = notConnected("No successful order sync");
   else if (input.sales.kind === "unreadable")
     blocked = missing("Store sales could not be read just now");
-  else if (input.sales.lineItemCoverage < MIN_LINE_COVERAGE) {
+  // With no orders there are no lines to miss: the sales are a true zero.
+  else if (input.sales.orderCount > 0 && input.sales.lineItemCoverage < MIN_LINE_COVERAGE) {
     blocked = missing(
       `Order lines held for ${(input.sales.lineItemCoverage * 100).toFixed(0)}% of the period's orders`,
     );
@@ -200,7 +203,9 @@ export function storeBlended(input: {
   const sales = estimate(
     (input.sales as Extract<StoreSales, { kind: "value" }>).amount,
     [GROSS_SALES_NOTE, DAY_BOUNDARY_NOTE],
-    (input.sales as Extract<StoreSales, { kind: "value" }>).lineItemCoverage,
+    (input.sales as Extract<StoreSales, { kind: "value" }>).orderCount > 0
+      ? (input.sales as Extract<StoreSales, { kind: "value" }>).lineItemCoverage
+      : 1,
   );
   return {
     spend,

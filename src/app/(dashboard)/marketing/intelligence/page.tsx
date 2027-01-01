@@ -180,6 +180,7 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       : {
           kind: "value",
           amount: salesRead.overview.lineRevenue,
+          orderCount: salesRead.overview.orderCount,
           lineItemCoverage: salesRead.overview.lineItemCoverage,
         };
   const platforms = accounts.map((account) => platformFigures(account, periodDays));
@@ -191,7 +192,7 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       <PageHeader
         title="Marketing Intelligence"
         description="Whether marketing is producing profitable growth, from the figures the Command Center holds. Platform figures are each platform's own report."
-        breadcrumb={`${storeName} • ${period.from} to ${period.to}${period.incomplete ? " (incomplete: includes today)" : ""}`}
+        breadcrumb={`${storeName} • ${period.from} to ${period.to}${period.incomplete ? " (incomplete: includes today)" : ""}${period.note ? ` (${period.note})` : ""}`}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {canImport ? (

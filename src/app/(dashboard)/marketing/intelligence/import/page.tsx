@@ -61,7 +61,7 @@ export default async function ImportAdDataPage({ searchParams }: Props) {
   const preview = (run?.preview ?? null) as ImportPreview | null;
   // A sum over a column the file lacks is "not in the file", never zero.
   const has = (key: keyof ImportPreview["present"]) => preview?.present?.[key] ?? false;
-  const { error, ok } = readFlash((await cookies()).get(FLASH_COOKIE)?.value);
+  const { error, ok } = readFlash((await cookies()).get(FLASH_COOKIE)?.value, one(params.m));
 
   return (
     <div className="space-y-4">

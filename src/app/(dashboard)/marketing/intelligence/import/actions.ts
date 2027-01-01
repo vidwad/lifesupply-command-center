@@ -9,6 +9,8 @@
  * Needs marketing.view and admin.manage_integrations, checked here on the
  * server for every action, whatever the page showed.
  */
+import { randomUUID } from "node:crypto";
+
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -42,18 +44,21 @@ const text = (form: FormData, key: string): string => {
 };
 
 async function back(outcome: { ok?: string; error?: string; run?: string }): Promise<never> {
-  const jar = await cookies();
+  const params = new URLSearchParams();
+  if (outcome.run) params.set("run", outcome.run);
   if (outcome.ok || outcome.error) {
-    jar.set(FLASH_COOKIE, JSON.stringify({ ok: outcome.ok, error: outcome.error }).slice(0, 1500), {
-      httpOnly: true,
-      sameSite: "lax",
-      path: BASE,
-      maxAge: 60,
-    });
+    const id = randomUUID().slice(0, 8);
+    (await cookies()).set(
+      FLASH_COOKIE,
+      JSON.stringify({ id, ok: outcome.ok, error: outcome.error }).slice(0, 1500),
+      { httpOnly: true, sameSite: "lax", path: BASE, maxAge: 60 },
+    );
+    params.set("m", id);
   }
   revalidatePath(BASE);
   revalidatePath("/marketing/intelligence");
-  redirect(outcome.run ? `${BASE}?run=${encodeURIComponent(outcome.run)}` : BASE);
+  const query = params.toString();
+  redirect(query ? `${BASE}?${query}` : BASE);
 }
 
 export async function createAdAccountAction(form: FormData): Promise<void> {

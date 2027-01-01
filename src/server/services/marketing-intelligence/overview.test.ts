@@ -13,7 +13,7 @@ import { readFlash } from "../../../app/(dashboard)/marketing/intelligence/impor
 import { reportPresence } from "./ad-report";
 import { campaignRatios, daysInPeriod, platformFigures, storeBlended } from "./overview";
 import { isIsoDay, resolvePeriod } from "./period";
-import type { AccountPerformance } from "./reads";
+import { daysCoveredBySpans, summariseCampaigns, type AccountPerformance } from "./reads";
 
 const account = (over: Partial<AccountPerformance> = {}): AccountPerformance => ({
   adAccountId: "a1",
@@ -35,6 +35,7 @@ const account = (over: Partial<AccountPerformance> = {}): AccountPerformance => 
   },
   conversionBasis: ["reported_total"],
   daysHeld: 30,
+  daysCovered: 30,
   firstDate: "2026-11-01",
   lastDate: "2026-11-30",
   lastConfirmedAt: new Date(),
@@ -78,7 +79,7 @@ describe("platform figures", () => {
   });
 
   it("part of the period imported is a partial figure that says so", () => {
-    const p = platformFigures(account({ daysHeld: 15 }), 30);
+    const p = platformFigures(account({ daysHeld: 15, daysCovered: 15 }), 30);
     expect(p.spend).toMatchObject({ coverage: 0.5, notes: ["15 of 30 days imported"] });
   });
 
@@ -89,7 +90,7 @@ describe("platform figures", () => {
 });
 
 describe("store-wide efficiency", () => {
-  const sales = { kind: "value" as const, amount: 2000, lineItemCoverage: 1 };
+  const sales = { kind: "value" as const, amount: 2000, orderCount: 40, lineItemCoverage: 1 };
   it("TACoS and MER from same-currency spend, estimates that name the day boundary", () => {
     const p = platformFigures(account(), 30);
     const b = storeBlended({ storeCurrency: "CAD", platforms: [p], sales });
@@ -105,7 +106,7 @@ describe("store-wide efficiency", () => {
   });
 
   it("spend for only part of the period is never divided by the whole period's sales", () => {
-    const p = platformFigures(account({ daysHeld: 15 }), 30);
+    const p = platformFigures(account({ daysHeld: 15, daysCovered: 15 }), 30);
     const b = storeBlended({ storeCurrency: "CAD", platforms: [p], sales });
     expect(b.tacos).toMatchObject({ kind: "unavailable", reason: "missing" });
     expect(b.mer).toMatchObject({ kind: "unavailable" });
@@ -321,9 +322,128 @@ describe("the import page", () => {
   });
 
   it("messages come from a cookie the server set, read safely", () => {
-    expect(readFlash(JSON.stringify({ ok: "Done" }))).toEqual({ ok: "Done", error: undefined });
-    expect(readFlash("not json")).toEqual({});
-    expect(readFlash(undefined)).toEqual({});
-    expect(readFlash(JSON.stringify({ error: 5 }))).toEqual({ ok: undefined, error: undefined });
+    const cookie = JSON.stringify({ id: "abc", ok: "Done" });
+    expect(readFlash(cookie, "abc")).toEqual({ ok: "Done", error: undefined });
+    // A stale message, or an address naming another id, shows nothing.
+    expect(readFlash(cookie, "xyz")).toEqual({});
+    expect(readFlash(cookie, undefined)).toEqual({});
+    expect(readFlash("not json", "abc")).toEqual({});
+    expect(readFlash(undefined, "abc")).toEqual({});
+    expect(readFlash(JSON.stringify({ id: "abc", error: 5 }), "abc")).toEqual({
+      ok: undefined,
+      error: undefined,
+    });
+  });
+});
+
+describe("re-check fixes (2026-12-31)", () => {
+  const confirmed = { status: "confirmed", confirmedAt: new Date(1) };
+  const campaign = {
+    id: "c1",
+    externalId: "1",
+    name: "A",
+    campaignType: null,
+    status: null,
+    brandClass: "unknown",
+  };
+
+  it("conversions on a day with no spend row count in totals but not as a spend day's figure", () => {
+    const summary = summariseCampaigns(
+      [campaign],
+      [
+        {
+          adCampaignId: "c1",
+          date: new Date("2026-12-01"),
+          spend: 10,
+          impressions: 100,
+          clicks: 5,
+          run: confirmed,
+        },
+      ],
+      [
+        {
+          adCampaignId: "c1",
+          date: new Date("2026-12-01"),
+          conversionAction: "reported_total",
+          conversions: 1,
+          conversionValue: 40,
+          run: confirmed,
+        },
+        {
+          adCampaignId: "c1",
+          date: new Date("2026-12-02"),
+          conversionAction: "reported_total",
+          conversions: 1,
+          conversionValue: 30,
+          run: confirmed,
+        },
+      ],
+    );
+    const c = summary.campaigns[0]!;
+    expect(c).toMatchObject({
+      days: 1,
+      daysWithConversions: 1,
+      conversions: 2,
+      conversionValue: 70,
+    });
+    expect(campaignRatios(c).roas).toBe(7);
+  });
+
+  it("a conversion row with nothing in it does not count as a day's figure", () => {
+    const summary = summariseCampaigns(
+      [campaign],
+      [
+        {
+          adCampaignId: "c1",
+          date: new Date("2026-12-01"),
+          spend: 10,
+          impressions: 100,
+          clicks: 5,
+          run: confirmed,
+        },
+      ],
+      [
+        {
+          adCampaignId: "c1",
+          date: new Date("2026-12-01"),
+          conversionAction: "reported_total",
+          conversions: null,
+          conversionValue: null,
+          run: confirmed,
+        },
+      ],
+    );
+    expect(summary.campaigns[0]!.daysWithConversions).toBe(0);
+  });
+
+  it("coverage comes from the imports' date spans, so a paused weekend is covered", () => {
+    const spans = [
+      { from: new Date("2026-11-01T00:00:00Z"), to: new Date("2026-11-15T00:00:00Z") },
+      { from: new Date("2026-11-10T00:00:00Z"), to: new Date("2026-11-30T00:00:00Z") },
+    ];
+    expect(daysCoveredBySpans(spans, "2026-11-01", "2026-11-30")).toBe(30);
+    expect(daysCoveredBySpans(spans, "2026-10-25", "2026-11-05")).toBe(5);
+    expect(daysCoveredBySpans([{ from: null, to: null }], "2026-11-01", "2026-11-30")).toBe(0);
+    // Fewer rows than days (no activity at the weekend) but the span covers every day.
+    const p = platformFigures(account({ daysHeld: 26, daysCovered: 30 }), 30);
+    expect(p.dayCoverage).toBe(1);
+    expect(p.spend).toMatchObject({ coverage: 1 });
+  });
+
+  it("a store with no orders in the period has no sales, not missing lines", () => {
+    const p = platformFigures(account(), 30);
+    const b = storeBlended({
+      storeCurrency: "CAD",
+      platforms: [p],
+      sales: { kind: "value", amount: 0, orderCount: 0, lineItemCoverage: 0 },
+    });
+    expect(b.tacos).toMatchObject({ kind: "unavailable", note: "Spend with no sales" });
+  });
+
+  it("on the first of the month the presets say what they show", () => {
+    const first = new Date("2027-01-01T12:00:00Z");
+    expect(resolvePeriod({ period: "mtd" }, first).note).toMatch(/last month/);
+    expect(resolvePeriod({ period: "ytd" }, first).note).toMatch(/last year/);
+    expect(resolvePeriod({ period: "mtd" }, new Date("2027-01-15T12:00:00Z")).note).toBeUndefined();
   });
 });

@@ -31,7 +31,14 @@ export function isIsoDay(s: string | undefined): s is string {
   return !Number.isNaN(t) && iso(new Date(t)) === s;
 }
 
-export type Period = { preset: PeriodPreset; from: string; to: string; incomplete: boolean };
+export type Period = {
+  preset: PeriodPreset;
+  from: string;
+  to: string;
+  incomplete: boolean;
+  /** Said beside the dates when a preset cannot mean what its name says yet. */
+  note?: string;
+};
 
 export function resolvePeriod(
   params: { period?: string; from?: string; to?: string },
@@ -84,5 +91,15 @@ export function resolvePeriod(
     default:
       from = daysBefore(yesterday, 29);
   }
-  return { preset, from, to, incomplete: false };
+  // On the first of a month (or year) no day of it is complete yet, so the
+  // preset shows the previous month (or year), and says so.
+  const note =
+    preset === "mtd" && from.slice(0, 7) !== today.slice(0, 7)
+      ? "No complete day this month yet: showing last month"
+      : preset === "ytd" && from.slice(0, 4) !== today.slice(0, 4)
+        ? "No complete day this year yet: showing last year"
+        : undefined;
+  return note
+    ? { preset, from, to, incomplete: false, note }
+    : { preset, from, to, incomplete: false };
 }

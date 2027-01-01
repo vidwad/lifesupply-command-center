@@ -50,6 +50,12 @@ export type AccountPerformance = {
   conversionBasis: string[];
   /** The days held for the period, from the figures that count. */
   daysHeld: number;
+  /**
+   * Days of the period inside a confirmed spend import's date span. An
+   * export leaves out days with no activity, so a day covered by an import
+   * but absent from it is a day of no spend, not a missing day.
+   */
+  daysCovered: number;
   firstDate: string | null;
   lastDate: string | null;
   lastConfirmedAt: Date | null;
@@ -126,9 +132,11 @@ export function summariseCampaigns(
     });
   }
   const dates: string[] = [];
+  const spendDays = new Set<string>();
   for (const fact of daily) {
     const figures = byCampaign.get(fact.adCampaignId);
     if (!figures) continue;
+    spendDays.add(campaignDayKey(fact));
     figures.spend = (figures.spend ?? 0) + Number(fact.spend);
     figures.impressions = add(figures.impressions, fact.impressions);
     figures.clicks = add(figures.clicks, fact.clicks);
@@ -143,7 +151,14 @@ export function summariseCampaigns(
     if (!figures) continue;
     figures.conversions = add(figures.conversions, n(fact.conversions));
     figures.conversionValue = add(figures.conversionValue, n(fact.conversionValue));
-    figures.daysWithConversions += 1;
+    // Counted against the spend days: a conversion on a day with no spend row
+    // is still in the totals, but does not stand in for a spend day's figure.
+    if (
+      (fact.conversions != null || fact.conversionValue != null) &&
+      spendDays.has(campaignDayKey(fact))
+    ) {
+      figures.daysWithConversions += 1;
+    }
   }
   const list = [...byCampaign.values()]
     .filter((c) => c.days > 0 || c.conversions != null)
@@ -162,6 +177,24 @@ export function summariseCampaigns(
     firstDate: distinct[0] ?? null,
     lastDate: distinct[distinct.length - 1] ?? null,
   };
+}
+
+/** Pure: how many days of [from, to] fall inside any of the spans. */
+export function daysCoveredBySpans(
+  spans: ReadonlyArray<{ from: Date | null; to: Date | null }>,
+  from: string,
+  to: string,
+): number {
+  const start = Date.parse(from + "T00:00:00Z");
+  const end = Date.parse(to + "T00:00:00Z");
+  const covered = new Set<number>();
+  for (const span of spans) {
+    if (!span.from || !span.to) continue;
+    const a = Math.max(start, span.from.getTime());
+    const b = Math.min(end, span.to.getTime());
+    for (let t = a; t <= b; t += 86_400_000) covered.add(t);
+  }
+  return covered.size;
 }
 
 export function totalsOf(campaigns: readonly CampaignFigures[]): AccountPerformance["totals"] {
@@ -261,6 +294,16 @@ export async function storeAdPerformance(input: {
         select: { confirmedAt: true },
       }),
     ]);
+    const spans = await prisma.marketingImportRun.findMany({
+      where: {
+        adAccountId: account.id,
+        status: "confirmed",
+        grain: "campaign_daily",
+        dateFrom: { lte: range.lte },
+        dateTo: { gte: range.gte },
+      },
+      select: { dateFrom: true, dateTo: true },
+    });
     const summary = summariseCampaigns(
       account.campaigns,
       daily.map((f) => ({ ...f, run: f.importRun })),
@@ -276,6 +319,11 @@ export async function storeAdPerformance(input: {
       totals: totalsOf(summary.campaigns),
       conversionBasis: summary.conversionBasis,
       daysHeld: summary.daysHeld,
+      daysCovered: daysCoveredBySpans(
+        spans.map((r) => ({ from: r.dateFrom, to: r.dateTo })),
+        input.from,
+        input.to,
+      ),
       firstDate: summary.firstDate,
       lastDate: summary.lastDate,
       lastConfirmedAt: last?.confirmedAt ?? null,
