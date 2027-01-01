@@ -3,6 +3,8 @@
 **Status:** PI-01 coded and verified locally on December 30, 2026 (owner's request of the same day).
 Reads only. PI-02 to PI-05 are not started. No advertising data is connected.
 **Companion:** `docs/47_PRODUCT_INTELLIGENCE.md` (the screen as built in phases 1 and 2).
+**Continued in:** `docs/49_MARKETING_INTELLIGENCE_PLAN.md` (owner's brief of December 31, 2026):
+PI-02 to PI-05 are carried on there as MI-01 to MI-05, with the Marketing Intelligence screen.
 
 The owner asked for Product Intelligence to become the product-level commercial decision hub,
 bringing together sales, profitability, pricing, inventory, suppliers, customers and marketing

@@ -26,7 +26,10 @@ export type UnavailableReason =
   | "missing"
   /** The arithmetic has no answer (a zero or negative denominator). */
   | "undefined"
-  /** A break-even that no return can reach: margin at or below zero. */
+  /**
+   * No return can reach it: a break-even or target at a margin at or below
+   * zero, or a target whose required margin uses all of the margin.
+   */
   | "not_attainable"
   /** It needs evidence the system cannot hold yet (a controlled test, say). */
   | "needs_evidence";
@@ -168,6 +171,20 @@ export function contributionAfterAdvertising(beforeAdvertising: Figure, adSpend:
   return minus(beforeAdvertising, adSpend);
 }
 
+/**
+ * Contribution after marketing (MI-00, 2026-12-31): contribution before
+ * advertising less media spend and the other approved marketing expenses
+ * (agency, creative, tools). Not net income or EBITDA: fixed overhead is not
+ * deducted. Media spend already inside an agency invoice must be passed once.
+ */
+export function contributionAfterMarketing(
+  beforeAdvertising: Figure,
+  mediaSpend: Figure,
+  otherMarketing: Figure,
+): Figure {
+  return minus(beforeAdvertising, mediaSpend, otherMarketing);
+}
+
 export function contributionMargin(contribution: Figure, netSales: Figure): Figure {
   return ratio(contribution, netSales, "No net sales to take a margin of", "Net sales below zero");
 }
@@ -276,6 +293,72 @@ export function breakEvenRoas(preAdvertisingMargin: Figure): Figure {
     return { kind: "unavailable", reason: "not_attainable", note: "Margin at or below zero" };
   }
   return derive(1 / val(preAdvertisingMargin), [preAdvertisingMargin]);
+}
+
+/**
+ * Target ACoS: the pre-advertising contribution margin less the contribution
+ * margin that must remain after advertising, both as shares of sales. None
+ * when the margin is not positive or the requirement uses all of it.
+ */
+export function targetAcos(preAdvertisingMargin: Figure, requiredMarginAfterAds: Figure): Figure {
+  const lacking = firstUnavailable([preAdvertisingMargin, requiredMarginAfterAds]);
+  if (lacking) return lacking;
+  // Shares of sales (0.25, not 25). A required margin below zero would set a
+  // target above break-even, which is a loss target, not a target.
+  if (
+    val(preAdvertisingMargin) > 1 ||
+    val(requiredMarginAfterAds) < 0 ||
+    val(requiredMarginAfterAds) >= 1
+  ) {
+    return undefinedFigure("Margins are shares of sales: 0 to 1, the required margin at least 0");
+  }
+  if (val(preAdvertisingMargin) <= 0) {
+    return { kind: "unavailable", reason: "not_attainable", note: "Margin at or below zero" };
+  }
+  const target = val(preAdvertisingMargin) - val(requiredMarginAfterAds);
+  if (target <= 0) {
+    return {
+      kind: "unavailable",
+      reason: "not_attainable",
+      note: "The margin required after advertising uses all of the margin before it",
+    };
+  }
+  return derive(target, [preAdvertisingMargin, requiredMarginAfterAds]);
+}
+
+/** Target ROAS: 1 over a positive target ACoS. */
+export function targetRoas(targetAcosShare: Figure): Figure {
+  const lacking = firstUnavailable([targetAcosShare]);
+  if (lacking) return lacking;
+  if (val(targetAcosShare) <= 0) {
+    return { kind: "unavailable", reason: "not_attainable", note: "No positive target ACoS" };
+  }
+  return derive(1 / val(targetAcosShare), [targetAcosShare]);
+}
+
+/** All-in marketing expense (media and other) over net sales in the same scope. */
+export function marketingCostRatio(allInMarketing: Figure, netSales: Figure): Figure {
+  return ratio(allInMarketing, netSales, "No net sales", "Net sales below zero");
+}
+
+/**
+ * A sum of amounts that may be in different currencies: unavailable when they
+ * are, since CAD and USD are never added as one (docs/48 D-7). Amounts of one
+ * currency sum as `sumOf` does.
+ */
+export function sumInOneCurrency(amounts: ReadonlyArray<{ currency: string; figure: Figure }>): {
+  currency: string | null;
+  figure: Figure;
+} {
+  if (amounts.length === 0) return { currency: null, figure: missing("No amounts") };
+  const currencies = [...new Set(amounts.map((a) => a.currency.trim().toUpperCase()))];
+  if (currencies.length > 1) {
+    return {
+      currency: null,
+      figure: undefinedFigure(`Mixed currencies (${currencies.join(", ")}) are not added together`),
+    };
+  }
+  return { currency: currencies[0] ?? null, figure: sumOf(amounts.map((a) => a.figure)) };
 }
 
 /**
@@ -444,8 +527,8 @@ export const METRICS = {
     audience: "marketing",
   },
   blended: {
-    label: "Net sales per ad dollar",
-    formula: "Net product sales ÷ advertising spend (blended; not ROAS)",
+    label: "Net sales per ad dollar (MER)",
+    formula: "Net product sales ÷ advertising spend (blended media efficiency; not ROAS)",
     unit: "multiple",
     audience: "marketing",
   },
@@ -490,6 +573,32 @@ export const METRICS = {
     formula: "Contribution after advertising ÷ net product sales",
     unit: "percent",
     audience: "pricing_and_marketing",
+  },
+  contribution_after_marketing: {
+    label: "Contribution after marketing",
+    formula:
+      "Contribution before advertising − media spend − other approved marketing expenses (not net income or EBITDA)",
+    unit: "currency",
+    audience: "pricing_and_marketing",
+  },
+  marketing_cost_ratio: {
+    label: "Marketing cost ratio",
+    formula: "All-in marketing expense (media and other) ÷ net product sales in the same scope",
+    unit: "percent",
+    audience: "marketing",
+  },
+  target_acos: {
+    label: "Target ACoS",
+    formula:
+      "Pre-advertising contribution margin − the contribution margin required after advertising",
+    unit: "percent",
+    audience: "pricing",
+  },
+  target_roas: {
+    label: "Target ROAS",
+    formula: "1 ÷ target ACoS",
+    unit: "multiple",
+    audience: "pricing",
   },
   break_even_acos: {
     label: "Break-even ACoS",
