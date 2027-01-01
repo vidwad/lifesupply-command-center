@@ -270,7 +270,9 @@ function blocked(
  * into CAD first (owner decision, 2026-12-31): the stores price in CAD, so a
  * USD observation is converted with the latest Bank of Canada rate rather
  * than refused, and the reason names the original price and the rate. With
- * no rate on record a USD price is left as it is and screened as before.
+ * no rate on record (or only a stale one) a USD price is not converted, and
+ * the run is screened as CAD, so a stated USD price is refused rather than
+ * read as CAD.
  */
 export function calculateRecommendation(args: {
   item: ItemInput;
@@ -297,7 +299,8 @@ export function calculateRecommendation(args: {
     }
     return observation;
   });
-  const result = calculateRecommendationInCad({ ...args, observations });
+  // A run with no recorded currency is a CAD run: the stores price in CAD.
+  const result = calculateRecommendationInCad({ ...args, runCurrency: base, observations });
   const converted = result.usedObservationIds.filter((id) => originals.has(id));
   if (converted.length === 0 || !rate) return result;
   return {

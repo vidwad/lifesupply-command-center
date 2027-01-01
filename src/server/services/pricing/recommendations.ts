@@ -16,6 +16,7 @@
  * database, so a background worker would add failure modes without buying
  * anything.
  */
+import { freshRate } from "@/server/services/fx/convert";
 import { getLatestUsdCadRate } from "@/server/services/fx/rates";
 import { findGoverningRule } from "./rule-resolution";
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
@@ -142,7 +143,9 @@ export async function generateRecommendationsForRun(args: {
   const rule = await resolveRuleSettings(run.storeId);
   const runCurrency = runCurrencyFrom(run.metadata);
   // US-dollar competitor prices are converted to CAD (2026-12-31).
-  const usdCadRate = await getLatestUsdCadRate().catch(() => null);
+  // A stale rate (the worker stopped) is treated as none, which refuses USD
+  // prices rather than pricing from an old rate.
+  const usdCadRate = freshRate(await getLatestUsdCadRate().catch(() => null), new Date());
 
   const items = await prisma.pricingRunItem.findMany({
     where: { pricingRunId: run.id },

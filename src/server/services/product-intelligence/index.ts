@@ -573,7 +573,11 @@ export async function loadProductIntelligence(
     economics,
     sources,
     // The rate, when a market median shown includes a converted USD price.
-    marketConversion: facts.some((fact) => fact.marketUsdObservations > 0) ? usdCadRate : null,
+    marketConversion: facts.some(
+      (fact) => fact.marketMedian != null && fact.marketUsdObservations > 0,
+    )
+      ? usdCadRate
+      : null,
     quality: {
       periodStart: start,
       periodEnd: end,

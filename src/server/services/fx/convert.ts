@@ -66,3 +66,17 @@ export function conversionNote(rate: UsdCadRate): string {
 
 /** Shown where US-dollar prices exist but no rate is on record. */
 export const NO_RATE_NOTE = "US-dollar prices are not converted: no USD/CAD rate is on record yet.";
+
+/** A rate older than this is not used to set a price (recommendations). */
+export const MAX_RATE_AGE_DAYS = 7;
+
+/** Pure: the rate, or null when it is older than `maxAgeDays` on `now`. */
+export function freshRate(
+  rate: UsdCadRate | null,
+  now: Date,
+  maxAgeDays = MAX_RATE_AGE_DAYS,
+): UsdCadRate | null {
+  if (!rate) return null;
+  const ageMs = now.getTime() - Date.parse(rate.rateDate + "T00:00:00Z");
+  return ageMs <= maxAgeDays * 86_400_000 ? rate : null;
+}

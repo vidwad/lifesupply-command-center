@@ -6,13 +6,23 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { parseUsdCadObservations } from "@/server/integrations/bank-of-canada/valet";
+import {
+  fetchUsdCadObservations,
+  parseUsdCadObservations,
+} from "@/server/integrations/bank-of-canada/valet";
 import {
   calculateRecommendation,
   type RuleSettings,
 } from "@/server/services/pricing/recommendation";
 
-import { conversionNote, convertibleToCad, formatRateDate, NO_RATE_NOTE, toCad } from "./convert";
+import {
+  conversionNote,
+  convertibleToCad,
+  formatRateDate,
+  freshRate,
+  NO_RATE_NOTE,
+  toCad,
+} from "./convert";
 
 const RATE = { rate: 1.4434, rateDate: "2026-12-31", source: "Bank of Canada" };
 
@@ -117,9 +127,42 @@ describe("pricing recommendations", () => {
       now,
       usdCadRate: null,
     });
-    // Two currencies and no rate: refused for a person, as before.
+    // The run is a CAD run: the USD price is refused, only the CAD one used.
+    expect(result.usedObservationIds).toEqual(["o2"]);
+    expect(result.lowestCompetitorPrice).toBe(140);
+  });
+
+  it("with no rate, a run of US-dollar prices only is never priced as CAD", () => {
+    const result = calculateRecommendation({
+      item,
+      observations: [usd],
+      rule,
+      runStatus: "draft",
+      now,
+      usdCadRate: null,
+    });
+    expect(result.usedObservationIds).toEqual([]);
     expect(result.recommendedSalePrice).toBeNull();
-    expect(result.reason).toMatch(/more than one currency/);
+    expect(result.lowestCompetitorPrice).not.toBe(100);
+  });
+});
+
+describe("an ageing rate", () => {
+  it("is used for a week and then treated as none", () => {
+    expect(freshRate(RATE, new Date("2027-01-07T00:00:00Z"))).toEqual(RATE);
+    expect(freshRate(RATE, new Date("2027-01-08T12:00:00Z"))).toBeNull();
+    expect(freshRate(null, new Date())).toBeNull();
+  });
+
+  it("an answer from the Bank with no usable rate fails loudly", async () => {
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ observations: [] }), { status: 200 })) as typeof fetch;
+    try {
+      await expect(fetchUsdCadObservations(5)).rejects.toThrow(/no usable/);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });
 

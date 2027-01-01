@@ -61,7 +61,6 @@ export function noteForReader(
   return maySeeMarket || !mentionsPrice(note) ? note : null;
 }
 
-/** The store's own listed price, without its cost, margin or market position. */
 /** A market with nothing in it, for a reader without pricing access. */
 export const EMPTY_CAD_MARKET: CadMarket = {
   low: null,
@@ -73,6 +72,7 @@ export const EMPTY_CAD_MARKET: CadMarket = {
   conversion: null,
 };
 
+/** The store's own listed price, without its cost, margin or market position. */
 export function storePriceWithoutPricing(context: StorePriceContext): StorePriceContext {
   return {
     ...context,

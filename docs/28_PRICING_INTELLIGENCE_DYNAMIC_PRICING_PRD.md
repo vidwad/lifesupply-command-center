@@ -1491,5 +1491,6 @@ none of them has the product, with those results labelled.
 
 A competitor price observed in US dollars is converted to Canadian dollars before a recommendation
 is calculated for a Canadian store, at the latest Bank of Canada rate the Command Center has stored
-(docs/27 §2.9). The recommendation's reason names the US price and the rate used. With no rate stored,
-a US observation is not converted and is screened as before (a stated currency other than the run's is refused).
+(docs/27 §2.9). The recommendation's reason names the US price and the rate used. A run with no
+recorded currency is treated as a Canadian run, so with no rate stored, or only one more than seven
+days old (the worker has stopped), a US observation is refused, never read as Canadian dollars.

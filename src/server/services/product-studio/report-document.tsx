@@ -1,5 +1,6 @@
 import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 
+import { NO_RATE_NOTE } from "@/server/services/fx/convert";
 import type { ProductStudioReport, ProjectReport, ReportImage } from "./report";
 import { describeStorePrice } from "./store-price";
 
@@ -223,6 +224,16 @@ function ProjectPage({
               {market.basis ? <Text style={styles.small}>{market.basis}</Text> : null}
               {market.cad.conversion && market.conversionNote ? (
                 <Text style={styles.small}>{market.conversionNote}</Text>
+              ) : null}
+              {/* A range left in another currency says so, as the page does. */}
+              {market.low != null &&
+              market.cad.low == null &&
+              market.currency.toUpperCase() !== "CAD" ? (
+                <Text style={styles.small}>
+                  {market.currency.toUpperCase() === "USD"
+                    ? NO_RATE_NOTE
+                    : `In ${market.currency}, which is not converted to CAD.`}
+                </Text>
               ) : null}
             </>
           ) : (

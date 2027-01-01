@@ -341,7 +341,7 @@ export async function buildProductStudioReport(args: {
   const missing: string[] = [];
   const budget = { remaining: MAX_LAZY_THUMBNAILS_PER_REPORT };
   // One rate for the whole report, named in its small print (2026-12-31).
-  const rate = await getLatestUsdCadRate();
+  const rate = await getLatestUsdCadRate().catch(() => null);
   for (const id of ids) {
     const project = await getProductStudioProject(id);
     if (!project) {

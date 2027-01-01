@@ -37,5 +37,11 @@ export async function fetchUsdCadObservations(recent = 10): Promise<RateObservat
   if (!response.ok) {
     throw new Error(`The Bank of Canada answered ${String(response.status)} for the USD/CAD rate.`);
   }
-  return parseUsdCadObservations(await response.json());
+  const observations = parseUsdCadObservations(await response.json());
+  // An answer with no usable rate means the response changed shape: fail
+  // loudly rather than store nothing and go on using an ageing rate.
+  if (observations.length === 0) {
+    throw new Error("The Bank of Canada's answer held no usable USD/CAD rate.");
+  }
+  return observations;
 }

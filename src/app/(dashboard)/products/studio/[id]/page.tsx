@@ -157,7 +157,7 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
   const [sellerProvenance, comparisonSites, usdCadRate] = await Promise.all([
     sellerProvenanceByAsset(project.id),
     loadListedSites("comparisons"),
-    getLatestUsdCadRate(),
+    getLatestUsdCadRate().catch(() => null),
   ]);
   const allGeneratedAssets = project.assets.filter((asset) => asset.kind === "generated");
   const generatedAssets = allGeneratedAssets.filter(
