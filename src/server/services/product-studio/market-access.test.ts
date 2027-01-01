@@ -39,9 +39,19 @@ function project(): ProjectReport {
       basis: "New units, CAD",
       observationCount: 2,
       observations: [
-        { seller: "Seller A", price: 10, currency: "CAD", condition: "new" },
-        { seller: "Seller B", price: 30, currency: "CAD", condition: "new" },
+        { seller: "Seller A", price: 10, currency: "CAD", condition: "new", cad: 10 },
+        { seller: "Seller B", price: 30, currency: "CAD", condition: "new", cad: 30 },
       ],
+      cad: {
+        low: 10,
+        high: 30,
+        median: 20,
+        original: null,
+        observations: [],
+        unconverted: 0,
+        conversion: null,
+      },
+      conversionNote: null,
       store: {
         storeName: "Store A",
         currency: "CAD",
@@ -52,6 +62,15 @@ function project(): ProjectReport {
         vsMedian: 0.25,
         cheaperSellers: 1,
         observedSellers: 2,
+        market: {
+          low: 10,
+          high: 30,
+          median: 20,
+          original: null,
+          observations: [],
+          unconverted: 0,
+          conversion: null,
+        },
       },
     },
     sources: [
@@ -157,6 +176,15 @@ describe("projectWithoutPricing", () => {
       vsMedian: null,
       cheaperSellers: null,
       observedSellers: null,
+      market: {
+        low: null,
+        high: null,
+        median: null,
+        original: null,
+        observations: [],
+        unconverted: 0,
+        conversion: null,
+      },
     });
     // The withheld warning is counted, not silently dropped.
     expect(stripped.warnings).toEqual([

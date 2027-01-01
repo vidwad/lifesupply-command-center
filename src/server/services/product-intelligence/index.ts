@@ -13,6 +13,8 @@
  * The result is shared per store and period for thirty minutes and served
  * stale while the next load runs (docs/44); it is not warmed at start.
  */
+import type { UsdCadRate } from "@/server/services/fx/convert";
+import { getLatestUsdCadRate } from "@/server/services/fx/rates";
 import { Prisma } from "@prisma/client";
 
 import { createKeyedTtlCache } from "@/server/cache/ttl-cache";
@@ -91,6 +93,8 @@ export type ProductIntelligence = {
   /** The metric contract applied to the store (PI-01); unavailable figures say why. */
   economics: StoreEconomics;
   sources: SourceStatus[];
+  /** The USD/CAD rate used in the market medians, when any USD price was converted. */
+  marketConversion: UsdCadRate | null;
   computedAt: Date;
 };
 
@@ -178,6 +182,8 @@ type FactsRow = {
   studioStatus: string | null;
   marketMedian: number | null;
   marketObservations: number;
+  /** How many of those were US-dollar prices converted to CAD (2026-12-31). */
+  marketUsdObservations: number;
 };
 
 /**
@@ -186,7 +192,12 @@ type FactsRow = {
  * lookups timed out on production, the supplier sheet table having no
  * index on its product).
  */
-async function readFacts(storeId: string, productIds: readonly string[]): Promise<FactsRow[]> {
+async function readFacts(
+  storeId: string,
+  productIds: readonly string[],
+  /** The latest USD/CAD rate (2026-12-31): US-dollar asking prices are converted. */
+  rate: UsdCadRate | null,
+): Promise<FactsRow[]> {
   if (productIds.length === 0) return [];
   // One array parameter, not one per id: a bind list is capped at 32,767.
   const ids = [...productIds];
@@ -263,32 +274,48 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
     FROM per
     ORDER BY "productId", (status = 'approved') DESC, "createdAt" DESC, uid
   `;
+  // 0 when no rate is on record: then only CAD prices count, as before.
+  const usdRate = rate?.rate ?? 0;
   const published = await prisma.$queryRaw<{ productId: string }[]>`
     SELECT DISTINCT l."productId"
     FROM product_studio_publish_logs l
     WHERE l."productId" = ANY(${ids}::text[]) AND l.status = 'succeeded'
       AND COALESCE(l."requestPayload"->>'restore', '') <> 'true'
   `;
-  // Market prices from Product Studio research, in CAD only (the stores'
-  // currency), new condition only: a used or refurbished asking price is not
+  // Market prices from Product Studio research, in CAD (the stores'
+  // currency): US-dollar prices converted with the latest Bank of Canada rate
+  // (owner decision, 2026-12-31), other currencies left out; new condition
+  // only: a used or refurbished asking price is not
   // the market for a new product. Per product, the live project with the
   // most recent research of at least three such prices is used, else its
   // most recently worked-on live project for the Studio link.
   const projects = await prisma.$queryRaw<
-    { productId: string; id: string; status: string; median: number | null; n: number }[]
+    {
+      productId: string;
+      id: string;
+      status: string;
+      median: number | null;
+      n: number;
+      nUsd: number;
+    }[]
   >`
     WITH obs AS (
       SELECT o."projectId",
-             percentile_cont(0.5) WITHIN GROUP (ORDER BY o.price)::float8 AS median,
-             count(*)::int AS n
+             percentile_cont(0.5) WITHIN GROUP (
+               ORDER BY CASE WHEN upper(o.currency) = 'USD' THEN o.price * ${usdRate}::numeric
+                             ELSE o.price END
+             )::float8 AS median,
+             count(*)::int AS n,
+             count(*) FILTER (WHERE upper(o.currency) = 'USD')::int AS "nUsd"
       FROM product_studio_price_observations o
       JOIN product_studio_projects p ON p.id = o."projectId"
-      WHERE p."productId" = ANY(${ids}::text[]) AND upper(o.currency) = 'CAD' AND o.price > 0
+      WHERE p."productId" = ANY(${ids}::text[]) AND o.price > 0
+        AND (upper(o.currency) = 'CAD' OR (${usdRate}::numeric > 0 AND upper(o.currency) = 'USD'))
         AND COALESCE(o.condition, '') !~* '(used|refurb|open.?box|parts|pre.?owned|second)'
       GROUP BY o."projectId"
     )
     SELECT DISTINCT ON (p."productId") p."productId", p.id, p.status::text AS status,
-           obs.median, COALESCE(obs.n, 0)::int AS n
+           obs.median, COALESCE(obs.n, 0)::int AS n, COALESCE(obs."nUsd", 0)::int AS "nUsd"
     FROM product_studio_projects p
     LEFT JOIN obs ON obs."projectId" = p.id
     WHERE p."productId" = ANY(${ids}::text[]) AND p.status::text NOT IN ('failed', 'archived')
@@ -323,6 +350,7 @@ async function readFacts(storeId: string, productIds: readonly string[]): Promis
           ? (projectBy.get(product.productId)?.median ?? null)
           : null,
       marketObservations: projectBy.get(product.productId)?.n ?? 0,
+      marketUsdObservations: projectBy.get(product.productId)?.nUsd ?? 0,
     };
   });
 }
@@ -437,9 +465,11 @@ export async function loadProductIntelligence(
   });
   // One heavy read at a time (docs/44): sales, then facts, then quality.
   const sales = await readSales(storeId, start, priorStart, yearStart);
+  const usdCadRate = await getLatestUsdCadRate().catch(() => null);
   const facts = await readFacts(
     storeId,
     sales.map((row) => row.productId),
+    usdCadRate,
   );
   const quality = {
     ...(await readQuality(storeId, start, end)),
@@ -542,6 +572,12 @@ export async function loadProductIntelligence(
     summary,
     economics,
     sources,
+    // The rate, when a market median shown includes a converted USD price.
+    marketConversion: facts.some(
+      (fact) => fact.marketMedian != null && fact.marketUsdObservations > 0,
+    )
+      ? usdCadRate
+      : null,
     quality: {
       periodStart: start,
       periodEnd: end,

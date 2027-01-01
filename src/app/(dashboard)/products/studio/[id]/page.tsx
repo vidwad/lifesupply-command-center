@@ -34,7 +34,7 @@ import { MAX_OPERATOR_INSTRUCTIONS } from "@/server/services/product-studio/prom
 import { listBatchProjects } from "@/server/services/product-studio/bulk";
 import { sellerProvenanceByAsset } from "@/server/services/product-studio/competitor-images";
 import { noteForReader, warningsForReader } from "@/server/services/product-studio/market-access";
-import { storePriceFor } from "@/server/services/product-studio/report";
+import { cadMarketFor, storePriceFor } from "@/server/services/product-studio/report";
 import { describeStorePrice } from "@/server/services/product-studio/store-price";
 import { storeImageCount, storeThumbnailImageId } from "@/server/services/products";
 import { MAX_LONG_DESCRIPTION } from "@/server/services/product-studio/description";
@@ -81,6 +81,9 @@ import { StoreListingsCard } from "./store-listings-card";
 import { StorePhotosPanel } from "./store-photos-panel";
 import { PublishPanel } from "./publish-panel";
 import { SellerImagePanel } from "./seller-image-panel";
+import { CadPrice } from "../cad-price";
+import { getLatestUsdCadRate } from "@/server/services/fx/rates";
+import { conversionNote, NO_RATE_NOTE } from "@/server/services/fx/convert";
 import { ListedBadge } from "../listed-badge";
 import { loadListedSites } from "@/server/services/product-studio/listed-sites";
 import { SetAsideAssets, StartAgainPanel } from "./start-again-panel";
@@ -150,9 +153,11 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
   // can say so rather than present them as photographs of the stock.
   // Sources and market prices are labelled by whether their site is on the
   // competitor list (2026-12-31); read alongside the provenance.
-  const [sellerProvenance, comparisonSites] = await Promise.all([
+  // US-dollar prices are shown in CAD, with the rate (2026-12-31).
+  const [sellerProvenance, comparisonSites, usdCadRate] = await Promise.all([
     sellerProvenanceByAsset(project.id),
     loadListedSites("comparisons"),
+    getLatestUsdCadRate().catch(() => null),
   ]);
   const allGeneratedAssets = project.assets.filter((asset) => asset.kind === "generated");
   const generatedAssets = allGeneratedAssets.filter(
@@ -231,7 +236,9 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
     imageCount: storeImageCount(project.product?.metadata),
     thumbnailImageId: storeThumbnailImageId(project.product?.metadata),
   };
-  const storePrice = storePriceFor(project);
+  const storePrice = storePriceFor(project, usdCadRate);
+  // The market in CAD, for pricing readers only (2026-12-31).
+  const market = maySeeCost ? cadMarketFor(project, usdCadRate) : null;
   const visibleWarnings = warningsForReader(project.warnings, maySeeCost);
   const publishPending = mayPublish
     ? selectPublishItems({
@@ -1135,15 +1142,36 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-3">
-                {maySeeCost ? (
-                  project.marketLow != null && project.marketHigh != null ? (
-                    <p className="text-2xl font-semibold tabular-nums">
-                      {formatCurrency(Number(project.marketLow), project.currency)}–
-                      {formatCurrency(Number(project.marketHigh), project.currency)}
-                    </p>
+                {/* Market figures come only from \`market\`, built for pricing readers. */}
+                {market && market.researched.low != null && market.researched.high != null ? (
+                  market.low != null && market.high != null ? (
+                    <div>
+                      <p className="text-2xl font-semibold tabular-nums">
+                        {formatCurrency(market.low, "CAD")}–{formatCurrency(market.high, "CAD")}
+                      </p>
+                      {market.original && (
+                        <p className="text-xs tabular-nums text-muted-foreground">
+                          Researched in {market.researched.currency}:{" "}
+                          {formatCurrency(market.researched.low, market.researched.currency)}–
+                          {formatCurrency(market.researched.high, market.researched.currency)}
+                        </p>
+                      )}
+                    </div>
                   ) : (
-                    <p className="text-sm text-muted-foreground">Pending research.</p>
+                    <div>
+                      <p className="text-2xl font-semibold tabular-nums">
+                        {formatCurrency(market.researched.low, market.researched.currency)}–
+                        {formatCurrency(market.researched.high, market.researched.currency)}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {market.researched.currency.toUpperCase() === "USD"
+                          ? NO_RATE_NOTE
+                          : `In ${market.researched.currency}, which is not converted to CAD.`}
+                      </p>
+                    </div>
                   )
+                ) : market ? (
+                  <p className="text-sm text-muted-foreground">Pending research.</p>
                 ) : null}
                 {/* The store's own listing against the range (2026-10-26). */}
                 {storePrice ? (
@@ -1209,12 +1237,22 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                           </span>
                         ) : null}
                       </span>
-                      <span className="whitespace-nowrap tabular-nums">
-                        {formatCurrency(Number(observation.price), observation.currency)}
-                      </span>
+                      <CadPrice
+                        amount={Number(observation.price)}
+                        currency={observation.currency}
+                        rate={usdCadRate}
+                      />
                     </a>
                   ))}
                 </div>
+                {/* The rate, whenever a price on this card was converted (2026-12-31). */}
+                {maySeeCost && market?.conversion ? (
+                  <p className="text-[11px] text-muted-foreground">
+                    Prices in CAD. {conversionNote(market.conversion)}
+                  </p>
+                ) : maySeeCost && market?.hasUsdPrices && !usdCadRate ? (
+                  <p className="text-[11px] text-muted-foreground">{NO_RATE_NOTE}</p>
+                ) : null}
               </CardContent>
             </Card>
 

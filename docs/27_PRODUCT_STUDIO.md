@@ -360,6 +360,31 @@ refuses them and the searches leave them out.
   failed research or image search once, and a retry repeats both searches. With no list, searches
   are as before: one open-web search.
 
+## 2.9 Prices in US dollars shown in Canadian dollars (owner instruction, 2026-12-31)
+
+The stores price in Canadian dollars, and much of the research finds prices in US dollars. Every US
+price that is compared with a store price or reported beside one is converted to Canadian dollars,
+the price as the seller listed it is shown with it, and the rate used is named in small print wherever
+a conversion is made: "Converted at 1 USD = 1.4434 CAD (Bank of Canada, Dec 31, 2026)."
+
+- **The rate.** The Bank of Canada's daily USD/CAD rate (Valet series FXUSDCAD), which is public data.
+  The worker stores it each weekday evening (`fx/usd-cad-rates`, 22:30 UTC, after the Bank publishes)
+  in `exchange_rates`; `pnpm fx:refresh` fills the last 30 days by hand. An answer from the Bank
+  with no usable rate fails the run rather than storing nothing. Pricing recommendations do not use
+  a rate more than seven days old (`freshRate`). The latest stored rate is
+  used, and its date is the one shown. Nothing else is ever converted: a price in another currency is
+  shown as it is and left out of the Canadian figures, and with no rate stored a US price is shown in
+  US dollars with a note saying it is not converted.
+- **One module converts.** `src/server/services/fx/convert.ts` holds the conversion and the wording
+  of the note; the project page, the PDF report, Product Intelligence and pricing recommendations use
+  it. The research model is told to record each price in the seller's own currency and never to
+  convert one itself.
+- **Project page and PDF.** The market range is shown in Canadian dollars with the researched range
+  in its own currency beneath it; each observed price is shown in Canadian dollars with the seller's
+  price beside it. The store's own price is compared with the Canadian range. (Before this the store
+  price was taken to be in the project's currency, so a US-researched project compared Canadian store
+  prices with US market prices.) The market figures are built only for readers with `pricing.view`.
+
 ## 3. What “most effective” means
 
 Retailers generally do not publish image-level conversion data. Product Studio therefore treats

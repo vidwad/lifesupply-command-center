@@ -268,13 +268,15 @@ describe("evidence screening", () => {
     expect(result.type).toBe("blocked_no_valid_observation");
   });
 
-  it("refuses to compare across two stated currencies", () => {
+  it("never compares a stated USD price with CAD ones: without a rate it is dropped", () => {
+    // Since 2026-12-31 a run with no recorded currency is a CAD run, so an
+    // unconverted USD price is refused rather than read as CAD.
     const result = run([
       observation({ id: "a", observedEffectivePrice: 100, currency: "CAD" }),
       observation({ id: "b", observedEffectivePrice: 70, currency: "USD" }),
     ]);
-    expect(result.type).toBe("manual_review");
-    expect(result.reason).toContain("more than one currency");
+    expect(result.usedObservationIds).toEqual(["a"]);
+    expect(result.lowestCompetitorPrice).toBe(100);
   });
 
   it("drops an observation whose stated currency differs from the run currency", () => {

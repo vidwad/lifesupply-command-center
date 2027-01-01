@@ -12,6 +12,9 @@
  * the worker's backfill has it ready for the next run. Nothing here writes
  * business data; the only write is that thumbnail cache.
  */
+import { conversionNote, toCad, type UsdCadRate } from "@/server/services/fx/convert";
+import { getLatestUsdCadRate } from "@/server/services/fx/rates";
+
 import { getProductStudioProject, summarizeProjectAssets } from "./index";
 import { stripListingLinks } from "./listing-copy";
 import { parseListingBlocks, type ListingBlock } from "./listing-format";
@@ -20,7 +23,12 @@ import { publishLogLabel } from "./publish-log-label";
 import { listPublishLogs } from "./publish-read";
 import type { ReportImage } from "./report-images";
 import { reportImageForAsset } from "./report-thumbnails";
-import { storePriceContext, type StorePriceContext } from "./store-price";
+import {
+  cadMarket,
+  storePriceContext,
+  type CadMarket,
+  type StorePriceContext,
+} from "./store-price";
 
 export const MAX_REPORT_PROJECTS = 50;
 
@@ -86,7 +94,18 @@ export type ProjectReport = {
     median: number | null;
     basis: string | null;
     observationCount: number;
-    observations: { seller: string; price: number; currency: string; condition: string | null }[];
+    observations: {
+      seller: string;
+      price: number;
+      currency: string;
+      condition: string | null;
+      /** The price in CAD; null when its currency is not converted (2026-12-31). */
+      cad: number | null;
+    }[];
+    /** The range in CAD (2026-12-31). */
+    cad: CadMarket;
+    /** The rate's small print, shown wherever a conversion was made. */
+    conversionNote: string | null;
     /** The store's own listed price against the range; null when unlinked or unpriced. */
     store: StorePriceContext | null;
   };
@@ -129,7 +148,11 @@ const strings = (value: unknown): string[] =>
  * The store's listed price and cost from the linked product, as the products
  * list reads them, against this project's researched range.
  */
-export function storePriceFor(project: Loaded): StorePriceContext | null {
+export function storePriceFor(
+  project: Loaded,
+  /** The latest USD/CAD rate on record (2026-12-31); US-dollar prices are converted. */
+  rate: UsdCadRate | null,
+): StorePriceContext | null {
   const product = project.product;
   if (!product) return null;
   const variant = product.variants[0];
@@ -138,7 +161,7 @@ export function storePriceFor(project: Loaded): StorePriceContext | null {
   const variantCost = num(variant?.costPrice);
   return storePriceContext({
     storeName: product.store?.name ?? null,
-    currency: project.currency,
+    rate,
     price: variant ? num(variant.price) : null,
     cost:
       variantCost != null && variantCost > 0 ? variantCost : num(product.supplierProducts[0]?.cost),
@@ -155,10 +178,51 @@ export function storePriceFor(project: Loaded): StorePriceContext | null {
   });
 }
 
+/**
+ * The project's researched market in CAD, for the page (2026-12-31): the
+ * range and observations converted with the rate, and whether any price is
+ * in US dollars. Callers show it only to pricing readers.
+ */
+export function cadMarketFor(
+  project: Loaded,
+  rate: UsdCadRate | null,
+): CadMarket & {
+  hasUsdPrices: boolean;
+  /** The range as researched, in its own currency. */
+  researched: { currency: string; low: number | null; high: number | null };
+} {
+  const market = cadMarket(
+    {
+      currency: project.currency,
+      low: num(project.marketLow),
+      high: num(project.marketHigh),
+      median: num(project.marketMedian),
+      observations: project.priceObservations.map((item) => ({
+        price: Number(item.price),
+        currency: item.currency,
+      })),
+    },
+    rate,
+  );
+  return {
+    ...market,
+    researched: {
+      currency: project.currency,
+      low: num(project.marketLow),
+      high: num(project.marketHigh),
+    },
+    hasUsdPrices:
+      project.currency.toUpperCase() === "USD" ||
+      project.priceObservations.some((item) => item.currency.toUpperCase() === "USD"),
+  };
+}
+
 /** The plain snapshot of one project, without image bytes. */
 export function summarizeProject(
   project: Loaded,
   logs: Logs,
+  /** The latest USD/CAD rate on record (2026-12-31). */
+  rate: UsdCadRate | null = null,
 ): Omit<ProjectReport, "sourcePhotos" | "sourcePhotosPending"> {
   const summary = record(project.researchSummary);
   const identity = record(summary?.identifiedProduct);
@@ -227,8 +291,20 @@ export function summarizeProject(
         price: Number(item.price),
         currency: item.currency,
         condition: item.condition,
+        cad: toCad(Number(item.price), item.currency, rate)?.cad ?? null,
       })),
-      store: storePriceFor(project),
+      cad: cadMarket(
+        {
+          currency: project.currency,
+          low: num(project.marketLow),
+          high: num(project.marketHigh),
+          median: num(project.marketMedian),
+          observations: [],
+        },
+        rate,
+      ),
+      conversionNote: rate ? conversionNote(rate) : null,
+      store: storePriceFor(project, rate),
     },
     sources: project.researchSources.map((source) => ({
       seller: source.sellerName,
@@ -264,6 +340,8 @@ export async function buildProductStudioReport(args: {
   const projects: ProjectReport[] = [];
   const missing: string[] = [];
   const budget = { remaining: MAX_LAZY_THUMBNAILS_PER_REPORT };
+  // One rate for the whole report, named in its small print (2026-12-31).
+  const rate = await getLatestUsdCadRate().catch(() => null);
   for (const id of ids) {
     const project = await getProductStudioProject(id);
     if (!project) {
@@ -271,7 +349,7 @@ export async function buildProductStudioReport(args: {
       continue;
     }
     const logs = await listPublishLogs(id);
-    const snapshot = summarizeProject(project, logs);
+    const snapshot = summarizeProject(project, logs, rate);
     const latest = latestGeneratedBySlot(project.assets);
     for (const composition of snapshot.compositions) {
       const asset = latest.find((item) => item.compositionSlot === composition.slot);

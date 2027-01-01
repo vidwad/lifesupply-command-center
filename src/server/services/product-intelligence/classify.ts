@@ -65,7 +65,8 @@ export type ProductFacts = {
   studioStatus: string | null;
   /**
    * The median asking price other sellers showed in that project's research,
-   * in CAD only (the stores' currency), and how many CAD prices it is from.
+   * in CAD (the stores' currency; US-dollar prices converted with the latest
+   * Bank of Canada rate, 2026-12-31), and how many prices it is from.
    */
   marketMedian: number | null;
   marketObservations: number;
@@ -122,7 +123,7 @@ export const CLASSIFICATIONS = {
   above_market: {
     label: "Above market",
     action: "Compare with the sellers in its Studio research",
-    rule: "Store price 25% or more above the median new-condition CAD asking price of at least 3 sellers in its Product Studio research; only for a product whose priced variants share one price.",
+    rule: "Store price 25% or more above the median new-condition asking price, in CAD (US-dollar prices converted at the Bank of Canada rate), of at least 3 sellers in its Product Studio research; only for a product whose priced variants share one price.",
   },
   room_to_raise: {
     label: "Room to raise",

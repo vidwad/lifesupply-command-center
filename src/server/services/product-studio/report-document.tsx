@@ -1,5 +1,6 @@
 import { Document, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 
+import { NO_RATE_NOTE } from "@/server/services/fx/convert";
 import type { ProductStudioReport, ProjectReport, ReportImage } from "./report";
 import { describeStorePrice } from "./store-price";
 
@@ -193,15 +194,26 @@ function ProjectPage({
           {/* Market asking prices need pricing.view (owner decision, 2026-12-30). */}
           {showCost ? (
             <>
+              {/* In CAD, with the researched figures beside (2026-12-31). */}
               <View style={styles.kv}>
                 <Text style={styles.k}>Low / high</Text>
                 <Text style={styles.v}>
-                  {money(market.low, market.currency)} – {money(market.high, market.currency)}
+                  {market.cad.low != null && market.cad.high != null
+                    ? `${money(market.cad.low, "CAD")} – ${money(market.cad.high, "CAD")}`
+                    : `${money(market.low, market.currency)} – ${money(market.high, market.currency)}`}
+                  {market.cad.original
+                    ? ` (${money(market.low, market.currency)} – ${money(market.high, market.currency)})`
+                    : ""}
                 </Text>
               </View>
               <View style={styles.kv}>
                 <Text style={styles.k}>Median</Text>
-                <Text style={styles.v}>{money(market.median, market.currency)}</Text>
+                <Text style={styles.v}>
+                  {market.cad.median != null
+                    ? money(market.cad.median, "CAD")
+                    : money(market.median, market.currency)}
+                  {market.cad.original ? ` (${money(market.median, market.currency)})` : ""}
+                </Text>
               </View>
               <View style={styles.kv}>
                 <Text style={styles.k}>Observations</Text>
@@ -210,6 +222,19 @@ function ProjectPage({
                 </Text>
               </View>
               {market.basis ? <Text style={styles.small}>{market.basis}</Text> : null}
+              {market.cad.conversion && market.conversionNote ? (
+                <Text style={styles.small}>{market.conversionNote}</Text>
+              ) : null}
+              {/* A range left in another currency says so, as the page does. */}
+              {market.low != null &&
+              market.cad.low == null &&
+              market.currency.toUpperCase() !== "CAD" ? (
+                <Text style={styles.small}>
+                  {market.currency.toUpperCase() === "USD"
+                    ? NO_RATE_NOTE
+                    : `In ${market.currency}, which is not converted to CAD.`}
+                </Text>
+              ) : null}
             </>
           ) : (
             <Text style={styles.small}>
@@ -374,11 +399,21 @@ function ProjectPage({
             <Text style={{ flex: 1, textAlign: "right" }}>Price</Text>
             <Text style={{ flex: 2, textAlign: "right" }}>Condition</Text>
           </View>
+          {market.conversionNote &&
+          (market.cad.conversion ||
+            market.observations.some((item) => item.currency.toUpperCase() === "USD")) ? (
+            <Text style={styles.small}>Prices in CAD. {market.conversionNote}</Text>
+          ) : null}
           {market.observations.map((item, i) => (
             <View key={i} style={styles.tableRow}>
               <Text style={{ flex: 3 }}>{item.seller}</Text>
               <Text style={{ flex: 1, textAlign: "right" }}>
-                {money(item.price, item.currency)}
+                {item.cad != null ? money(item.cad, "CAD") : money(item.price, item.currency)}
+                {item.cad != null && item.currency.toUpperCase() !== "CAD"
+                  ? ` (${money(item.price, item.currency)})`
+                  : item.cad == null
+                    ? " (not converted)"
+                    : ""}
               </Text>
               <Text style={{ flex: 2, textAlign: "right" }}>{item.condition ?? "—"}</Text>
             </View>

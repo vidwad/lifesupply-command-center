@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Info } from "lucide-react";
 
+import { conversionNote } from "@/server/services/fx/convert";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/format";
@@ -329,6 +330,12 @@ export default async function ProductIntelligencePage({
                 ))}
               </tbody>
             </table>
+            {/* The rate, when a market median includes a converted USD price (2026-12-31). */}
+            {maySeeCost && data.marketConversion ? (
+              <p className="px-3 py-2 text-[11px] text-muted-foreground">
+                Market medians are in CAD. {conversionNote(data.marketConversion)}
+              </p>
+            ) : null}
             {rows.length === 0 ? (
               <p className="px-4 py-6 text-center text-sm text-muted-foreground">
                 No products here.
@@ -466,7 +473,7 @@ function Row({
           }`}
           title={
             row.marketMedian != null
-              ? `Median CAD asking price ${formatCurrency(row.marketMedian)}`
+              ? `Median asking price in CAD ${formatCurrency(row.marketMedian)}`
               : undefined
           }
         >

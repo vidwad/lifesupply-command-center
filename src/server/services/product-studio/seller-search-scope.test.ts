@@ -4,6 +4,8 @@
  */
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as OpenAiModule from "./openai";
+
 const db = vi.hoisted(() => ({
   sites: [] as { id: string; name: string; siteType: string; baseUrl: string }[],
   calls: [] as (readonly string[] | undefined)[],
@@ -65,7 +67,7 @@ vi.mock("node:dns/promises", () => ({
   },
 }));
 vi.mock("./openai", async (original) => {
-  const real = await original<typeof import("./openai")>();
+  const real = await original<typeof OpenAiModule>();
   return {
     ...real,
     searchSellerProductImages: vi.fn(async (args: { allowedDomains?: readonly string[] }) => {

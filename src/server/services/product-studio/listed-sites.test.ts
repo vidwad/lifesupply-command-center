@@ -5,6 +5,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type * as OpenAiModule from "./openai";
+
 const RESEARCH = {
   identifiedProduct: {
     brand: "Nikon",
@@ -169,7 +171,7 @@ vi.mock("@/server/audit", () => ({ writeAudit: vi.fn() }));
 vi.mock("@/server/services/feature-flags", () => ({ requireFeature: vi.fn() }));
 vi.mock("@/server/inngest/client", () => ({ inngest: { send: vi.fn() } }));
 vi.mock("./openai", async (original) => {
-  const real = await original<typeof import("./openai")>();
+  const real = await original<typeof OpenAiModule>();
   const result = (sources: number) => ({
     // n sources, made from the fixture's first one.
     result: {

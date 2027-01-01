@@ -16,6 +16,8 @@
  * is not reviewable, and DP-4's whole output is a review queue.
  */
 
+import { conversionNote, type UsdCadRate } from "@/server/services/fx/convert";
+
 /** Outcomes. Only `reduce`, `increase`, and `no_change` carry a price. */
 export type RecommendationType =
   | "increase"
@@ -263,7 +265,56 @@ function blocked(
  * substituting a default, because every default here would be a number a human
  * might later act on.
  */
+/**
+ * The recommendation for one item, with US-dollar competitor prices brought
+ * into CAD first (owner decision, 2026-12-31): the stores price in CAD, so a
+ * USD observation is converted with the latest Bank of Canada rate rather
+ * than refused, and the reason names the original price and the rate. With
+ * no rate on record (or only a stale one) a USD price is not converted, and
+ * the run is screened as CAD, so a stated USD price is refused rather than
+ * read as CAD.
+ */
 export function calculateRecommendation(args: {
+  item: ItemInput;
+  observations: readonly ObservationInput[];
+  rule: RuleSettings;
+  runStatus: string;
+  runCurrency?: string | null;
+  now?: Date;
+  usdCadRate?: UsdCadRate | null;
+}): Recommendation {
+  const rate = args.usdCadRate ?? null;
+  const base = (args.runCurrency ?? "CAD").toUpperCase();
+  const originals = new Map<string, number>();
+  const observations = args.observations.map((observation) => {
+    const price = observation.observedEffectivePrice;
+    if (
+      rate &&
+      base === "CAD" &&
+      (observation.currency ?? "").toUpperCase() === "USD" &&
+      positive(price)
+    ) {
+      originals.set(observation.id, price);
+      return { ...observation, observedEffectivePrice: round2(price * rate.rate), currency: "CAD" };
+    }
+    return observation;
+  });
+  // A run with no recorded currency is a CAD run: the stores price in CAD.
+  const result = calculateRecommendationInCad({ ...args, runCurrency: base, observations });
+  const converted = result.usedObservationIds.filter((id) => originals.has(id));
+  if (converted.length === 0 || !rate) return result;
+  return {
+    ...result,
+    reason:
+      result.reason +
+      " Competitor price " +
+      converted.map((id) => "US$" + originals.get(id)!.toFixed(2)).join(", ") +
+      " shown in CAD. " +
+      conversionNote(rate),
+  };
+}
+
+function calculateRecommendationInCad(args: {
   item: ItemInput;
   observations: readonly ObservationInput[];
   rule: RuleSettings;
