@@ -251,7 +251,11 @@ export async function cancelRunAction(
   const user = await requireRunCreator();
   const runId = String(formData.get("runId") ?? "");
   try {
-    await cancelDraftPricingRun({ actorUserId: user.id, runId });
+    await cancelDraftPricingRun({
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      runId,
+    });
   } catch (error) {
     return actionError(error, "Could not cancel the run.");
   }

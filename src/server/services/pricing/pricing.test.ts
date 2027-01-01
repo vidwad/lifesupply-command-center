@@ -81,6 +81,10 @@ describe("pricing registries", () => {
 describe("competitor validation", () => {
   const valid: CompetitorInput = {
     name: "Example Medical Supply",
+    siteType: "competitor_retailer",
+    useForPriceChecks: true,
+    useForComparisons: true,
+    useForPhotos: true,
     baseUrl: "https://competitor.example",
     country: "Canada",
     currency: "cad",
@@ -92,6 +96,23 @@ describe("competitor validation", () => {
     enabled: true,
     notes: null,
   };
+
+  it("knows the kinds of site, and never uses a manufacturer for price checks (2026-12-31)", () => {
+    expect(() => validateCompetitorInput({ ...valid, siteType: "blog" })).toThrow(/kind of site/);
+    expect(() => validateCompetitorInput({ ...valid, siteType: "manufacturer" })).toThrow(
+      /never used for price checks/,
+    );
+    const maker = validateCompetitorInput({
+      ...valid,
+      siteType: "manufacturer",
+      useForPriceChecks: false,
+    });
+    expect(maker).toMatchObject({
+      siteType: "manufacturer",
+      useForPriceChecks: false,
+      useForPhotos: true,
+    });
+  });
 
   it("accepts and normalizes a valid competitor", () => {
     const result = validateCompetitorInput(valid);

@@ -115,8 +115,16 @@ A Super Admin is whoever holds `admin.manage_roles`, read from their roles now
 (`product-studio/super-admin-work.ts`); a person who loses the role loses this protection for their
 work. The main-image choice records who chose it and when (`mainImageChosenById`,
 `mainImageChosenAt`). The settings pages themselves (users, roles, feature flags, AI settings,
-integrations, system settings) need permissions the Admin role does not hold. Pricing rules, the
-competitor list and supplier price updates are protected in the same way in a following change.
+integrations, system settings) need permissions the Admin role does not hold.
+
+The same holds outside Product Studio (owner decisions, 2026-12-31;
+`src/server/services/super-admin.ts`). No one but a Super Admin may:
+- change, switch off or delete a competitor or a pricing rule a Super Admin created; one created
+  before creators were recorded (such as the bootstrapped global rule) counts as a Super Admin's;
+- cancel, approve or decide lines on a supplier price update a Super Admin created or approved, or
+  start, send, put back or stop a price send on such an update (or one a Super Admin started);
+- replace a Super Admin's pricing rule: within a scope their rule governs ahead of newer ones;
+- cancel a draft pricing run a Super Admin created.
 
 ## 4.7 Customer Service
 

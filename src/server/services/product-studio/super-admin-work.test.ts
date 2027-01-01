@@ -245,3 +245,43 @@ describe("every action that changes or removes Studio work asks first", () => {
     expect(body).toContain("actorPermissions: args.actorPermissions,");
   });
 });
+
+describe("the smaller rules from the review (2026-12-31)", () => {
+  const read = (file: string) => readFileSync(join(__dirname, file), "utf8");
+
+  it("research clears the description's mark when it rewrites the text", () => {
+    const jobs = read("jobs.ts");
+    const at = jobs.indexOf("longDescription: listing.longDescription,");
+    expect(at).toBeGreaterThan(0);
+    const after = jobs.slice(at, at + 300);
+    expect(after).toContain("descriptionUploadApprovedAt: null,");
+    expect(after).toContain("descriptionUploadApprovedById: null,");
+  });
+
+  it("clearing the main image clears who chose it, and a choice records its chooser", () => {
+    const publish = read("publish.ts");
+    expect(publish).toContain("mainImageChosenById: args.assetId ? args.actorUserId : null,");
+    expect(publish).toContain("mainImageChosenAt: args.assetId ? new Date() : null,");
+  });
+
+  it("marks and the main image are written only if still as read", () => {
+    const publish = read("publish.ts");
+    expect(publish).toContain("uploadApprovedById: asset.uploadApprovedById,");
+    expect(publish).toContain(
+      "descriptionUploadApprovedById: project.descriptionUploadApprovedById,",
+    );
+    expect(publish).toContain("mainImageChosenById: project.mainImageChosenById,");
+    const description = read("description.ts");
+    expect(
+      description.match(/descriptionUploadApprovedById: project\.descriptionUploadApprovedById,/g),
+    ).toHaveLength(2);
+  });
+
+  it("a run's main-image refusal is skipped, not a failure", () => {
+    const runPublish = read("autopilot-publish.ts");
+    const at = runPublish.indexOf("await setMainImage({");
+    const around = runPublish.slice(at - 200, at + 300);
+    expect(around).toContain("try {");
+    expect(around).toContain("if (!(error instanceof ProductStudioInputError)) throw error;");
+  });
+});

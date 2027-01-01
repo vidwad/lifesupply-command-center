@@ -216,6 +216,13 @@ export const PRIMARY_NAV: NavItem[] = [
     permission: PERMISSIONS.PUBLIC_WEB_EDIT,
   },
   {
+    // Owner decision, 2026-12-31: one list for price checks, comparisons and photos.
+    label: "Competitors",
+    href: "/admin/competitors",
+    icon: Building2,
+    permission: PERMISSIONS.PRICING_MANAGE_COMPETITORS,
+  },
+  {
     label: "Admin Settings",
     href: "/admin",
     icon: ShieldCheck,
@@ -260,7 +267,10 @@ const GROUP_HREFS: ReadonlyArray<readonly [label: string, hrefs: readonly string
   ["Finance & Growth", ["/financials", "/investors", "/opportunities"]],
   ["Intelligence", ["/ai-analyst", "/reports"]],
   ["Workflow", ["/tasks", "/approvals"]],
-  ["Administration", ["/automation", "/automation/product-studio", "/public-web", "/admin"]],
+  [
+    "Administration",
+    ["/automation", "/automation/product-studio", "/public-web", "/admin/competitors", "/admin"],
+  ],
 ];
 
 export const NAV_GROUPS: NavGroup[] = GROUP_HREFS.map(([label, hrefs]) => ({

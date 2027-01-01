@@ -12,6 +12,7 @@
 /** Why a competitor source was not contacted. */
 export type CompetitorSkipReason =
   | "disabled"
+  | "not_for_price_checks"
   | "terms_not_reviewed"
   | "terms_restricted"
   | "terms_disabled"
@@ -33,6 +34,9 @@ export type CompetitorLike = {
   enabled: boolean;
   termsReviewStatus: string;
   rateLimitPerHour: number;
+  /** What the list says the site is for (owner decision, 2026-12-31). */
+  siteType: string;
+  useForPriceChecks: boolean;
 };
 
 export type RunItemLike = {
@@ -68,6 +72,11 @@ export function canContactCompetitor(
   args: { checksInLastHour: number },
 ): CompetitorDecision {
   if (!competitor.enabled) return { allowed: false, reason: "disabled" };
+  // Only a site ticked for price checks, and never a manufacturer's
+  // (owner decision, 2026-12-31).
+  if (!competitor.useForPriceChecks || competitor.siteType === "manufacturer") {
+    return { allowed: false, reason: "not_for_price_checks" };
+  }
 
   switch (competitor.termsReviewStatus) {
     case "reviewed_allowed":

@@ -8,6 +8,7 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { PageHeader } from "@/components/shell/PageHeader";
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission, userHasPermission } from "@/server/permissions";
+import { isSuperAdmin, superAdminsAmong } from "@/server/services/super-admin";
 import { listActiveStores } from "@/server/services/operations";
 import { listPricingRules } from "@/server/services/pricing";
 
@@ -20,6 +21,13 @@ export default async function PricingRulesPage() {
   const user = await requirePermission(PERMISSIONS.PRICING_VIEW);
   const canManage = userHasPermission(user, PERMISSIONS.PRICING_MANAGE_RULES);
   const [rules, stores] = await Promise.all([listPricingRules(), listActiveStores()]);
+  // A Super Admin's rule, or one from before creators were recorded, is
+  // changed only by a Super Admin (owner decision, 2026-12-31).
+  const superAdmins = isSuperAdmin(user.permissions)
+    ? new Set<string>()
+    : await superAdminsAmong(rules.map((rule) => rule.createdById));
+  const mayChange = (createdById: string | null) =>
+    isSuperAdmin(user.permissions) || (createdById != null && !superAdmins.has(createdById));
   const storeOptions = stores.map((store) => ({ id: store.id, name: store.name }));
 
   return (
@@ -70,7 +78,7 @@ export default async function PricingRulesPage() {
                     <TR key={rule.id}>
                       <TD className="font-medium">
                         {rule.name}
-                        {canManage ? (
+                        {canManage && mayChange(rule.createdById) ? (
                           <details className="mt-1 text-xs font-normal">
                             <summary className="cursor-pointer text-primary">Edit</summary>
                             <div className="mt-3 max-w-4xl rounded-md border p-4">
@@ -122,7 +130,11 @@ export default async function PricingRulesPage() {
                       </TD>
                       {canManage ? (
                         <TD>
-                          <RowActions id={rule.id} enabled={rule.enabled} kind="rule" />
+                          {mayChange(rule.createdById) ? (
+                            <RowActions id={rule.id} enabled={rule.enabled} kind="rule" />
+                          ) : (
+                            <span className="text-xs text-muted-foreground">Super Admin only</span>
+                          )}
                         </TD>
                       ) : null}
                     </TR>

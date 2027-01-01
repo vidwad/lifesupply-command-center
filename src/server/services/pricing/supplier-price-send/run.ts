@@ -40,6 +40,7 @@
  * This module has no client for the store. It reaches one only through the
  * two batch functions.
  */
+import { mayChangeWorkOf } from "@/server/services/super-admin";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { inngest } from "@/server/inngest/client";
@@ -117,9 +118,16 @@ export async function startSupplierPriceRun(args: {
   if (inNightlySyncWindow(at)) return refuse("nightly_window", NIGHTLY_MESSAGE);
   const update = await prisma.supplierPriceUpdate.findUnique({
     where: { id: args.updateId },
-    select: { id: true, status: true, approvedAt: true },
+    select: { id: true, status: true, approvedAt: true, createdById: true, approvedById: true },
   });
   if (!update) return refuse("not_found", "That price update no longer exists.");
+  // No one starts what they may not stop (owner decision, 2026-12-31).
+  if (!(await mayChangeWorkOf(args.actorPermissions, [update.createdById, update.approvedById]))) {
+    return refuse(
+      "super_admin_update",
+      "A Super Admin created or approved this price update, so only a Super Admin can send it.",
+    );
+  }
   const allowed = args.kind === "send" ? ["approved"] : ["approved", "cancelled"];
   if (!allowed.includes(update.status) || update.approvedAt == null) {
     return refuse(
@@ -233,6 +241,27 @@ export async function requestStopSupplierPriceRun(args: {
   if (!args.actorPermissions.includes(SEND_PERMISSION)) {
     throw new PricingValidationError(
       "You do not have permission to write prices to BigCommerce, so you cannot stop a run either.",
+    );
+  }
+  // A run a Super Admin started, or on a Super Admin's update, is stopped
+  // only by a Super Admin (owner decision, 2026-12-31).
+  const owners = await prisma.supplierPriceSendRun.findUnique({
+    where: { id: args.runId },
+    select: {
+      startedById: true,
+      update: { select: { createdById: true, approvedById: true } },
+    },
+  });
+  if (
+    owners &&
+    !(await mayChangeWorkOf(args.actorPermissions, [
+      owners.startedById,
+      owners.update.createdById,
+      owners.update.approvedById,
+    ]))
+  ) {
+    throw new PricingValidationError(
+      "A Super Admin started this run or owns its price update, so only a Super Admin can stop it.",
     );
   }
   const asked = await prisma.supplierPriceSendRun.updateMany({

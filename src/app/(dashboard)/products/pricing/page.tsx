@@ -78,7 +78,7 @@ export default async function PricingIntelligencePage() {
             </CardHeader>
             <CardContent>
               <Button asChild variant="outline">
-                <Link href="/products/pricing/competitors">Manage competitors</Link>
+                <Link href="/admin/competitors">Manage competitors</Link>
               </Button>
             </CardContent>
           </Card>

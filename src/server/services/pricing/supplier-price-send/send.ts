@@ -37,6 +37,7 @@
  * Read-only helpers live in send-read.ts, so a page render never loads this
  * module. Only the send actions may import it, and a test enforces that.
  */
+import { mayChangeWorkOf } from "@/server/services/super-admin";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import {
@@ -213,9 +214,24 @@ async function openBatch(args: BatchArgs, kind: BatchKind): Promise<Opened> {
   }
   const update = await prisma.supplierPriceUpdate.findUnique({
     where: { id: args.updateId },
-    select: { id: true, storeId: true, status: true, approvedById: true, approvedAt: true },
+    select: {
+      id: true,
+      storeId: true,
+      status: true,
+      createdById: true,
+      approvedById: true,
+      approvedAt: true,
+    },
   });
   if (!update) return refuse("not_found", "That price update no longer exists.");
+  // A Super Admin's update is sent or put back only by a Super Admin
+  // (owner decision, 2026-12-31).
+  if (!(await mayChangeWorkOf(args.actorPermissions, [update.createdById, update.approvedById]))) {
+    return refuse(
+      "super_admin_update",
+      "A Super Admin created or approved this price update, so only a Super Admin can send it or put prices back.",
+    );
+  }
   const allowed: readonly string[] = ALLOWED_STATUS[kind];
   // A draft cancelled before anyone approved it has sent nothing.
   if (!allowed.includes(update.status) || update.approvedAt == null) {
