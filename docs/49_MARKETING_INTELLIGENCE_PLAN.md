@@ -35,9 +35,9 @@ Checked in the code and, read-only, in production.
 | Email campaigns and metrics (Mailchimp) | Built; these are email, not paid media, and are not reused for ads | `services/marketing/campaign*.ts` |
 | Lifecycle cohorts, replenishment drafts, consent and suppression | Built, no-send canaries | `services/marketing/cohorts/`, `replenishment-drafts/` |
 | Tasks and approvals | Built (`Task` with polymorphic related entity, `Approval`) | `services/tasks`, `services/approvals` |
-| Financial budgets | Built for finance (`Budget`, `BudgetLine`); not marketing budgets | `services/financials` |
-| CSV export with formula-injection protection | Built | `services/exports/csv.ts` |
-| Spreadsheet upload, parse, preview, confirm | Built for supplier sheets (reusable pattern) | `services/pricing/supplier-price-update/` |
+| Financial budgets | Built for finance (`Budget`, `BudgetLine`); not marketing budgets | `services/finance/budgets.ts` |
+| CSV serializer | Built, **without a formula-injection guard**: it quotes commas, quotes and line breaks only. One export guards locally (`api/exports/pricing/supplier-updates/[id]/route.ts`) | `services/exports/csv.ts` |
+| Spreadsheet upload: parse, stored draft, review, approve | Built for supplier sheets (reusable pattern) | `services/pricing/supplier-price-update/` |
 | Exchange rates | Bank of Canada USD/CAD stored daily since 2026-12-31 (display conversion only; no finance-approved consolidation policy) | `services/fx/` |
 | Stores | LifeSupply.ca and WellmartMedical.com (BigCommerce, CAD); Balkowitsch Worldwide (Amazon US) exists with no orders or connection | `stores` |
 
@@ -61,7 +61,7 @@ spend pipeline.
 | §4.D customers | New and returning customers, cohorts by first order, repeat rates, observed lifetime revenue | MI-03 (reuses cohorts) |
 | §4.F budget and ROI | Editable budgets and targets, expenses, pacing | MI-01 tables, MI-04 screen |
 | §4.G actions | Worklist on the existing `Task` model, rules with thresholds and cooldown | MI-04 |
-| §11 exports | Filtered CSVs through `exports/csv.ts` | MI-04 |
+| §11 exports | Filtered CSVs through `exports/csv.ts`, after a formula-injection guard for text cells (a leading `=`, `+`, `-`, `@`, tab or carriage return) moves into its `escapeCell`, with a test: campaign names from ad platforms are untrusted text | MI-04 |
 | §12 Phase 5 | UAT with Vid, Deep and Tyler; finance approval of definitions and the baseline | MI-05 |
 
 ## 3. Stages
@@ -103,7 +103,9 @@ Each stage is one or more pull requests, reviewed independently, merged after gr
 | `marketing_import_runs` | Source, store, file name and checksum, date range, rows read, stored, rejected, duplicates, confirmed by, reversed at |
 
 Amounts in their source currency at source precision (`Decimal`); no CAD and USD total without a
-finance-approved policy (D-7). Every figure on the screen carries its source, period, currency,
+finance-approved policy (D-7). Other marketing expenses tell "none entered" (unknown, so contribution
+after marketing is unavailable) apart from "confirmed none for the period" (a zero), which a person
+records explicitly. Every figure on the screen carries its source, period, currency,
 grain and last update.
 
 ## 5. Decisions needed

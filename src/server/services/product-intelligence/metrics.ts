@@ -26,7 +26,10 @@ export type UnavailableReason =
   | "missing"
   /** The arithmetic has no answer (a zero or negative denominator). */
   | "undefined"
-  /** A break-even that no return can reach: margin at or below zero. */
+  /**
+   * No return can reach it: a break-even or target at a margin at or below
+   * zero, or a target whose required margin uses all of the margin.
+   */
   | "not_attainable"
   /** It needs evidence the system cannot hold yet (a controlled test, say). */
   | "needs_evidence";
@@ -300,6 +303,15 @@ export function breakEvenRoas(preAdvertisingMargin: Figure): Figure {
 export function targetAcos(preAdvertisingMargin: Figure, requiredMarginAfterAds: Figure): Figure {
   const lacking = firstUnavailable([preAdvertisingMargin, requiredMarginAfterAds]);
   if (lacking) return lacking;
+  // Shares of sales (0.25, not 25). A required margin below zero would set a
+  // target above break-even, which is a loss target, not a target.
+  if (
+    val(preAdvertisingMargin) > 1 ||
+    val(requiredMarginAfterAds) < 0 ||
+    val(requiredMarginAfterAds) >= 1
+  ) {
+    return undefinedFigure("Margins are shares of sales: 0 to 1, the required margin at least 0");
+  }
   if (val(preAdvertisingMargin) <= 0) {
     return { kind: "unavailable", reason: "not_attainable", note: "Margin at or below zero" };
   }
@@ -338,6 +350,7 @@ export function sumInOneCurrency(amounts: ReadonlyArray<{ currency: string; figu
   currency: string | null;
   figure: Figure;
 } {
+  if (amounts.length === 0) return { currency: null, figure: missing("No amounts") };
   const currencies = [...new Set(amounts.map((a) => a.currency.trim().toUpperCase()))];
   if (currencies.length > 1) {
     return {

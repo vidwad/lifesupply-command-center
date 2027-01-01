@@ -31,7 +31,6 @@ import {
   targetRoas,
   type Figure,
 } from "./metrics";
-import * as library from "./metrics";
 
 const value = (f: Figure): number => {
   if (f.kind !== "value") throw new Error(`expected a value, got ${f.reason}: ${f.note}`);
@@ -90,12 +89,9 @@ describe("example 5: $10,000 spend at a reported 5x, 7x and 8x", () => {
     ] as const) {
       close(roas(actual(10_000), actual(attributed)), multiple);
     }
-    // Nothing in the library adds attributed sales to sales or to another claim.
-    expect(
-      Object.keys(library)
-        .filter((name) => /attributed/i.test(name))
-        .sort(),
-    ).toEqual(["attributedContributionProxy", "attributedSalesShare", "costPerAttributedPurchase"]);
+    // Attributed revenue is the platform's claim; TACoS divides spend by the
+    // business's own sales, not by it.
+    close(tacos(actual(10_000), actual(200_000)), 0.05);
   });
 });
 
@@ -170,6 +166,21 @@ describe("contribution after all marketing, targets and the cost ratio", () => {
     close(contributionAfterMarketing(actual(250), actual(100), actual(30)), 120);
     close(marketingCostRatio(actual(130), actual(1000)), 0.13);
     expect(marketingCostRatio(actual(130), actual(0))).toMatchObject({ reason: "undefined" });
+  });
+
+  it("targets carry an estimated margin's basis and coverage, and an unknown margin through", () => {
+    const target = targetAcos(estimate(0.25, ["Current cost"], 0.35), actual(0.1));
+    expect(target).toMatchObject({ kind: "value", basis: "estimate", coverage: 0.35 });
+    close(target, 0.15);
+    expect(targetRoas(target)).toMatchObject({ basis: "estimate", coverage: 0.35 });
+    expect(targetAcos(missing("No cost"), actual(0.1))).toMatchObject({ reason: "missing" });
+    expect(targetRoas(missing("No cost"))).toMatchObject({ reason: "missing" });
+  });
+
+  it("margins are shares, and a negative required margin is refused", () => {
+    expect(targetAcos(actual(25), actual(10))).toMatchObject({ reason: "undefined" });
+    expect(targetAcos(actual(0.25), actual(-0.1))).toMatchObject({ reason: "undefined" });
+    expect(sumInOneCurrency([]).figure).toMatchObject({ reason: "missing" });
   });
 
   it("a target ACoS needs a positive margin left after the requirement", () => {
