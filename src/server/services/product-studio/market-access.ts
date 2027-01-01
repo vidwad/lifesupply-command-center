@@ -13,7 +13,7 @@
  */
 
 import type { ProductStudioReport, ProjectReport } from "./report";
-import type { StorePriceContext } from "./store-price";
+import type { CadMarket, StorePriceContext } from "./store-price";
 
 /**
  * Text that names an amount of money, or where a price sits against the
@@ -62,6 +62,17 @@ export function noteForReader(
 }
 
 /** The store's own listed price, without its cost, margin or market position. */
+/** A market with nothing in it, for a reader without pricing access. */
+export const EMPTY_CAD_MARKET: CadMarket = {
+  low: null,
+  high: null,
+  median: null,
+  original: null,
+  observations: [],
+  unconverted: 0,
+  conversion: null,
+};
+
 export function storePriceWithoutPricing(context: StorePriceContext): StorePriceContext {
   return {
     ...context,
@@ -71,6 +82,8 @@ export function storePriceWithoutPricing(context: StorePriceContext): StorePrice
     vsMedian: null,
     cheaperSellers: null,
     observedSellers: null,
+    // The market in CAD is market pricing too (2026-12-31).
+    market: EMPTY_CAD_MARKET,
   };
 }
 
@@ -87,6 +100,8 @@ export function projectWithoutPricing(project: ProjectReport): ProjectReport {
       basis: null,
       observationCount: 0,
       observations: [],
+      cad: EMPTY_CAD_MARKET,
+      conversionNote: null,
       store: project.market.store ? storePriceWithoutPricing(project.market.store) : null,
     },
     // Retailer page titles can carry the price ("… – $29.99 | Store").

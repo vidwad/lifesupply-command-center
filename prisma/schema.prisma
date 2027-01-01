@@ -3636,3 +3636,22 @@ model ReorderDraftLine {
   @@index([variantId])
   @@map("reorder_draft_lines")
 }
+
+/// Daily exchange rates for comparing and reporting prices in Canadian
+/// dollars (owner decision, 2026-12-31: every US-dollar price is converted to
+/// CAD for comparison, with the rate shown). One row per pair and day, from
+/// the Bank of Canada's published daily average; read-only source data.
+model ExchangeRate {
+  id        String   @id @default(cuid())
+  base      String
+  quote     String
+  rateDate  DateTime @db.Date
+  /// Units of `quote` per one unit of `base` (CAD per USD).
+  rate      Decimal  @db.Decimal(12, 6)
+  source    String
+  fetchedAt DateTime @default(now())
+
+  @@unique([base, quote, rateDate])
+  @@map("exchange_rates")
+}
+

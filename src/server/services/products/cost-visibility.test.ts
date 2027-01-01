@@ -166,9 +166,10 @@ describe("cost visibility", () => {
 
   it("Product Studio: market asking prices need pricing.view, on the page and in the PDF", () => {
     const page = read("src/app/(dashboard)/products/studio/[id]/page.tsx");
-    // Low, high and any future median read: every project.market* figure.
-    expect(everyOccurrenceGated(page, "project.market", "maySeeCost")).toBeGreaterThanOrEqual(4);
-    expect(page).not.toContain("project.marketMedian");
+    // Since 2026-12-31 the page reads market figures only from the CAD market,
+    // which is built for pricing readers alone; no project.market* read remains.
+    expect(page).toContain("const market = maySeeCost ? cadMarketFor(project, usdCadRate) : null;");
+    expect(page).not.toMatch(/project\.market(Low|High|Median)/);
     everyOccurrenceGated(page, "describeStorePrice(storePrice)", "maySeeCost");
     expect(page).toContain("(maySeeCost ? project.priceObservations : []).map(");
     // The observations are read nowhere else on the page.

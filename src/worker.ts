@@ -51,6 +51,7 @@ import { syncQboReports } from "@/server/inngest/functions/quickbooks/sync-repor
 import { syncGa4DailyMetrics } from "@/server/inngest/functions/ga4/sync-daily";
 import { runSupplierCheck } from "@/server/inngest/functions/supplier/run-check";
 import { delaySweep } from "@/server/inngest/functions/operations/delay-sweep";
+import { usdCadRates } from "@/server/inngest/functions/fx/usd-cad-rates";
 import { competitorPriceCheck } from "@/server/inngest/functions/pricing/competitor-check";
 import { supplierPriceSendRun } from "@/server/inngest/functions/pricing/supplier-price-send-run";
 import { helloWorld } from "@/server/inngest/functions/hello";
@@ -99,6 +100,7 @@ async function main(): Promise<void> {
           syncGa4DailyMetrics,
           runSupplierCheck,
           delaySweep,
+          usdCadRates,
           competitorPriceCheck,
           supplierPriceSendRun,
           researchProductStudioProject,

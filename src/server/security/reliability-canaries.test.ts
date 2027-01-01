@@ -103,6 +103,7 @@ describe("job safety stays wired", () => {
       "syncGa4DailyMetrics",
       "runSupplierCheck",
       "delaySweep",
+      "usdCadRates",
     ]) {
       expect(worker, `worker.ts must register ${name}`).toContain(name);
     }

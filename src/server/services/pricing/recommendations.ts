@@ -16,6 +16,7 @@
  * database, so a background worker would add failure modes without buying
  * anything.
  */
+import { getLatestUsdCadRate } from "@/server/services/fx/rates";
 import { findGoverningRule } from "./rule-resolution";
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
@@ -140,6 +141,8 @@ export async function generateRecommendationsForRun(args: {
 
   const rule = await resolveRuleSettings(run.storeId);
   const runCurrency = runCurrencyFrom(run.metadata);
+  // US-dollar competitor prices are converted to CAD (2026-12-31).
+  const usdCadRate = await getLatestUsdCadRate().catch(() => null);
 
   const items = await prisma.pricingRunItem.findMany({
     where: { pricingRunId: run.id },
@@ -207,6 +210,7 @@ export async function generateRecommendationsForRun(args: {
         rule,
         runStatus: run.status,
         runCurrency,
+        usdCadRate,
         now,
       });
       bump(summary.byType, result.type);

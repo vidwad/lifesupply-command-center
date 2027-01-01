@@ -1487,3 +1487,9 @@ Intelligence switch, since it changes nothing outside the Command Center and Pro
 too. Product Studio's searches use the list (docs/27 §2.8): listed sites first, the open web only when
 none of them has the product, with those results labelled.
 
+## Competitor prices in US dollars (owner instruction, 2026-12-31)
+
+A competitor price observed in US dollars is converted to Canadian dollars before a recommendation
+is calculated for a Canadian store, at the latest Bank of Canada rate the Command Center has stored
+(docs/27 §2.9). The recommendation's reason names the US price and the rate used. With no rate stored,
+a US observation is not converted and is screened as before (a stated currency other than the run's is refused).

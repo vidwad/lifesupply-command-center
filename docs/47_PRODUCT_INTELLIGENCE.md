@@ -81,7 +81,8 @@ USD, which are not compared); Pricing Intelligence has no runs yet; and only 30 
 stock level, the stores being fulfilled by suppliers, so stock is not used.
 
 - **Market price:** each product's store price against the median new-condition CAD asking price
-  in its Studio research (at least three such prices; used, refurbished and open-box prices left
+  in its Studio research (US prices converted at the latest stored Bank of Canada rate since
+  2026-12-31, docs/27 §2.9, with the rate named under the products table; other currencies left out) (at least three such prices; used, refurbished and open-box prices left
   out), from the live project with the most recent such research. Compared only when every priced
   variant of the product has one price, since a pack and a single unit are not one price against one
   market. Above market and Room to raise classifications and a "vs market" column with the median.
