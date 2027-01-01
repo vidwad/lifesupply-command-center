@@ -1,25 +1,16 @@
 /**
- * Tiny zero-dep CSV serializer. RFC-4180-ish: quote any field containing
- * a comma, quote, CR, or LF; escape inner quotes by doubling them. Decimal
+ * Tiny zero-dep CSV serializer. RFC-4180-ish; each cell goes through
+ * `escapeCsvCell` in src/lib/csv-cell.ts, which guards against formula
+ * injection and quotes commas, semicolons, quotes and line breaks. Decimal
  * values from Prisma serialize via toString() — callers should map them.
  */
-export type CsvCell = string | number | boolean | Date | null | undefined;
+import { escapeCsvCell, type CsvCellValue } from "@/lib/csv-cell";
 
-function formatCell(value: CsvCell): string {
-  if (value == null) return "";
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "boolean") return value ? "true" : "false";
-  return String(value);
-}
+export { neutraliseFormula } from "@/lib/csv-cell";
 
-function escapeCell(value: CsvCell): string {
-  const s = formatCell(value);
-  if (s === "") return "";
-  if (/[",\r\n]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
+export type CsvCell = CsvCellValue;
+
+const escapeCell = (value: CsvCell): string => escapeCsvCell(value);
 
 export function toCsv<Row>(args: {
   headers: { key: string; label: string; get: (row: Row) => CsvCell }[];

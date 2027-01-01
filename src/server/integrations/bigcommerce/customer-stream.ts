@@ -22,6 +22,7 @@
  * Audit-logged after the stream finishes via the stats promise.
  */
 
+import { escapeCsvCell } from "@/lib/csv-cell";
 import { resolveCredentialsBundleForConnection } from "@/server/services/integrations";
 import { prisma } from "@/server/db/client";
 
@@ -111,16 +112,12 @@ const COLUMNS = [
 ];
 
 /**
- * RFC 4180 CSV cell escaper. Wraps in double-quotes when the value contains
- * a comma, newline, or quote; doubles internal quotes.
+ * RFC 4180 CSV cell, through the shared writer (src/lib/csv-cell.ts): names,
+ * companies and emails are typed by anyone at checkout, so a cell a
+ * spreadsheet would run as a formula is neutralised before it is quoted.
  */
 function csvCell(value: string | number | null | undefined): string {
-  if (value == null) return "";
-  const s = String(value);
-  if (s.includes('"') || s.includes(",") || s.includes("\n") || s.includes("\r")) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
+  return escapeCsvCell(value);
 }
 
 function csvLine(cells: Array<string | number | null | undefined>): string {

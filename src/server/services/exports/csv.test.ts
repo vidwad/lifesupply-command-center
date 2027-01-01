@@ -50,6 +50,33 @@ describe("toCsv", () => {
   });
 });
 
+describe("formula injection", () => {
+  const one = (x: string | number) =>
+    toCsv<{ x: string | number }>({
+      headers: [{ key: "x", label: "X", get: (r) => r.x }],
+      rows: [{ x }],
+    })
+      .trim()
+      .split("\r\n")[1];
+
+  it("writes text a spreadsheet would run as a formula with a leading apostrophe", () => {
+    expect(one('=HYPERLINK("http://x","y")')).toBe('"\'=HYPERLINK(""http://x"",""y"")"');
+    expect(one("+1+cmd|' /C calc'!A0")).toBe("'+1+cmd|' /C calc'!A0");
+    expect(one("-2+3")).toBe("'-2+3");
+    expect(one("@SUM(A1:A2)")).toBe("'@SUM(A1:A2)");
+    expect(one("\t=1")).toBe("'\t=1");
+  });
+
+  it("leaves numbers, numeric text and ordinary text alone", () => {
+    expect(one(-12.5)).toBe("-12.5");
+    expect(one("-12.50")).toBe("-12.50");
+    expect(one("+3")).toBe("+3");
+    expect(one("1e-3")).toBe("1e-3");
+    expect(one("Gloves - nitrile")).toBe("Gloves - nitrile");
+    expect(one("a=b")).toBe("a=b");
+  });
+});
+
 describe("csvResponse", () => {
   it("returns a 200 response with download headers", async () => {
     const res = csvResponse("test.csv", "a,b\n1,2\n");
