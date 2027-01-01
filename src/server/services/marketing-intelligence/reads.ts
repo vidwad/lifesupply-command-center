@@ -313,3 +313,23 @@ export async function listAdAccountsWithRuns(storeId?: string) {
     },
   });
 }
+
+/** One import with its preview, for the confirmation screen. */
+export async function getImportRun(id: string) {
+  return prisma.marketingImportRun.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      status: true,
+      fileName: true,
+      grain: true,
+      preview: true,
+      createdAt: true,
+      confirmedAt: true,
+      adAccount: {
+        select: { id: true, platform: true, externalId: true, name: true, currency: true },
+      },
+      store: { select: { name: true } },
+    },
+  });
+}

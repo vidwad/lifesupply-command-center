@@ -186,6 +186,34 @@ action (stored as its own grain, with no spend). The module calls no platform, s
 background job, writes only its own tables and the audit log, and deletes nothing; a test reads the
 module for it. Tests use synthetic reports and an in-memory database only.
 
-Next, MI-01b: the Marketing Intelligence route (Overview, Channels and Campaigns, Data Health, the
-import page) on these reads, gated by `marketing.view`, imports also needing
-`admin.manage_integrations`.
+## 9. MI-01b: the Marketing Intelligence screen (coded December 31, 2026)
+
+Stacked on MI-01a and held with it (D-8). `/marketing/intelligence`, in the sidebar under Marketing &
+Analytics and linked from the Marketing page; `marketing.view`.
+
+- **Filters:** store; period (last 7, 30 or 90 days, month to date, prior month, year to date,
+  trailing 12 months, custom), inclusive days, with a period that includes today marked incomplete
+  (`period.ts`).
+- **Overview:** store-wide spend, TACoS and net sales per ad dollar from accounts in the store's
+  currency only (others named, never added), against the store's gross product sales for the same
+  days, as estimates that say account days and store days have different boundaries; then each
+  account's spend, reported conversion value, platform-reported ROAS and ACoS, reported
+  conversions, cost per reported conversion, CTR and CPC (`overview.ts`, all from `metrics.ts`).
+  An account with no imported days is unknown; part of the period imported is partial and says
+  so; with no account every paid figure is "not connected". A "Not yet available" card names
+  contribution after marketing, de-duplicated paid revenue, new-customer CAC, incremental ROI and
+  the MI-03 sources, and why.
+- **Channels & Campaigns:** each account's campaigns with spend, impressions, clicks, CTR, CPC,
+  reported conversions and value, ROAS and days, in the account's currency; unknown shown as
+  unknown; partial click days noted.
+- **Data Health:** orders (last successful sync), GA4 (days held, stale), each ad account (imports
+  confirmed and pending, days held, rejects, stale), Google Ads and Microsoft Advertising when no
+  account exists, Search Console and Merchant Center not connected (`health.ts`).
+- **Import** (`/marketing/intelligence/import`, also `admin.manage_integrations`, checked on the
+  server by every action): record an account, upload, preview, confirm or discard, reverse with a
+  reason; import history per account.
+
+Not opened in a browser: the local database cannot take this migration (an unrelated earlier
+local migration is marked failed), and the page needs its tables. The figures are covered by the
+unit tests; the page by the type check, the build and review. Brand and tier labels for campaigns,
+targets, expenses and the remaining views are MI-04.

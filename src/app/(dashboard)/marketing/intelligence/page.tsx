@@ -1,0 +1,610 @@
+/**
+ * Marketing Intelligence (MI-01b, docs/49; owner's brief of 2026-12-31).
+ *
+ * Whether marketing is producing profitable growth, from the figures the
+ * Command Center actually holds. Every number comes from the shared metric
+ * library with its basis and coverage; a source with nothing shows "not
+ * connected" or "unknown", never a zero. Platform-reported conversions are
+ * each platform's own claim and are never added to sales or to each other.
+ * Reads only.
+ */
+import Link from "next/link";
+
+import { DataTable, TBody, TD, TH, THead, TR } from "@/components/data/DataTable";
+import { PageHeader } from "@/components/shell/PageHeader";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { formatCurrency } from "@/lib/format";
+import { PERMISSIONS } from "@/lib/permissions";
+import { requirePermission } from "@/server/permissions";
+import { storeDataHealth, type HealthState } from "@/server/services/marketing-intelligence/health";
+import {
+  daysInPeriod,
+  platformFigures,
+  storeBlended,
+  PLATFORM_LABEL,
+  type PlatformFigures,
+} from "@/server/services/marketing-intelligence/overview";
+import { PERIOD_PRESETS, resolvePeriod } from "@/server/services/marketing-intelligence/period";
+import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
+import { listIntelligenceStores } from "@/server/services/product-intelligence";
+import {
+  displayFigure,
+  METRICS,
+  type Figure,
+  type MetricUnit,
+} from "@/server/services/product-intelligence/metrics";
+import { getSalesOverview } from "@/server/services/sales-intelligence";
+
+export const metadata = { title: "Marketing Intelligence" };
+export const dynamic = "force-dynamic";
+
+const VIEWS = {
+  overview: "Overview",
+  campaigns: "Channels & Campaigns",
+  health: "Data Health",
+} as const;
+type View = keyof typeof VIEWS;
+
+/** The store's currency: the BigCommerce stores price in CAD (docs/27 §2.9). */
+const STORE_CURRENCY = "CAD";
+
+type Props = {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+};
+
+const one = (value: string | string[] | undefined) => (Array.isArray(value) ? value[0] : value);
+
+function shownFigure(figure: Figure, unit: MetricUnit, currency: string) {
+  if (unit === "currency" && figure.kind === "value") {
+    const base = displayFigure(figure, unit);
+    return { ...base, text: formatCurrency(figure.value, currency) };
+  }
+  return displayFigure(figure, unit);
+}
+
+function FigureTile({
+  label,
+  definition,
+  figure,
+  unit,
+  currency,
+}: {
+  label: string;
+  definition: string;
+  figure: Figure;
+  unit: MetricUnit;
+  currency: string;
+}) {
+  const shown = shownFigure(figure, unit, currency);
+  return (
+    <div className="rounded-lg border bg-card p-3" title={definition}>
+      <p className="text-xs text-muted-foreground">{label}</p>
+      <p
+        className={
+          shown.available
+            ? "mt-1 text-xl font-semibold tabular-nums"
+            : "mt-1 text-sm font-medium text-muted-foreground"
+        }
+      >
+        {shown.text}
+        {shown.available && unit === "currency" ? (
+          <span className="ml-1 text-xs font-normal text-muted-foreground">{currency}</span>
+        ) : null}
+      </p>
+      {shown.detail && shown.detail !== shown.text ? (
+        <p className="mt-0.5 text-[11px] text-muted-foreground">{shown.detail}</p>
+      ) : null}
+    </div>
+  );
+}
+
+const HEALTH_TONE: Record<HealthState, "secondary" | "outline" | "destructive"> = {
+  current: "secondary",
+  stale: "destructive",
+  no_data: "outline",
+  not_connected: "outline",
+};
+const HEALTH_LABEL: Record<HealthState, string> = {
+  current: "Current",
+  stale: "Stale",
+  no_data: "No data",
+  not_connected: "Not connected",
+};
+
+export default async function MarketingIntelligencePage({ searchParams }: Props) {
+  const user = await requirePermission(PERMISSIONS.MARKETING_VIEW);
+  const canImport = user.permissions.includes(PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
+  const params = await searchParams;
+  const now = new Date();
+
+  const stores = await listIntelligenceStores();
+  const storeId =
+    one(params.store) && stores.some((s) => s.id === one(params.store))
+      ? one(params.store)!
+      : stores[0]?.id;
+  const view: View =
+    (one(params.view) ?? "overview") in VIEWS ? (one(params.view) as View) : "overview";
+  const period = resolvePeriod(
+    { period: one(params.period), from: one(params.from), to: one(params.to) },
+    now,
+  );
+  const link = (next: Partial<Record<string, string>>) => {
+    const query = new URLSearchParams({
+      ...(storeId ? { store: storeId } : {}),
+      period: period.preset,
+      ...(period.preset === "custom" ? { from: period.from, to: period.to } : {}),
+      view,
+      ...next,
+    } as Record<string, string>);
+    return `/marketing/intelligence?${query.toString()}`;
+  };
+
+  if (!storeId) {
+    return (
+      <div>
+        <PageHeader title="Marketing Intelligence" description="No store is set up yet." />
+      </div>
+    );
+  }
+
+  const periodDays = daysInPeriod(period.from, period.to);
+  const [accounts, health, sales] = await Promise.all([
+    storeAdPerformance({ storeId, from: period.from, to: period.to }),
+    view === "health" || view === "overview" ? storeDataHealth(storeId, now) : Promise.resolve([]),
+    view === "overview"
+      ? getSalesOverview(
+          {
+            from: new Date(period.from + "T00:00:00Z"),
+            to: new Date(Date.parse(period.to + "T00:00:00Z") + 86_400_000),
+          },
+          { storeId },
+        ).catch(() => null)
+      : Promise.resolve(null),
+  ]);
+  const ordersSynced = health.find((h) => h.key === "orders")?.state !== "not_connected";
+  const platforms = accounts.map((account) => platformFigures(account, periodDays));
+  const blended = storeBlended({
+    platforms,
+    storeCurrency: STORE_CURRENCY,
+    storeSales: sales && ordersSynced ? sales.lineRevenue : null,
+    salesNote: "Gross product sales: line sales before tax and before order discounts",
+  });
+  const storeName = stores.find((s) => s.id === storeId)?.name ?? "Store";
+
+  return (
+    <div className="space-y-4">
+      <PageHeader
+        title="Marketing Intelligence"
+        description="Whether marketing is producing profitable growth, from the figures the Command Center holds. Platform figures are each platform's own report."
+        breadcrumb={`${storeName} • ${period.from} to ${period.to}${period.incomplete ? " (incomplete: includes today)" : ""}`}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            {canImport ? (
+              <Link
+                href="/marketing/intelligence/import"
+                className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
+              >
+                Import ad data
+              </Link>
+            ) : null}
+            <Link
+              href="/products/intelligence"
+              className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
+            >
+              Product Intelligence
+            </Link>
+          </div>
+        }
+      />
+
+      <form
+        method="get"
+        className="flex flex-wrap items-end gap-3 rounded-lg border bg-card p-3 text-sm"
+      >
+        <input type="hidden" name="view" value={view} />
+        <label className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">Store</span>
+          <select
+            name="store"
+            defaultValue={storeId}
+            className="rounded-md border bg-background px-2 py-1.5"
+          >
+            {stores.map((store) => (
+              <option key={store.id} value={store.id}>
+                {store.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">Period</span>
+          <select
+            name="period"
+            defaultValue={period.preset}
+            className="rounded-md border bg-background px-2 py-1.5"
+          >
+            {Object.entries(PERIOD_PRESETS).map(([key, label]) => (
+              <option key={key} value={key}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">From (custom)</span>
+          <input
+            type="date"
+            name="from"
+            defaultValue={period.from}
+            className="rounded-md border bg-background px-2 py-1"
+          />
+        </label>
+        <label className="flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">To (custom)</span>
+          <input
+            type="date"
+            name="to"
+            defaultValue={period.to}
+            className="rounded-md border bg-background px-2 py-1"
+          />
+        </label>
+        <button
+          type="submit"
+          className="rounded-md bg-primary px-3 py-1.5 font-medium text-primary-foreground"
+        >
+          Show
+        </button>
+      </form>
+
+      <nav className="flex flex-wrap gap-1 border-b" aria-label="Marketing Intelligence views">
+        {(Object.keys(VIEWS) as View[]).map((key) => (
+          <Link
+            key={key}
+            href={link({ view: key })}
+            aria-current={key === view ? "page" : undefined}
+            className={
+              key === view
+                ? "border-b-2 border-primary px-3 py-2 text-sm font-medium"
+                : "px-3 py-2 text-sm text-muted-foreground hover:text-foreground"
+            }
+          >
+            {VIEWS[key]}
+          </Link>
+        ))}
+      </nav>
+
+      {view === "overview" ? (
+        <Overview platforms={platforms} blended={blended} canImport={canImport} />
+      ) : null}
+      {view === "campaigns" ? <Campaigns accounts={accounts} /> : null}
+      {view === "health" ? <Health rows={health} /> : null}
+    </div>
+  );
+}
+
+function Overview({
+  platforms,
+  blended,
+  canImport,
+}: {
+  platforms: PlatformFigures[];
+  blended: ReturnType<typeof storeBlended>;
+  canImport: boolean;
+}) {
+  return (
+    <div className="space-y-4">
+      {platforms.length === 0 ? (
+        <Card>
+          <CardContent className="py-4 text-sm text-muted-foreground">
+            No advertising figures yet: no platform is connected and no export has been imported for
+            this store.{" "}
+            {canImport ? (
+              <Link href="/marketing/intelligence/import" className="underline">
+                Import a campaign export
+              </Link>
+            ) : (
+              "Someone with integration access can import a campaign export."
+            )}{" "}
+            Data Health shows what each source holds.
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Store-wide efficiency</CardTitle>
+          <CardDescription>
+            Spend from accounts in {STORE_CURRENCY} only
+            {blended.excludedCurrencies.length
+              ? ` (accounts in ${blended.excludedCurrencies.join(", ")} are shown below, never added)`
+              : ""}
+            , against the store&apos;s own sales for the same days.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-3">
+          <FigureTile
+            label={METRICS.ad_spend.label}
+            definition={METRICS.ad_spend.formula}
+            figure={blended.spend}
+            unit="currency"
+            currency={STORE_CURRENCY}
+          />
+          <FigureTile
+            label={METRICS.tacos.label}
+            definition={METRICS.tacos.formula}
+            figure={blended.tacos}
+            unit="percent"
+            currency={STORE_CURRENCY}
+          />
+          <FigureTile
+            label={METRICS.blended.label}
+            definition={METRICS.blended.formula}
+            figure={blended.mer}
+            unit="multiple"
+            currency={STORE_CURRENCY}
+          />
+        </CardContent>
+      </Card>
+
+      {platforms.map((p) => (
+        <Card key={p.adAccountId}>
+          <CardHeader>
+            <CardTitle className="text-base">{p.label}</CardTitle>
+            <CardDescription>
+              In {p.currency}. Conversions and their value are this platform&apos;s own report under
+              its attribution; ROAS and ACoS here are platform-reported.
+              {p.firstDate ? ` Days held: ${p.firstDate} to ${p.lastDate}.` : ""}
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <FigureTile
+              label="Spend"
+              definition={METRICS.ad_spend.formula}
+              figure={p.spend}
+              unit="currency"
+              currency={p.currency}
+            />
+            <FigureTile
+              label="Reported conversion value"
+              definition={METRICS.attributed_sales.formula}
+              figure={p.conversionValue}
+              unit="currency"
+              currency={p.currency}
+            />
+            <FigureTile
+              label="ROAS (platform-reported)"
+              definition={METRICS.roas.formula}
+              figure={p.roas}
+              unit="multiple"
+              currency={p.currency}
+            />
+            <FigureTile
+              label="ACoS (platform-reported)"
+              definition={METRICS.acos.formula}
+              figure={p.acos}
+              unit="percent"
+              currency={p.currency}
+            />
+            <FigureTile
+              label="Reported conversions"
+              definition="Conversions the platform reports"
+              figure={p.conversions}
+              unit="count"
+              currency={p.currency}
+            />
+            <FigureTile
+              label="Cost per reported conversion"
+              definition={METRICS.cost_per_purchase.formula}
+              figure={p.costPerConversion}
+              unit="currency"
+              currency={p.currency}
+            />
+            <FigureTile
+              label={METRICS.ctr.label}
+              definition={METRICS.ctr.formula}
+              figure={p.ctr}
+              unit="percent"
+              currency={p.currency}
+            />
+            <FigureTile
+              label={METRICS.cpc.label}
+              definition={METRICS.cpc.formula}
+              figure={p.cpc}
+              unit="currency"
+              currency={p.currency}
+            />
+          </CardContent>
+        </Card>
+      ))}
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Not yet available</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-1 text-sm text-muted-foreground">
+          <p>
+            Contribution after advertising and marketing: needs product costs beyond today&apos;s
+            coverage and direct selling costs (docs/48 D-2, D-3).
+          </p>
+          <p>
+            De-duplicated paid revenue across platforms: needs an approved attribution policy
+            (D-11); each platform is shown on its own.
+          </p>
+          <p>
+            New-customer acquisition cost: needs new customers attributed on a consistent basis.
+          </p>
+          <p>Incremental marketing ROI: not measured; needs a controlled test.</p>
+          <p>
+            Product-level paid figures, Search Console and Merchant Center: later stages (docs/49,
+            MI-03).
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function Campaigns({ accounts }: { accounts: Awaited<ReturnType<typeof storeAdPerformance>> }) {
+  if (accounts.length === 0) {
+    return (
+      <Card>
+        <CardContent className="py-4 text-sm text-muted-foreground">
+          No advertising account is recorded for this store.
+        </CardContent>
+      </Card>
+    );
+  }
+  const money = (value: number | null, currency: string) =>
+    value == null ? "Unknown" : formatCurrency(value, currency);
+  return (
+    <div className="space-y-4">
+      {accounts.map((account) => (
+        <Card key={account.adAccountId}>
+          <CardHeader>
+            <CardTitle className="text-base">
+              {PLATFORM_LABEL[account.platform] ?? account.platform}{" "}
+              {account.name ?? account.externalId}
+            </CardTitle>
+            <CardDescription>
+              Amounts in {account.currency}. Conversions: the platform&apos;s reported total
+              {account.conversionBasis.filter((b) => b !== "reported_total").length
+                ? `; actions also imported: ${account.conversionBasis.filter((b) => b !== "reported_total").join(", ")}`
+                : ""}
+              . ROAS is conversion value over spend, platform-reported.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {account.campaigns.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No imported days in the period.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <DataTable>
+                  <THead>
+                    <TR>
+                      <TH>Campaign</TH>
+                      <TH>Type</TH>
+                      <TH>Brand</TH>
+                      <TH className="text-right">Spend</TH>
+                      <TH className="text-right">Impressions</TH>
+                      <TH className="text-right">Clicks</TH>
+                      <TH className="text-right">CTR</TH>
+                      <TH className="text-right">CPC</TH>
+                      <TH className="text-right">Conversions</TH>
+                      <TH className="text-right">Conv. value</TH>
+                      <TH className="text-right">ROAS</TH>
+                      <TH className="text-right">Days</TH>
+                    </TR>
+                  </THead>
+                  <TBody>
+                    {account.campaigns.map((c) => {
+                      const ctr =
+                        c.impressions && c.clicks != null
+                          ? `${((c.clicks / c.impressions) * 100).toFixed(2)}%`
+                          : "N/A";
+                      const cpc =
+                        c.spend != null && c.clicks
+                          ? formatCurrency(c.spend / c.clicks, account.currency)
+                          : "N/A";
+                      const roas =
+                        c.spend && c.conversionValue != null
+                          ? `${(c.conversionValue / c.spend).toFixed(2)}x`
+                          : "N/A";
+                      const partialClicks = c.daysWithClicks < c.days;
+                      return (
+                        <TR key={c.adCampaignId}>
+                          <TD>
+                            <span className="font-medium">{c.name}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              {c.externalId}
+                              {c.status ? ` • ${c.status}` : ""}
+                            </span>
+                          </TD>
+                          <TD>{c.campaignType ?? "—"}</TD>
+                          <TD>
+                            {c.brandClass === "unknown"
+                              ? "Unknown"
+                              : c.brandClass.replace("_", "-")}
+                          </TD>
+                          <TD className="text-right tabular-nums">
+                            {money(c.spend, account.currency)}
+                          </TD>
+                          <TD className="text-right tabular-nums">
+                            {c.impressions?.toLocaleString() ?? "Unknown"}
+                          </TD>
+                          <TD className="text-right tabular-nums">
+                            {c.clicks?.toLocaleString() ?? "Unknown"}
+                            {partialClicks && c.clicks != null ? (
+                              <span className="block text-[11px] text-muted-foreground">
+                                {c.daysWithClicks} of {c.days} days
+                              </span>
+                            ) : null}
+                          </TD>
+                          <TD className="text-right tabular-nums">{ctr}</TD>
+                          <TD className="text-right tabular-nums">{cpc}</TD>
+                          <TD className="text-right tabular-nums">
+                            {c.conversions?.toLocaleString() ?? "Unknown"}
+                          </TD>
+                          <TD className="text-right tabular-nums">
+                            {money(c.conversionValue, account.currency)}
+                          </TD>
+                          <TD className="text-right tabular-nums">{roas}</TD>
+                          <TD className="text-right tabular-nums">{c.days}</TD>
+                        </TR>
+                      );
+                    })}
+                  </TBody>
+                </DataTable>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function Health({ rows }: { rows: Awaited<ReturnType<typeof storeDataHealth>> }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Data Health</CardTitle>
+        <CardDescription>
+          What each source holds for this store. A source with nothing is not connected or has no
+          data; it is never counted as zero. Product cost coverage is on Product Intelligence&apos;s
+          Data sources.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="overflow-x-auto">
+        <DataTable>
+          <THead>
+            <TR>
+              <TH>Source</TH>
+              <TH>State</TH>
+              <TH>Days held</TH>
+              <TH>Last success</TH>
+              <TH>Detail</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {rows.map((row) => (
+              <TR key={row.key}>
+                <TD className="font-medium">{row.label}</TD>
+                <TD>
+                  <Badge variant={HEALTH_TONE[row.state]}>{HEALTH_LABEL[row.state]}</Badge>
+                </TD>
+                <TD className="tabular-nums">{row.from ? `${row.from} to ${row.to}` : "—"}</TD>
+                <TD className="tabular-nums">
+                  {row.lastSuccess
+                    ? row.lastSuccess.toISOString().slice(0, 16).replace("T", " ") + " UTC"
+                    : "—"}
+                </TD>
+                <TD className="text-xs text-muted-foreground">{row.detail}</TD>
+              </TR>
+            ))}
+          </TBody>
+        </DataTable>
+      </CardContent>
+    </Card>
+  );
+}
