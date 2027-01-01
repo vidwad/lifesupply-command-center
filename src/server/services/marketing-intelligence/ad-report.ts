@@ -154,6 +154,27 @@ function findColumns(cells: string[]): Partial<Record<Column, number>> {
   return found;
 }
 
+/**
+ * Whether a cell is a number written with a decimal comma (12,50; 0,125;
+ * 1.234,56). Some such cells look like a thousands separator on their own
+ * (12,500), so one definite case refuses the whole file.
+ */
+export function looksLikeDecimalComma(raw: string | undefined): boolean {
+  if (!raw) return false;
+  const bare = raw
+    .trim()
+    .replace(/^\((.*)\)$/, "$1")
+    .replace(/CA\$|US\$|[$€£]/g, "")
+    .trim();
+  return (
+    /^-?\d+,\d{1,2}$/.test(bare) ||
+    /^-?\d+,\d{4,}$/.test(bare) ||
+    /^-?0,\d+$/.test(bare) ||
+    /^-?\d{1,3}(\.\d{3})+,\d+$/.test(bare) ||
+    /^-?\d{1,3}( \d{3})+(,\d+)?$/.test(bare)
+  );
+}
+
 /** The account id with only its digits, so 123-456-7890 and 1234567890 agree. */
 export const accountKey = (id: string): string => id.replace(/\D/g, "") || id.trim();
 
@@ -240,6 +261,24 @@ export function parseAdReport(
     const index = columns[column];
     return index == null ? undefined : row[index];
   };
+
+  const numericColumns: Column[] = [
+    "spend",
+    "impressions",
+    "clicks",
+    "conversions",
+    "conversionValue",
+  ];
+  const decimalComma = lines
+    .slice(headerIndex + 1)
+    .some((row) => numericColumns.some((column) => looksLikeDecimalComma(cell(row, column))));
+  if (decimalComma) {
+    return {
+      ok: false,
+      error:
+        "The file writes numbers with a decimal comma (12,50). Export it with a point as the decimal mark (the account's language set to English) so no amount is misread.",
+    };
+  }
 
   // Slashed dates are read in the order the file itself shows, or the one the
   // person stated; never a default.
