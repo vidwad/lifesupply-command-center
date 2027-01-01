@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   accountKey,
   inferSlashOrder,
+  looksLikeDecimalComma,
   parseAdReport,
   parseReportDate,
   parseReportNumber,
@@ -179,6 +180,18 @@ describe("review fixes (2026-12-31)", () => {
     expect(parseReportNumber("12,5")).toBe("invalid");
     expect(parseReportNumber("1,234,567.89")).toBe(1234567.89);
     expect(parseReportNumber("CA$1,234.50")).toBe(1234.5);
+  });
+
+  it("one definite decimal comma refuses the whole file, so 12,500 beside it is not misread", () => {
+    expect(looksLikeDecimalComma("0,125")).toBe(true);
+    expect(looksLikeDecimalComma("12,50 $")).toBe(true);
+    expect(looksLikeDecimalComma("1.234,56")).toBe(true);
+    expect(looksLikeDecimalComma("1 234")).toBe(true);
+    expect(looksLikeDecimalComma("12,500")).toBe(false);
+    expect(looksLikeDecimalComma("1,234.56")).toBe(false);
+    expect(
+      parseAdReport('Day,Campaign ID,Cost\n2026-11-01,1,"12,500"\n2026-11-02,1,"3,25"'),
+    ).toMatchObject({ ok: false, error: expect.stringMatching(/decimal comma/) });
   });
 
   it("a campaign named Total is a campaign; only a row with no campaign id is a totals row", () => {

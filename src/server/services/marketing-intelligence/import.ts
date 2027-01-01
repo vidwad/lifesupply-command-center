@@ -252,6 +252,12 @@ export async function stageAdImport(input: {
       externalId: { in: campaignMeta.map((c) => c.externalId) },
       adAccountId: { not: account.id },
       adAccount: { platform: account.platform },
+      // Only a campaign with figures in a confirmed run: a wrong upload that
+      // was discarded, or is still pending, holds nothing.
+      OR: [
+        { daily: { some: { importRun: { status: "confirmed" } } } },
+        { conversions: { some: { importRun: { status: "confirmed" } } } },
+      ],
     },
     select: { externalId: true, adAccount: { select: { externalId: true } } },
   });
@@ -526,8 +532,12 @@ export async function confirmAdImport(input: {
         },
       });
     }
-  } catch {
+  } catch (error) {
     // Left as they were; the next import updates them.
+    console.warn("[marketing-intelligence] campaign labels not updated on confirm", {
+      runId: run.id,
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
   await writeAudit({
     actorUserId: input.actorUserId,

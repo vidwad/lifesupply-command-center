@@ -38,6 +38,12 @@ vi.mock("@/server/db/client", () => {
         const run = db.marketingImportRun.find((r) => r.id === row.importRunId);
         return run != null && matches(run, cond as Row);
       }
+      if (key === "OR") return (cond as Row[]).some((c) => matches(row, c));
+      if ((key === "daily" || key === "conversions") && cond && typeof cond === "object") {
+        const facts = key === "daily" ? db.adCampaignDaily : db.adConversionDaily;
+        const some = (cond as { some: Row }).some;
+        return facts.some((f) => f.adCampaignId === row.id && matches(f, some));
+      }
       if (key === "adAccount") {
         const owner = db.adAccount.find((r) => r.id === row.adAccountId);
         return owner != null && matches(owner, cond as Row);
@@ -510,6 +516,26 @@ describe("review fixes (2026-12-31)", () => {
       ok: false,
       error: expect.stringMatching(/Campaign 111 is already recorded under account 111-111-1111/),
     });
+  });
+
+  it("a wrong upload that was discarded does not block the right account", async () => {
+    const wrong = await account("CAD", "111-111-1111");
+    const right = await account("CAD", "222-222-2222");
+    const mistaken = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: wrong,
+      fileName: "w.csv",
+      bytes: REPORT("10.00"),
+    });
+    if (!mistaken.ok) throw new Error(mistaken.error);
+    await discardAdImport({ actorUserId: "u1", runId: mistaken.runId });
+    const proper = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: right,
+      fileName: "w.csv",
+      bytes: REPORT("10.00"),
+    });
+    expect(proper.ok).toBe(true);
   });
 
   it("a Microsoft export is refused under a Google Ads account", async () => {
