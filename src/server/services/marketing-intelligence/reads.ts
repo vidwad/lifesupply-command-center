@@ -20,9 +20,13 @@ export type CampaignFigures = {
   campaignType: string | null;
   status: string | null;
   brandClass: string;
-  spend: number;
+  /** Null when no spend day was imported (a conversion-only import, say): unknown, not zero. */
+  spend: number | null;
   impressions: number | null;
   clicks: number | null;
+  /** Days that carried impressions and clicks: fewer than `days` means those sums are partial. */
+  daysWithImpressions: number;
+  daysWithClicks: number;
   /** The platform's reported conversions; null when the imports held none. */
   conversions: number | null;
   conversionValue: number | null;
@@ -43,6 +47,7 @@ export type AccountPerformance = {
   /** What the conversions count: "reported_total" (the report's Conversions column) or named actions. */
   conversionBasis: string[];
   /** The days held for the period, from the figures that count. */
+  daysHeld: number;
   firstDate: string | null;
   lastDate: string | null;
   lastConfirmedAt: Date | null;
@@ -91,6 +96,7 @@ export function summariseCampaigns(
 ): {
   campaigns: CampaignFigures[];
   conversionBasis: string[];
+  daysHeld: number;
   firstDate: string | null;
   lastDate: string | null;
 } {
@@ -106,9 +112,11 @@ export function summariseCampaigns(
       campaignType: campaign.campaignType,
       status: campaign.status,
       brandClass: campaign.brandClass,
-      spend: 0,
+      spend: null,
       impressions: null,
       clicks: null,
+      daysWithImpressions: 0,
+      daysWithClicks: 0,
       conversions: null,
       conversionValue: null,
       days: 0,
@@ -118,9 +126,11 @@ export function summariseCampaigns(
   for (const fact of daily) {
     const figures = byCampaign.get(fact.adCampaignId);
     if (!figures) continue;
-    figures.spend += Number(fact.spend);
+    figures.spend = (figures.spend ?? 0) + Number(fact.spend);
     figures.impressions = add(figures.impressions, fact.impressions);
     figures.clicks = add(figures.clicks, fact.clicks);
+    if (fact.impressions != null) figures.daysWithImpressions += 1;
+    if (fact.clicks != null) figures.daysWithClicks += 1;
     figures.days += 1;
     dates.push(fact.date.toISOString().slice(0, 10));
   }
@@ -135,42 +145,48 @@ export function summariseCampaigns(
     .filter((c) => c.days > 0 || c.conversions != null)
     .map((c) => ({
       ...c,
-      spend: round4(c.spend)!,
+      spend: round4(c.spend),
       conversions: round4(c.conversions),
       conversionValue: round4(c.conversionValue),
     }))
-    .sort((a, b) => b.spend - a.spend);
-  dates.sort();
+    .sort((a, b) => (b.spend ?? -1) - (a.spend ?? -1));
+  const distinct = [...new Set(dates)].sort();
   return {
     campaigns: list,
     conversionBasis: basis,
-    firstDate: dates[0] ?? null,
-    lastDate: dates[dates.length - 1] ?? null,
+    daysHeld: distinct.length,
+    firstDate: distinct[0] ?? null,
+    lastDate: distinct[distinct.length - 1] ?? null,
   };
 }
 
 export function totalsOf(campaigns: readonly CampaignFigures[]): AccountPerformance["totals"] {
   let total: AccountPerformance["totals"] = {
-    spend: 0,
+    spend: null,
     impressions: null,
     clicks: null,
+    daysWithImpressions: 0,
+    daysWithClicks: 0,
     conversions: null,
     conversionValue: null,
     days: 0,
   };
   for (const c of campaigns) {
     total = {
-      spend: total.spend + c.spend,
+      spend: add(total.spend, c.spend),
       impressions: add(total.impressions, c.impressions),
       clicks: add(total.clicks, c.clicks),
+      daysWithImpressions: total.daysWithImpressions + c.daysWithImpressions,
+      daysWithClicks: total.daysWithClicks + c.daysWithClicks,
       conversions: add(total.conversions, c.conversions),
       conversionValue: add(total.conversionValue, c.conversionValue),
-      days: Math.max(total.days, c.days),
+      // Campaign-days, so the impression and click day counts compare with it.
+      days: total.days + c.days,
     };
   }
   return {
     ...total,
-    spend: round4(total.spend)!,
+    spend: round4(total.spend),
     conversions: round4(total.conversions),
     conversionValue: round4(total.conversionValue),
   };
@@ -206,7 +222,7 @@ export async function storeAdPerformance(input: {
     },
   });
   const range = { gte: day(input.from), lte: day(input.to) };
-  const run = { select: { status: true, confirmedAt: true } } as const;
+  const run = { select: { id: true, status: true, confirmedAt: true } } as const;
   const results: AccountPerformance[] = [];
   for (const account of accounts) {
     const where = { adAccountId: account.id, date: range, importRun: { status: "confirmed" } };
@@ -253,6 +269,7 @@ export async function storeAdPerformance(input: {
       campaigns: summary.campaigns,
       totals: totalsOf(summary.campaigns),
       conversionBasis: summary.conversionBasis,
+      daysHeld: summary.daysHeld,
       firstDate: summary.firstDate,
       lastDate: summary.lastDate,
       lastConfirmedAt: last?.confirmedAt ?? null,

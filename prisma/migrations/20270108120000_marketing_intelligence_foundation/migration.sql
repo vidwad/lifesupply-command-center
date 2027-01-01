@@ -18,6 +18,7 @@ CREATE TABLE "ad_accounts" (
     "storeId" TEXT NOT NULL,
     "platform" TEXT NOT NULL,
     "externalId" TEXT NOT NULL,
+    "externalKey" TEXT NOT NULL,
     "name" TEXT,
     "currency" TEXT NOT NULL,
     "timeZone" TEXT,
@@ -182,7 +183,7 @@ CREATE TABLE "marketing_expenses" (
 CREATE INDEX "ad_accounts_storeId_idx" ON "ad_accounts"("storeId");
 
 -- CreateIndex
-CREATE UNIQUE INDEX "ad_accounts_platform_externalId_key" ON "ad_accounts"("platform", "externalId");
+CREATE UNIQUE INDEX "ad_accounts_platform_externalKey_key" ON "ad_accounts"("platform", "externalKey");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "ad_campaigns_adAccountId_externalId_key" ON "ad_campaigns"("adAccountId", "externalId");
@@ -248,16 +249,25 @@ ALTER TABLE "marketing_import_runs" ADD CONSTRAINT "marketing_import_runs_storeI
 ALTER TABLE "marketing_import_runs" ADD CONSTRAINT "marketing_import_runs_adAccountId_fkey" FOREIGN KEY ("adAccountId") REFERENCES "ad_accounts"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "ad_campaign_daily" ADD CONSTRAINT "ad_campaign_daily_adAccountId_fkey" FOREIGN KEY ("adAccountId") REFERENCES "ad_accounts"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "ad_campaign_daily" ADD CONSTRAINT "ad_campaign_daily_importRunId_fkey" FOREIGN KEY ("importRunId") REFERENCES "marketing_import_runs"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "ad_campaign_daily" ADD CONSTRAINT "ad_campaign_daily_adCampaignId_fkey" FOREIGN KEY ("adCampaignId") REFERENCES "ad_campaigns"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
+ALTER TABLE "ad_conversion_daily" ADD CONSTRAINT "ad_conversion_daily_adAccountId_fkey" FOREIGN KEY ("adAccountId") REFERENCES "ad_accounts"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
 ALTER TABLE "ad_conversion_daily" ADD CONSTRAINT "ad_conversion_daily_importRunId_fkey" FOREIGN KEY ("importRunId") REFERENCES "marketing_import_runs"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "ad_conversion_daily" ADD CONSTRAINT "ad_conversion_daily_adCampaignId_fkey" FOREIGN KEY ("adCampaignId") REFERENCES "ad_campaigns"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+
+-- AddForeignKey
+ALTER TABLE "ad_item_daily" ADD CONSTRAINT "ad_item_daily_adAccountId_fkey" FOREIGN KEY ("adAccountId") REFERENCES "ad_accounts"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "ad_item_daily" ADD CONSTRAINT "ad_item_daily_importRunId_fkey" FOREIGN KEY ("importRunId") REFERENCES "marketing_import_runs"("id") ON DELETE RESTRICT ON UPDATE CASCADE;

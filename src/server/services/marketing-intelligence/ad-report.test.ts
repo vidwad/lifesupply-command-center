@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   accountKey,
+  inferSlashOrder,
   parseAdReport,
   parseReportDate,
   parseReportNumber,
@@ -167,5 +168,62 @@ describe("refusals and rejects", () => {
     expect(result.grain).toBe("conversion_daily");
     expect(result.rows.map((r) => r.conversionAction)).toEqual(["Purchase", "Add to cart"]);
     expect(result.rows.every((r) => r.spend === null)).toBe(true);
+  });
+});
+
+describe("review fixes (2026-12-31)", () => {
+  it("a decimal comma or a space inside a number is refused, never read as another amount", () => {
+    expect(parseReportNumber("12,50 $")).toBe("invalid");
+    expect(parseReportNumber("1.234,56")).toBe("invalid");
+    expect(parseReportNumber("1 234,56")).toBe("invalid");
+    expect(parseReportNumber("12,5")).toBe("invalid");
+    expect(parseReportNumber("1,234,567.89")).toBe(1234567.89);
+    expect(parseReportNumber("CA$1,234.50")).toBe(1234.5);
+  });
+
+  it("a campaign named Total is a campaign; only a row with no campaign id is a totals row", () => {
+    const result = parseAdReport(
+      "Day,Campaign ID,Campaign,Cost\n2026-11-01,5,Total Contact Cast - Search,4.00\nTotal: Account,--,--,4.00",
+    );
+    if (!result.ok) throw new Error(result.error);
+    expect(result.rows.map((r) => r.campaignName)).toEqual(["Total Contact Cast - Search"]);
+    expect(result.totalsRows).toHaveLength(1);
+  });
+
+  it("slashed dates take the order the file shows, refuse both, and need a stated order when unsettled", () => {
+    expect(inferSlashOrder(["13/1/2026", "2/1/2026"])).toBe("DMY");
+    expect(inferSlashOrder(["1/13/2026"])).toBe("MDY");
+    expect(inferSlashOrder(["13/1/2026", "1/13/2026"])).toBe("conflict");
+    expect(inferSlashOrder(["1/2/2026"])).toBe("unknown");
+    expect(inferSlashOrder(["2026-01-02"])).toBeNull();
+
+    const dayFirst = "Day,Campaign ID,Cost\n13/11/2026,1,1.00\n01/12/2026,1,1.00";
+    const read = parseAdReport(dayFirst);
+    if (!read.ok) throw new Error(read.error);
+    expect(read.rows.map((r) => r.date)).toEqual(["2026-11-13", "2026-12-01"]);
+    expect(parseAdReport(dayFirst, { slashDateOrder: "MDY" })).toMatchObject({ ok: false });
+
+    const unsettled = "Day,Campaign ID,Cost\n01/12/2026,1,1.00";
+    expect(parseAdReport(unsettled)).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/Choose the order/),
+    });
+    const stated = parseAdReport(unsettled, { slashDateOrder: "DMY" });
+    if (!stated.ok) throw new Error(stated.error);
+    expect(stated.rows[0]!.date).toBe("2026-12-01");
+    expect(parseAdReport("Day,Campaign ID,Cost\n13/1/2026,1,1\n1/13/2026,1,1")).toMatchObject({
+      ok: false,
+      error: expect.stringMatching(/both day-first and month-first/),
+    });
+  });
+
+  it("names the platform its columns point to, and whether the file names its account", () => {
+    const google = parseAdReport(GOOGLE);
+    const microsoft = parseAdReport(MICROSOFT, { slashDateOrder: "MDY" });
+    if (!google.ok || !microsoft.ok) throw new Error("parse failed");
+    expect(google.platformHint).toBe("google_ads");
+    expect(google.hasAccountColumn).toBe(false);
+    expect(microsoft.platformHint).toBe("microsoft_ads");
+    expect(microsoft.hasAccountColumn).toBe(true);
   });
 });

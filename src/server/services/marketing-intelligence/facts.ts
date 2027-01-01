@@ -11,7 +11,7 @@
 
 export type RunStatus = "pending" | "confirmed" | "discarded" | "reversed";
 
-export type RunStamp = { status: string; confirmedAt: Date | null };
+export type RunStamp = { id?: string; status: string; confirmedAt: Date | null };
 
 /** The fact per key from the latest confirmed run; others are dropped. */
 export function currentFacts<T extends { run: RunStamp }>(
@@ -23,7 +23,14 @@ export function currentFacts<T extends { run: RunStamp }>(
     if (fact.run.status !== "confirmed" || !fact.run.confirmedAt) continue;
     const key = keyOf(fact);
     const held = best.get(key);
-    if (!held || fact.run.confirmedAt > held.run.confirmedAt!) best.set(key, fact);
+    const later =
+      !held ||
+      fact.run.confirmedAt > held.run.confirmedAt! ||
+      // Two runs confirmed in the same millisecond: the later id, so the
+      // choice never depends on the order rows were read in.
+      (fact.run.confirmedAt.getTime() === held.run.confirmedAt!.getTime() &&
+        (fact.run.id ?? "") > (held.run.id ?? ""));
+    if (later) best.set(key, fact);
   }
   return [...best.values()];
 }
