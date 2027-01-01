@@ -14,6 +14,7 @@
  * rows and audit events. Neither sends an event or chains to further work;
  * sequencing is the caller's business.
  */
+import { allowedDomainsOf, loadListedSites } from "./listed-sites";
 import { createHash } from "node:crypto";
 
 import type { Prisma } from "@prisma/client";
@@ -26,7 +27,7 @@ import { requireFeature } from "@/server/services/feature-flags";
 import { buildDepictionRules, parseDepictableSpec, parseProductMode } from "./depiction";
 import { compositionAttributes } from "./index";
 import { stripListingCopyLinks } from "./listing-copy";
-import { generateProductImage, qaProductImage, researchProduct } from "./openai";
+import { generateProductImage, isNothingFound, qaProductImage, researchProduct } from "./openai";
 import { buildEffectivePrompt, detectAspect } from "./prompt-controls";
 import { compileProductImagePrompt } from "./prompts";
 import { reportThumbnailFor } from "./report-thumbnails";
@@ -101,6 +102,12 @@ export type ResearchJobResult = {
 };
 
 /**
+ * Research limited to the listed sites is used when it gives at least this
+ * many checkable sources; otherwise the open web is searched as well.
+ */
+export const MIN_LISTED_SOURCES = 2;
+
+/**
  * Researches one project: identifies the product, collects seller and price
  * evidence, derives four composition briefs and the listing copy. Replaces
  * any earlier research on the project. Throws after recording the failure
@@ -145,14 +152,36 @@ export async function runProductStudioResearch(args: {
           ]
         : [];
     });
-    const call = await researchProduct({
+    // Listed sites first (owner decisions, 2026-12-31): research limited to
+    // the sites ticked for comparisons, and the open web as well only when
+    // they gave fewer than MIN_LISTED_SOURCES checkable sources.
+    const sites = await loadListedSites("comparisons");
+    const base = {
       title: project.title,
       shortDescription: project.shortDescription,
       references: project.assets,
       referenceNotes,
-    });
+      listedSites: sites,
+    };
+    let listedAttempt: Awaited<ReturnType<typeof researchProduct>> | null = null;
+    let listedNote: string | null = null;
+    if (sites.length > 0) {
+      try {
+        listedAttempt = await researchProduct({ ...base, allowedDomains: allowedDomainsOf(sites) });
+        if (listedAttempt.result.sources.length < MIN_LISTED_SOURCES) {
+          listedNote = `The listed sites gave ${String(listedAttempt.result.sources.length)} checkable source${listedAttempt.result.sources.length === 1 ? "" : "s"}, so the open web was searched as well.`;
+        }
+      } catch (error) {
+        if (!isNothingFound(error)) throw error;
+        listedNote =
+          "The listed sites gave nothing checkable, so the open web was searched as well.";
+      }
+    }
+    const usedListed = listedAttempt != null && listedNote == null;
+    const call = usedListed ? listedAttempt! : await researchProduct(base);
     const research = call.result;
     const warnings = [...research.warnings];
+    if (listedNote) warnings.push(listedNote);
     if (research.identifiedProduct.confidence < IDENTITY_CONFIDENCE_WARNING) {
       warnings.push(
         "Exact product identity confidence is below 80%; confirm the model before generating.",
@@ -230,6 +259,7 @@ export async function runProductStudioResearch(args: {
             identifiedProduct: research.identifiedProduct,
             benchmarkListing: research.benchmarkListing,
             keyDetails: listing.keyDetails,
+            searchScope: usedListed ? "listed" : "open_web",
             methodology: research.methodology,
             marketBasis: research.market.basis,
             priceObservationCount: research.market.observations.length,
@@ -259,6 +289,8 @@ export async function runProductStudioResearch(args: {
             retailerUrls: research.sources.map((source) => source.url),
             verifiedWebSearchUrls: call.verifiedSourceUrls,
             droppedSourceDomains: call.droppedSourceDomains,
+            searchScope: usedListed ? "listed" : "open_web",
+            listedSites: sites.map((site) => site.host),
             observedAt: new Date().toISOString(),
           },
           tokenUsage: call.usage,
@@ -268,6 +300,34 @@ export async function runProductStudioResearch(args: {
           confidence: research.identifiedProduct.confidence,
         },
       });
+      // The listed-sites attempt that was not used is logged too: it was a
+      // model call, and the record shows why the open web was searched.
+      if (listedAttempt && !usedListed) {
+        await tx.aiOutput.create({
+          data: {
+            userId: args.actorUserId,
+            modelProvider: "openai",
+            modelName: listedAttempt.modelName,
+            module: "product_studio_research",
+            prompt: listedAttempt.prompt,
+            output: listedAttempt.rawOutput,
+            structuredOutput: listedAttempt.result as Prisma.InputJsonValue,
+            sourceReferences: {
+              projectId: project.id,
+              searchScope: "listed",
+              usedForResearch: false,
+              listedSites: sites.map((site) => site.host),
+              verifiedWebSearchUrls: listedAttempt.verifiedSourceUrls,
+              observedAt: new Date().toISOString(),
+            },
+            tokenUsage: listedAttempt.usage,
+            status: "generated",
+            assumptions: [],
+            warnings: [listedNote ?? "Not used."],
+            confidence: listedAttempt.result.identifiedProduct.confidence,
+          },
+        });
+      }
     });
 
     await writeAudit({

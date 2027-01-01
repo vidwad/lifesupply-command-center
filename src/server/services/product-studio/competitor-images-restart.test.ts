@@ -77,7 +77,7 @@ describe("choosing a seller image after a restart", () => {
     expect(code).toContain(
       'where: { projectId: args.projectId, kind: "superseded", compositionSlot: null },',
     );
-    expect(code).toContain("const choice = chooseSellerImage(candidates, {");
+    expect(code).toMatch(/const choice = chooseSellerImage\(\s*candidates,\s*\{/);
     expect(code).toContain("hashes: new Set(setAside.map((asset) => asset.contentHash)),");
   });
 });

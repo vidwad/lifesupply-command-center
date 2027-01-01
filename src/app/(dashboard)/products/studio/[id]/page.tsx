@@ -81,6 +81,8 @@ import { StoreListingsCard } from "./store-listings-card";
 import { StorePhotosPanel } from "./store-photos-panel";
 import { PublishPanel } from "./publish-panel";
 import { SellerImagePanel } from "./seller-image-panel";
+import { ListedBadge } from "../listed-badge";
+import { loadListedSites } from "@/server/services/product-studio/listed-sites";
 import { SetAsideAssets, StartAgainPanel } from "./start-again-panel";
 import { WorkflowProgress } from "./workflow-progress";
 
@@ -147,6 +149,9 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
   // Which photographs came from a seller's listing (2026-10-28), so the card
   // can say so rather than present them as photographs of the stock.
   const sellerProvenance = await sellerProvenanceByAsset(project.id);
+  // Sources and market prices are labelled by whether their site is on the
+  // competitor list (2026-12-31).
+  const comparisonSites = await loadListedSites("comparisons");
   const allGeneratedAssets = project.assets.filter((asset) => asset.kind === "generated");
   const generatedAssets = allGeneratedAssets.filter(
     (asset, index) =>
@@ -1186,7 +1191,10 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                       className="flex items-start justify-between gap-3 rounded-md border p-2 text-sm hover:bg-accent"
                     >
                       <span>
-                        <span className="font-medium">{observation.sellerName}</span>
+                        <span className="flex flex-wrap items-center gap-1 font-medium">
+                          {observation.sellerName}
+                          <ListedBadge url={observation.url} sites={comparisonSites} />
+                        </span>
                         <span className="block text-xs text-muted-foreground">
                           {observation.condition ?? "Condition not stated"}
                           {observation.includedAccessories
@@ -1222,7 +1230,11 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
                     className="block rounded-md border p-3 text-sm hover:bg-accent"
                   >
                     <span className="flex items-center justify-between gap-2 font-medium">
-                      {source.sellerName} <ExternalLink className="h-3 w-3" />
+                      <span className="flex flex-wrap items-center gap-1">
+                        {source.sellerName}
+                        <ListedBadge url={source.url} sites={comparisonSites} />
+                      </span>
+                      <ExternalLink className="h-3 w-3" />
                     </span>
                     <span className="mt-1 block text-xs text-muted-foreground">
                       {noteForReader(source.notes, maySeeCost)}

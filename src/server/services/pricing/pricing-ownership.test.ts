@@ -504,3 +504,55 @@ describe("the pricing actions pass the person's own permissions", () => {
     );
   });
 });
+
+describe("the guards the last review asked to test", () => {
+  it("editing an entry to another entry's website is refused too", async () => {
+    db.competitors = [
+      { id: "c1", name: "ExampleMed", createdById: "amy", baseUrl: "https://examplemed.test" },
+      { id: "c2", name: "Other", createdById: "amy", baseUrl: "https://other.test" },
+    ];
+    await expect(
+      updatePricingCompetitor({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        id: "c2",
+        input: { ...input, name: "Other", baseUrl: "https://www.examplemed.test/" },
+      }),
+    ).rejects.toThrow(/already on the list/);
+  });
+
+  it("a batch sent by hand on a Super Admin's update is refused", async () => {
+    const { sendSupplierPriceBatch } = await import("./supplier-price-send/send");
+    await expect(
+      sendSupplierPriceBatch({
+        updateId: "u-vid",
+        actorUserId: "amy",
+        actorPermissions: [...ADMIN, "pricing.writeback_bigcommerce"],
+        batchSize: 10,
+      }),
+    ).rejects.toThrow(/only a Super Admin can send it or put prices back/);
+  });
+
+  it("a cancel lands only if nobody approved the update meanwhile", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const service = readFileSync(join(__dirname, "supplier-price-update/service.ts"), "utf8");
+    expect(service).toContain(
+      "where: { id: update.id, status: update.status, approvedById: update.approvedById },",
+    );
+  });
+
+  it("a running price check re-reads each site before contacting it", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const check = readFileSync(
+      join(__dirname, "../../inngest/functions/pricing/competitor-check.ts"),
+      "utf8",
+    );
+    const reread = check.indexOf("const current = await prisma.pricingCompetitor.findUnique(");
+    const fetch = check.indexOf("await fetchCompetitorPage(target.competitorUrl)");
+    expect(reread).toBeGreaterThan(0);
+    expect(reread).toBeLessThan(fetch);
+    expect(check).toContain("!canContactCompetitor(current, { checksInLastHour: 0 }).allowed");
+  });
+});

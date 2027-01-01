@@ -332,6 +332,28 @@ to be abandoned for a new one. The source photographs card offers **Start again*
   revision, status, hash, store image id if published), the kept store photos, and the new
   photographs' hashes.
 
+## 2.8 Searches use the competitor list (owner decisions, 2026-12-31)
+
+The competitor list at Admin → Competitors (docs/28) is also Product Studio's list of sites to look
+at first (`listed-sites.ts`). Only enabled entries count; manufacturers come first, then
+distributors, competitor retailers and marketplaces.
+
+- **Seller-image search.** When sites are ticked for photos, the search is first limited to them: the
+  web-search tool is given their domains (`filters.allowed_domains`, up to 100) and the prompt names
+  them. If that gives no usable image (nothing checkable, nothing fetched, or the provider refusing
+  the request), the open web is searched, and the search says so: "These images are from sites
+  outside the list." Each search is logged as its own AI output, with its scope.
+- **Research.** When sites are ticked for comparisons, research is first limited to them. It is used
+  when it gives at least two checkable sources (`MIN_LISTED_SOURCES`); otherwise the open web is
+  searched as well, the project's warnings say so, and both calls are logged. The research summary
+  records which was used (`searchScope`).
+- **Labels.** Research sources, market prices and seller photos carry "Listed site" or "Outside the
+  list" when a list exists.
+- **An unattended run's photo.** A usable image from a listed site is taken before any other, even
+  a manufacturer's image from a site not on the list.
+- **Cost.** A product none of the listed sites carries costs a second search. With no list, searches
+  are as before: one open-web search.
+
 ## 3. What “most effective” means
 
 Retailers generally do not publish image-level conversion data. Product Studio therefore treats

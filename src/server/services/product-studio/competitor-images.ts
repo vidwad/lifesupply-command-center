@@ -40,7 +40,8 @@ import { inngest } from "@/server/inngest/client";
 import { requireFeature } from "@/server/services/feature-flags";
 
 import { assertNotUnderAutopilot, ProductStudioInputError } from "./index";
-import { searchSellerProductImages } from "./openai";
+import { allowedDomainsOf, listedSiteFor, loadListedSites, type ListedSite } from "./listed-sites";
+import { isNothingFound, searchSellerProductImages } from "./openai";
 import { shrinkForReport } from "./report-images";
 import { reportThumbnailFor } from "./report-thumbnails";
 import { MAX_SOURCE_PHOTOS, sourcePhotosLocked } from "./source-photos";
@@ -335,14 +336,19 @@ function rankCandidate(a: ChoosableCandidate, b: ChoosableCandidate): number {
 export function chooseSellerImage(
   candidates: readonly ChoosableCandidate[],
   exclude: { hashes?: ReadonlySet<string>; pageUrls?: ReadonlySet<string> } = {},
+  /** The sites ticked for photos (2026-12-31): one of theirs is preferred. */
+  listedSites: readonly ListedSite[] = [],
 ): { candidateId: string; reason: string } | null {
-  const usable = candidates.filter(
+  const allUsable = candidates.filter(
     (item) =>
       item.contentHash &&
       !item.fetchError &&
       !exclude.hashes?.has(item.contentHash) &&
       !(item.pageUrl != null && exclude.pageUrls?.has(item.pageUrl)),
   );
+  // A usable image from a listed site is taken before any other.
+  const fromList = allUsable.filter((item) => listedSiteFor(item.pageUrl, listedSites) != null);
+  const usable = fromList.length > 0 ? fromList : allUsable;
   if (usable.length === 0) return null;
   const byHash = new Map<string, ChoosableCandidate[]>();
   for (const item of usable) {
@@ -518,12 +524,16 @@ export async function sourceSellerImageForRun(args: {
     where: { projectId: args.projectId, kind: "superseded", compositionSlot: null },
     select: { contentHash: true, sellerCandidate: { select: { pageUrl: true } } },
   });
-  const choice = chooseSellerImage(candidates, {
-    hashes: new Set(setAside.map((asset) => asset.contentHash)),
-    pageUrls: new Set(
-      setAside.flatMap((asset) => (asset.sellerCandidate ? [asset.sellerCandidate.pageUrl] : [])),
-    ),
-  });
+  const choice = chooseSellerImage(
+    candidates,
+    {
+      hashes: new Set(setAside.map((asset) => asset.contentHash)),
+      pageUrls: new Set(
+        setAside.flatMap((asset) => (asset.sellerCandidate ? [asset.sellerCandidate.pageUrl] : [])),
+      ),
+    },
+    await loadListedSites("photos"),
+  );
   if (!choice) return { searchId: search.id, candidates: result.candidates, chosen: null };
   const chosen = candidates.find((item) => item.id === choice.candidateId)!;
   const assetId = await selectCompetitorImage({
@@ -549,6 +559,84 @@ export type ImageSearchJobResult = {
   candidates: number;
   fetched: number;
 };
+
+type SearchPass = {
+  scope: "listed" | "open_web";
+  call: Awaited<ReturnType<typeof searchSellerProductImages>>;
+  kept: SellerImageCandidate[];
+  dropped: { host: string; reason: string }[];
+  dropWarnings: string[];
+  rows: Prisma.ProductStudioImageCandidateCreateManyInput[];
+  fetched: number;
+};
+
+/** Checks one search's listings against its evidence and fetches their images. */
+async function gatherPass(
+  scope: SearchPass["scope"],
+  call: SearchPass["call"],
+  searchId: string,
+  projectId: string,
+): Promise<SearchPass> {
+  const { kept, dropped } = reconcileCandidatesWithEvidence(
+    call.result.candidates,
+    call.evidenceUrls,
+  );
+  const dropWarnings =
+    dropped.length > 0
+      ? [
+          "Dropped " +
+            String(dropped.length) +
+            " listing" +
+            (dropped.length === 1 ? "" : "s") +
+            ": " +
+            dropped.map((item) => item.host + " (" + item.reason + ")").join(", ") +
+            ".",
+        ]
+      : [];
+  // One fetch at a time: each image is up to 8 MiB and the thumbnail is
+  // made before the next is read, so the worker holds one image at once.
+  const rows: Prisma.ProductStudioImageCandidateCreateManyInput[] = [];
+  let fetched = 0;
+  for (const [index, candidate] of kept.entries()) {
+    const outcome = await fetchCandidateImage(candidate.imageUrl);
+    const base = {
+      searchId,
+      projectId,
+      sellerName: candidate.sellerName,
+      pageTitle: candidate.pageTitle,
+      pageUrl: candidate.pageUrl,
+      imageUrl: candidate.imageUrl,
+      sourceType: candidate.sourceType,
+      imageKind: candidate.imageKind,
+      notes: candidate.whyMatch,
+      matchConfidence: candidate.matchConfidence,
+      sortOrder: index,
+    };
+    if (!outcome.ok) {
+      rows.push({ ...base, fetchError: outcome.reason });
+      continue;
+    }
+    const thumbnail = await shrinkForReport({
+      contentType: outcome.image.contentType,
+      data: outcome.image.data,
+    });
+    if (!thumbnail) {
+      rows.push({ ...base, fetchError: "The image could not be decoded for a thumbnail." });
+      continue;
+    }
+    fetched += 1;
+    rows.push({
+      ...base,
+      contentType: outcome.image.contentType,
+      bytes: outcome.image.bytes,
+      width: outcome.image.width,
+      height: outcome.image.height,
+      contentHash: outcome.image.contentHash,
+      thumbnail: Buffer.from(thumbnail.data),
+    });
+  }
+  return { scope, call, kept, dropped, dropWarnings, rows, fetched };
+}
 
 /**
  * Runs one queued search on the worker: the web-search call, the evidence
@@ -577,74 +665,53 @@ export async function runCompetitorImageSearch(args: {
   });
   const project = search.project;
   try {
-    const call = await searchSellerProductImages({
-      title: project.title,
-      shortDescription: project.shortDescription,
-      identifiers: [
-        project.product?.brand ? "Brand: " + project.product.brand : null,
-        project.product?.sku ? "SKU: " + project.product.sku : null,
-        project.product?.name ? "Catalogue name: " + project.product.name : null,
-      ].filter((item): item is string => item != null),
-    });
-    const { kept, dropped } = reconcileCandidatesWithEvidence(
-      call.result.candidates,
-      call.evidenceUrls,
-    );
-    const warnings = [...call.result.warnings];
-    if (dropped.length > 0) {
-      warnings.push(
-        "Dropped " +
-          String(dropped.length) +
-          " listing" +
-          (dropped.length === 1 ? "" : "s") +
-          ": " +
-          dropped.map((item) => item.host + " (" + item.reason + ")").join(", ") +
-          ".",
-      );
-    }
-
-    // One fetch at a time: each image is up to 8 MiB and the thumbnail is
-    // made before the next is read, so the worker holds one image at once.
-    const rows: Prisma.ProductStudioImageCandidateCreateManyInput[] = [];
-    let fetched = 0;
-    for (const [index, candidate] of kept.entries()) {
-      const outcome = await fetchCandidateImage(candidate.imageUrl);
-      const base = {
-        searchId: search.id,
-        projectId: project.id,
-        sellerName: candidate.sellerName,
-        pageTitle: candidate.pageTitle,
-        pageUrl: candidate.pageUrl,
-        imageUrl: candidate.imageUrl,
-        sourceType: candidate.sourceType,
-        imageKind: candidate.imageKind,
-        notes: candidate.whyMatch,
-        matchConfidence: candidate.matchConfidence,
-        sortOrder: index,
-      };
-      if (!outcome.ok) {
-        rows.push({ ...base, fetchError: outcome.reason });
-        continue;
+    const identifiers = [
+      project.product?.brand ? "Brand: " + project.product.brand : null,
+      project.product?.sku ? "SKU: " + project.product.sku : null,
+      project.product?.name ? "Catalogue name: " + project.product.name : null,
+    ].filter((item): item is string => item != null);
+    // Listed sites first (owner decisions, 2026-12-31): a search limited to
+    // the sites ticked for photos, and the open web only when none of them
+    // gave a usable image. Each search is logged as its own AI output.
+    const sites = await loadListedSites("photos");
+    const passes: SearchPass[] = [];
+    const scopeWarnings: string[] = [];
+    if (sites.length > 0) {
+      try {
+        const call = await searchSellerProductImages({
+          title: project.title,
+          shortDescription: project.shortDescription,
+          identifiers,
+          listedSites: sites,
+          allowedDomains: allowedDomainsOf(sites),
+        });
+        passes.push(await gatherPass("listed", call, search.id, project.id));
+      } catch (error) {
+        if (!isNothingFound(error)) throw error;
+        scopeWarnings.push(
+          "The listed sites gave nothing that could be checked: " +
+            (error instanceof Error ? error.message : String(error)),
+        );
       }
-      const thumbnail = await shrinkForReport({
-        contentType: outcome.image.contentType,
-        data: outcome.image.data,
-      });
-      if (!thumbnail) {
-        rows.push({ ...base, fetchError: "The image could not be decoded for a thumbnail." });
-        continue;
-      }
-      fetched += 1;
-      rows.push({
-        ...base,
-        contentType: outcome.image.contentType,
-        bytes: outcome.image.bytes,
-        width: outcome.image.width,
-        height: outcome.image.height,
-        contentHash: outcome.image.contentHash,
-        thumbnail: Buffer.from(thumbnail.data),
-      });
     }
+    let chosen = passes.find((pass) => pass.fetched > 0);
+    if (!chosen) {
+      const call = await searchSellerProductImages({
+        title: project.title,
+        shortDescription: project.shortDescription,
+        identifiers,
+        listedSites: sites,
+      });
+      chosen = await gatherPass("open_web", call, search.id, project.id);
+      passes.push(chosen);
+      if (sites.length > 0) {
+        scopeWarnings.push(
+          "None of the listed sites had a usable image of this product, so the open web was searched. These images are from sites outside the list.",
+        );
+      }
+    }
+    const { call, kept, dropped, rows, fetched } = chosen;
+    const warnings = [...call.result.warnings, ...chosen.dropWarnings, ...scopeWarnings];
 
     await prisma.$transaction(async (tx) => {
       if (rows.length > 0) {
@@ -659,31 +726,37 @@ export async function runCompetitorImageSearch(args: {
           completedAt: new Date(),
         },
       });
-      await tx.aiOutput.create({
-        data: {
-          userId: args.actorUserId,
-          modelProvider: "openai",
-          modelName: call.modelName,
-          module: "product_studio_image_search",
-          prompt: call.prompt,
-          output: call.rawOutput,
-          structuredOutput: call.result as Prisma.InputJsonValue,
-          sourceReferences: {
-            projectId: project.id,
-            searchId: search.id,
-            keptListingUrls: kept.map((item) => item.pageUrl),
-            droppedListings: dropped,
-            verifiedWebSearchUrls: call.evidenceUrls,
-            fetchedImages: fetched,
-            observedAt: new Date().toISOString(),
+      for (const pass of passes) {
+        await tx.aiOutput.create({
+          data: {
+            userId: args.actorUserId,
+            modelProvider: "openai",
+            modelName: pass.call.modelName,
+            module: "product_studio_image_search",
+            prompt: pass.call.prompt,
+            output: pass.call.rawOutput,
+            structuredOutput: pass.call.result as Prisma.InputJsonValue,
+            sourceReferences: {
+              projectId: project.id,
+              searchId: search.id,
+              searchScope: pass.scope,
+              usedForCandidates: pass === chosen,
+              listedSites: sites.map((site) => site.host),
+              keptListingUrls: pass.kept.map((item) => item.pageUrl),
+              droppedListings: pass.dropped,
+              verifiedWebSearchUrls: pass.call.evidenceUrls,
+              fetchedImages: pass.fetched,
+              observedAt: new Date().toISOString(),
+            },
+            tokenUsage: pass.call.usage,
+            status: "generated",
+            assumptions: [],
+            warnings:
+              pass === chosen ? warnings : [...pass.call.result.warnings, ...pass.dropWarnings],
+            confidence: null,
           },
-          tokenUsage: call.usage,
-          status: "generated",
-          assumptions: [],
-          warnings,
-          confidence: null,
-        },
-      });
+        });
+      }
     });
     await writeAudit({
       actorUserId: args.actorUserId,
@@ -694,6 +767,8 @@ export async function runCompetitorImageSearch(args: {
         searchId: search.id,
         model: call.modelName,
         productIdentified: call.result.productIdentified,
+        searchScope: chosen.scope,
+        listedSitesTried: sites.length > 0,
         candidates: rows.length,
         fetched,
         listingUrls: kept.map((item) => item.pageUrl),

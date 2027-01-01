@@ -18,6 +18,7 @@ import {
   buildImageQaPrompt,
   buildProductResearchPrompt,
   buildSellerImageSearchPrompt,
+  type PromptListedSite,
 } from "./prompts";
 import { buildDescriptionReformatPrompt } from "./reformat-prompt";
 import {
@@ -361,11 +362,33 @@ export type EvidenceReconciliation = {
   evidenceHosts: string[];
 };
 
+/**
+ * The web-search tool, limited to the operator's listed sites when domains
+ * are given (2026-12-31): the tool then searches only those domains and their
+ * subdomains.
+ */
+export function webSearchTool(allowedDomains?: readonly string[]) {
+  return allowedDomains && allowedDomains.length > 0
+    ? { type: "web_search", filters: { allowed_domains: [...allowedDomains] } }
+    : { type: "web_search" };
+}
+
 export class UnverifiableResearchError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "UnverifiableResearchError";
   }
+}
+
+/**
+ * A search that found nothing checkable on the listed sites, or that the
+ * provider refused as a request (a limit on the domains, say): the open web
+ * is then searched instead. Anything else is a real failure.
+ */
+export function isNothingFound(error: unknown): boolean {
+  if (error instanceof UnverifiableResearchError) return true;
+  const status = (error as { status?: unknown } | null)?.status;
+  return status === 400;
 }
 
 const median = (values: number[]): number | null => {
@@ -569,6 +592,10 @@ export async function researchProduct(args: {
   references: ReferenceAsset[];
   /** Provenance lines for photographs that are seller listing images. */
   referenceNotes?: readonly string[];
+  /** The operator's list, named in the prompt (2026-12-31). */
+  listedSites?: readonly PromptListedSite[];
+  /** When given, the search is limited to these domains. */
+  allowedDomains?: readonly string[];
 }): Promise<ResearchCallResult> {
   const client = await getOpenAiClient({ feature: "product_studio.research" });
   if (!client) throw new AiProviderNotConfiguredError("openai");
@@ -578,6 +605,8 @@ export async function researchProduct(args: {
     shortDescription: args.shortDescription,
     sourcePhotoCount: args.references.length,
     referenceNotes: args.referenceNotes,
+    listedSites: args.listedSites,
+    restrictedToListedSites: (args.allowedDomains?.length ?? 0) > 0,
   });
 
   const content = [
@@ -591,7 +620,7 @@ export async function researchProduct(args: {
   const request = {
     model,
     stream: false,
-    tools: [{ type: "web_search" }],
+    tools: [webSearchTool(args.allowedDomains)],
     include: ["web_search_call.action.sources"],
     input: [{ role: "user", content }],
     text: {
@@ -697,6 +726,10 @@ export async function searchSellerProductImages(args: {
   identifiers: readonly string[];
   ownStoreHosts?: readonly string[];
   maxCandidates?: number;
+  /** The operator's list, named in the prompt (2026-12-31). */
+  listedSites?: readonly PromptListedSite[];
+  /** When given, the search is limited to these domains. */
+  allowedDomains?: readonly string[];
 }): Promise<SellerImageSearchCallResult> {
   const client = await getOpenAiClient({ feature: "product_studio.seller_image_search" });
   if (!client) throw new AiProviderNotConfiguredError("openai");
@@ -712,11 +745,13 @@ export async function searchSellerProductImages(args: {
       "balkowitsch.com",
     ],
     maxCandidates: args.maxCandidates ?? 8,
+    listedSites: args.listedSites,
+    restrictedToListedSites: (args.allowedDomains?.length ?? 0) > 0,
   });
   const request = {
     model,
     stream: false,
-    tools: [{ type: "web_search" }],
+    tools: [webSearchTool(args.allowedDomains)],
     include: ["web_search_call.action.sources"],
     input: [{ role: "user", content: [{ type: "input_text", text: prompt }] }],
     text: {
