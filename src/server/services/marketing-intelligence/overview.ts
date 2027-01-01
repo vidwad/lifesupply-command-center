@@ -208,8 +208,17 @@ export function storeBlended(input: {
     same.map((p) => ({ currency: p.currency, figure: p.spend })),
   ).figure;
 
+  // Orders placed after the last sync are not held, so a period ending after
+  // it would read short sales, or none at all as a false zero. Worked out on
+  // its own: it withholds the net sales total whatever else blocks the ratios.
+  const stale: Figure | null =
+    input.sales.kind === "value" && input.sales.syncedAt.getTime() < input.sales.periodEnd.getTime()
+      ? missing(
+          `Orders are synced only to ${input.sales.syncedAt.toISOString().slice(0, 16).replace("T", " ")} UTC, before the period ends`,
+        )
+      : null;
+
   let blocked: Figure | null = null;
-  let stale = false;
   const short = same.find((p) => p.dayCoverage < 1);
   if (spend.kind === "unavailable") blocked = spend;
   else if (short) {
@@ -219,14 +228,7 @@ export function storeBlended(input: {
   } else if (input.sales.kind === "not_synced") blocked = notConnected("No successful order sync");
   else if (input.sales.kind === "unreadable")
     blocked = missing("Store sales could not be read just now");
-  // Orders placed after the last sync are not held, so a period ending after
-  // it would read short sales, or none at all as a false zero.
-  else if (input.sales.syncedAt.getTime() < input.sales.periodEnd.getTime()) {
-    stale = true;
-    blocked = missing(
-      `Orders are synced only to ${input.sales.syncedAt.toISOString().slice(0, 16).replace("T", " ")} UTC, before the period ends`,
-    );
-  }
+  else if (stale) blocked = stale;
   // With no orders in a fully synced period the sales are a true zero.
   else if (input.sales.orderCount > 0 && input.sales.coverage < MIN_SALES_COVERAGE) {
     blocked = missing(
@@ -235,18 +237,17 @@ export function storeBlended(input: {
   }
   // A stale sync leaves the period's later orders out, so the total is as
   // unknown as the ratios.
-  const salesFigure: Figure =
-    stale && blocked
-      ? blocked
-      : input.sales.kind === "value"
-        ? estimate(
-            input.sales.amount,
-            [NET_SALES_NOTE, DAY_BOUNDARY_NOTE],
-            input.sales.orderCount > 0 ? input.sales.coverage : 1,
-          )
-        : input.sales.kind === "not_synced"
-          ? notConnected("No successful order sync")
-          : missing("Store sales could not be read just now");
+  const salesFigure: Figure = stale
+    ? stale
+    : input.sales.kind === "value"
+      ? estimate(
+          input.sales.amount,
+          [NET_SALES_NOTE, DAY_BOUNDARY_NOTE],
+          input.sales.orderCount > 0 ? input.sales.coverage : 1,
+        )
+      : input.sales.kind === "not_synced"
+        ? notConnected("No successful order sync")
+        : missing("Store sales could not be read just now");
   if (blocked) {
     return { spend, sales: salesFigure, tacos: blocked, mer: blocked, excludedCurrencies };
   }

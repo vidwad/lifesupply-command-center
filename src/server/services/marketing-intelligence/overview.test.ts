@@ -510,6 +510,27 @@ describe("re-check fixes (2026-12-31)", () => {
     expect(platformFigures(account(), 30).spend).toMatchObject({ notes: [] });
   });
 
+  it("a stale sync withholds net sales even when spend covers part of the period", () => {
+    const p = platformFigures(account({ daysHeld: 15, daysCovered: 15 }), 30);
+    const b = storeBlended({
+      storeCurrency: "CAD",
+      platforms: [p],
+      sales: {
+        kind: "value",
+        amount: 600,
+        orderCount: 12,
+        coverage: 1,
+        syncedAt: new Date("2026-11-20T04:00:00Z"),
+        periodEnd: PERIOD_END,
+      },
+    });
+    expect(b.sales).toMatchObject({
+      kind: "unavailable",
+      note: expect.stringMatching(/synced only to 2026-11-20/),
+    });
+    expect(b.tacos).toMatchObject({ kind: "unavailable" });
+  });
+
   it("a day whose rows an import rejected is not covered", () => {
     const span = { from: new Date("2026-11-01T00:00:00Z"), to: new Date("2026-11-30T00:00:00Z") };
     const held = new Set<number>();
