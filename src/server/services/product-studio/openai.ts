@@ -1,6 +1,9 @@
 import { toFile } from "openai";
 import type { ImageEditParamsNonStreaming } from "openai/resources/images";
-import type { ResponseCreateParamsNonStreaming } from "openai/resources/responses/responses";
+import type {
+  ResponseCreateParamsNonStreaming,
+  WebSearchTool,
+} from "openai/resources/responses/responses";
 import { imageModelCapabilities } from "./image-model";
 import type { ProductMode } from "./depiction";
 import { sizeForAspect, type FrameAspect } from "./prompt-controls";
@@ -367,16 +370,28 @@ export type EvidenceReconciliation = {
  * are given (2026-12-31): the tool then searches only those domains and their
  * subdomains.
  */
-export function webSearchTool(allowedDomains?: readonly string[]) {
+export function webSearchTool(allowedDomains?: readonly string[]): WebSearchTool {
   return allowedDomains && allowedDomains.length > 0
     ? { type: "web_search", filters: { allowed_domains: [...allowedDomains] } }
     : { type: "web_search" };
 }
 
+/** The model call behind a refused result, so it can still be logged (2026-12-31). */
+export type UnverifiableCall = {
+  prompt: string;
+  rawOutput: string;
+  modelName: string;
+  usage: Usage;
+  evidenceUrls: string[];
+};
+
 export class UnverifiableResearchError extends Error {
-  constructor(message: string) {
+  /** Set when the call itself completed: it was billed and is logged. */
+  call?: UnverifiableCall;
+  constructor(message: string, call?: UnverifiableCall) {
     super(message);
     this.name = "UnverifiableResearchError";
+    this.call = call;
   }
 }
 
@@ -638,16 +653,33 @@ export async function researchProduct(args: {
   if (!rawOutput) throw new Error("OpenAI returned an empty product research response.");
   const parsed = parseJson(rawOutput, productStudioResearchSchema);
   const verifiedSourceUrls = collectWebSearchEvidenceUrls(response.output);
+  const made: UnverifiableCall = {
+    prompt,
+    rawOutput,
+    modelName: response.model,
+    usage: {
+      inputTokens: response.usage?.input_tokens ?? null,
+      outputTokens: response.usage?.output_tokens ?? null,
+    },
+    evidenceUrls: verifiedSourceUrls,
+  };
   if (verifiedSourceUrls.length === 0) {
     throw new UnverifiableResearchError(
       "Research returned no verifiable web-search source URLs, so nothing it cited can be kept.",
+      made,
     );
   }
   // Unverified citations are removed, not fatal; see reconcileResearchWithEvidence.
-  const { research: result, droppedDomains } = reconcileResearchWithEvidence(
-    parsed,
-    verifiedSourceUrls,
-  );
+  let reconciled: ReturnType<typeof reconcileResearchWithEvidence>;
+  try {
+    reconciled = reconcileResearchWithEvidence(parsed, verifiedSourceUrls);
+  } catch (error) {
+    if (error instanceof UnverifiableResearchError) {
+      throw new UnverifiableResearchError(error.message, made);
+    }
+    throw error;
+  }
+  const { research: result, droppedDomains } = reconciled;
 
   return {
     result,
@@ -772,6 +804,16 @@ export async function searchSellerProductImages(args: {
   if (evidenceUrls.length === 0) {
     throw new UnverifiableResearchError(
       "The seller-image search returned no verifiable web-search source URLs, so no listing it named can be kept.",
+      {
+        prompt,
+        rawOutput,
+        modelName: response.model,
+        usage: {
+          inputTokens: response.usage?.input_tokens ?? null,
+          outputTokens: response.usage?.output_tokens ?? null,
+        },
+        evidenceUrls,
+      },
     );
   }
   return {

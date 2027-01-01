@@ -14,7 +14,6 @@
  * rows and audit events. Neither sends an event or chains to further work;
  * sequencing is the caller's business.
  */
-import { allowedDomainsOf, loadListedSites } from "./listed-sites";
 import { createHash } from "node:crypto";
 
 import type { Prisma } from "@prisma/client";
@@ -27,7 +26,15 @@ import { requireFeature } from "@/server/services/feature-flags";
 import { buildDepictionRules, parseDepictableSpec, parseProductMode } from "./depiction";
 import { compositionAttributes } from "./index";
 import { stripListingCopyLinks } from "./listing-copy";
-import { generateProductImage, isNothingFound, qaProductImage, researchProduct } from "./openai";
+import { allowedDomainsOf, loadListedSites, MAX_ALLOWED_DOMAINS } from "./listed-sites";
+import {
+  generateProductImage,
+  isNothingFound,
+  qaProductImage,
+  researchProduct,
+  UnverifiableResearchError,
+  type UnverifiableCall,
+} from "./openai";
 import { buildEffectivePrompt, detectAspect } from "./prompt-controls";
 import { compileProductImagePrompt } from "./prompts";
 import { reportThumbnailFor } from "./report-thumbnails";
@@ -102,10 +109,29 @@ export type ResearchJobResult = {
 };
 
 /**
- * Research limited to the listed sites is used when it gives at least this
- * many checkable sources; otherwise the open web is searched as well.
+ * Research limited to the listed sites is used when its checkable sources
+ * come from at least this many different websites; otherwise the open web is
+ * searched as well.
  */
 export const MIN_LISTED_SOURCES = 2;
+
+/** How many different websites a set of sources comes from. Pure. */
+export function distinctSourceSites(sources: readonly { url: string }[]): number {
+  const hosts = new Set<string>();
+  for (const source of sources) {
+    try {
+      hosts.add(
+        new URL(source.url).hostname
+          .toLowerCase()
+          .replace(/^www\./, "")
+          .replace(/\.$/, ""),
+      );
+    } catch {
+      // An unparseable address is not a site.
+    }
+  }
+  return hosts.size;
+}
 
 /**
  * Researches one project: identifies the product, collects seller and price
@@ -156,6 +182,7 @@ export async function runProductStudioResearch(args: {
     // the sites ticked for comparisons, and the open web as well only when
     // they gave fewer than MIN_LISTED_SOURCES checkable sources.
     const sites = await loadListedSites("comparisons");
+    const sent = sites.slice(0, MAX_ALLOWED_DOMAINS);
     const base = {
       title: project.title,
       shortDescription: project.shortDescription,
@@ -163,18 +190,66 @@ export async function runProductStudioResearch(args: {
       referenceNotes,
       listedSites: sites,
     };
+    // A listed attempt that is not used is logged at once, before the open
+    // web is searched, so a later failure cannot lose its record.
+    const logUnusedListed = async (made: UnverifiableCall, structured: unknown, note: string) => {
+      await prisma.aiOutput.create({
+        data: {
+          userId: args.actorUserId,
+          modelProvider: "openai",
+          modelName: made.modelName,
+          module: "product_studio_research",
+          prompt: made.prompt,
+          output: made.rawOutput,
+          structuredOutput: (structured ?? null) as Prisma.InputJsonValue,
+          sourceReferences: {
+            projectId: project.id,
+            searchScope: "listed",
+            usedForResearch: false,
+            listedSites: sent.map((site) => site.host),
+            verifiedWebSearchUrls: made.evidenceUrls,
+            observedAt: new Date().toISOString(),
+          },
+          tokenUsage: made.usage as Prisma.InputJsonValue,
+          status: "generated",
+          assumptions: [],
+          warnings: [note],
+          confidence: null,
+        },
+      });
+    };
     let listedAttempt: Awaited<ReturnType<typeof researchProduct>> | null = null;
     let listedNote: string | null = null;
-    if (sites.length > 0) {
+    if (sent.length > 0) {
       try {
-        listedAttempt = await researchProduct({ ...base, allowedDomains: allowedDomainsOf(sites) });
-        if (listedAttempt.result.sources.length < MIN_LISTED_SOURCES) {
-          listedNote = `The listed sites gave ${String(listedAttempt.result.sources.length)} checkable source${listedAttempt.result.sources.length === 1 ? "" : "s"}, so the open web was searched as well.`;
+        listedAttempt = await researchProduct({
+          ...base,
+          // The restricted prompt names only the sites the tool is given.
+          listedSites: sent,
+          allowedDomains: allowedDomainsOf(sent),
+        });
+        const siteCount = distinctSourceSites(listedAttempt.result.sources);
+        if (siteCount < MIN_LISTED_SOURCES) {
+          listedNote = `The listed sites gave checkable sources from ${String(siteCount)} site${siteCount === 1 ? "" : "s"}, so the open web was searched as well.`;
+          await logUnusedListed(
+            {
+              prompt: listedAttempt.prompt,
+              rawOutput: listedAttempt.rawOutput,
+              modelName: listedAttempt.modelName,
+              usage: listedAttempt.usage,
+              evidenceUrls: listedAttempt.verifiedSourceUrls,
+            },
+            listedAttempt.result,
+            listedNote,
+          );
         }
       } catch (error) {
         if (!isNothingFound(error)) throw error;
         listedNote =
           "The listed sites gave nothing checkable, so the open web was searched as well.";
+        if (error instanceof UnverifiableResearchError && error.call) {
+          await logUnusedListed(error.call, null, listedNote + " " + error.message);
+        }
       }
     }
     const usedListed = listedAttempt != null && listedNote == null;
@@ -300,34 +375,6 @@ export async function runProductStudioResearch(args: {
           confidence: research.identifiedProduct.confidence,
         },
       });
-      // The listed-sites attempt that was not used is logged too: it was a
-      // model call, and the record shows why the open web was searched.
-      if (listedAttempt && !usedListed) {
-        await tx.aiOutput.create({
-          data: {
-            userId: args.actorUserId,
-            modelProvider: "openai",
-            modelName: listedAttempt.modelName,
-            module: "product_studio_research",
-            prompt: listedAttempt.prompt,
-            output: listedAttempt.rawOutput,
-            structuredOutput: listedAttempt.result as Prisma.InputJsonValue,
-            sourceReferences: {
-              projectId: project.id,
-              searchScope: "listed",
-              usedForResearch: false,
-              listedSites: sites.map((site) => site.host),
-              verifiedWebSearchUrls: listedAttempt.verifiedSourceUrls,
-              observedAt: new Date().toISOString(),
-            },
-            tokenUsage: listedAttempt.usage,
-            status: "generated",
-            assumptions: [],
-            warnings: [listedNote ?? "Not used."],
-            confidence: listedAttempt.result.identifiedProduct.confidence,
-          },
-        });
-      }
     });
 
     await writeAudit({

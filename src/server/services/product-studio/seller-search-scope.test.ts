@@ -2,12 +2,14 @@
  * The seller-image search looks at the listed sites first and the open web
  * only when they give no usable image (owner decisions, 2026-12-31).
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const db = vi.hoisted(() => ({
   sites: [] as { id: string; name: string; siteType: string; baseUrl: string }[],
   calls: [] as (readonly string[] | undefined)[],
-  listedThrows: false,
+  listedThrows: false as boolean | "budget" | "rate_limited",
+  /** When true, image hosts resolve publicly and fetches return a real JPEG. */
+  network: false,
   aiOutputs: [] as { sourceReferences: { searchScope: string; usedForCandidates: boolean } }[],
   warnings: [] as string[],
 }));
@@ -40,6 +42,8 @@ vi.mock("@/server/db/client", () => {
         }),
       },
       pricingCompetitor: { findMany: async () => db.sites },
+      // Each search is logged as soon as it returns, outside the transaction.
+      aiOutput: tx.aiOutput,
       $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
     },
   };
@@ -50,7 +54,8 @@ vi.mock("@/server/services/feature-flags", () => ({ requireFeature: vi.fn() }));
 // No network: every image fetch fails, so no pass yields a usable image.
 vi.mock("node:dns/promises", () => ({
   lookup: async () => {
-    throw new Error("no network in tests");
+    if (!db.network) throw new Error("no network in tests");
+    return [{ address: "93.184.216.34", family: 4 }];
   },
 }));
 vi.mock("./openai", async (original) => {
@@ -59,6 +64,12 @@ vi.mock("./openai", async (original) => {
     ...real,
     searchSellerProductImages: vi.fn(async (args: { allowedDomains?: readonly string[] }) => {
       db.calls.push(args.allowedDomains);
+      if (args.allowedDomains?.length && db.listedThrows === "budget") {
+        throw new Error("AI daily budget reached");
+      }
+      if (args.allowedDomains?.length && db.listedThrows === "rate_limited") {
+        throw Object.assign(new Error("rate limited"), { status: 429 });
+      }
       if (args.allowedDomains?.length && db.listedThrows) {
         throw new real.UnverifiableResearchError("nothing on the listed sites");
       }
@@ -90,9 +101,25 @@ vi.mock("./openai", async (original) => {
   };
 });
 
+import sharp from "sharp";
+
 import { runCompetitorImageSearch } from "./competitor-images";
 
-beforeEach(() => {
+let jpeg: Buffer;
+const realFetch = globalThis.fetch;
+
+beforeEach(async () => {
+  jpeg ??= await sharp({
+    create: { width: 40, height: 40, channels: 3, background: "#ffffff" },
+  })
+    .jpeg()
+    .toBuffer();
+  globalThis.fetch = (async () =>
+    new Response(new Uint8Array(jpeg), {
+      status: 200,
+      headers: { "content-type": "image/jpeg" },
+    })) as typeof fetch;
+  db.network = false;
   db.sites = [];
   db.calls = [];
   db.listedThrows = false;
@@ -131,4 +158,49 @@ describe("the seller-image search", () => {
     expect(db.calls).toEqual([["zoll.com"], undefined]);
     expect(db.warnings.join(" ")).toMatch(/gave nothing that could be checked/);
   });
+});
+
+describe("the seller-image search: the edges", () => {
+  const zoll = { id: "z", name: "ZOLL", siteType: "manufacturer", baseUrl: "https://zoll.com" };
+
+  it("a usable image from a listed site is enough: one search", async () => {
+    db.network = true;
+    db.sites = [zoll];
+    await runCompetitorImageSearch({ searchId: "search1", actorUserId: "u" });
+    expect(db.calls).toEqual([["zoll.com"]]);
+    expect(
+      db.aiOutputs.map((o) => [
+        o.sourceReferences.searchScope,
+        o.sourceReferences.usedForCandidates,
+      ]),
+    ).toEqual([["listed", true]]);
+  });
+
+  it("after a restart, the set-aside image does not count: the open web is searched", async () => {
+    db.network = true;
+    db.sites = [zoll];
+    const hash = (await import("node:crypto")).createHash("sha256").update(jpeg).digest("hex");
+    await runCompetitorImageSearch({
+      searchId: "search1",
+      actorUserId: "u",
+      exclude: { hashes: new Set([hash]) },
+    });
+    expect(db.calls).toEqual([["zoll.com"], undefined]);
+  });
+
+  it("a spend limit or a rate limit is a failure, not a reason to search again", async () => {
+    db.sites = [zoll];
+    for (const failure of ["budget", "rate_limited"] as const) {
+      db.calls = [];
+      db.listedThrows = failure;
+      await expect(
+        runCompetitorImageSearch({ searchId: "search1", actorUserId: "u" }),
+      ).rejects.toThrow();
+      expect(db.calls, failure).toHaveLength(1);
+    }
+  });
+});
+
+afterAll(() => {
+  globalThis.fetch = realFetch;
 });

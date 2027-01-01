@@ -7,6 +7,7 @@
  * product comparisons; only enabled entries count. Manufacturers come first,
  * then distributors, competitor retailers and marketplaces. Reads only.
  */
+import { isOwnStoreHost } from "@/lib/own-stores";
 import { prisma } from "@/server/db/client";
 import { competitorHostKey } from "@/server/services/pricing/validation";
 
@@ -38,7 +39,8 @@ export function orderListedSites(
       (TYPE_ORDER[a.siteType] ?? 9) - (TYPE_ORDER[b.siteType] ?? 9) || a.name.localeCompare(b.name),
   )) {
     const host = competitorHostKey(row.baseUrl);
-    if (!host || seen.has(host)) continue;
+    // Our own stores are never a competitor (2026-12-31).
+    if (!host || seen.has(host) || isOwnStoreHost(host)) continue;
     seen.add(host);
     sites.push({ id: row.id, name: row.name, siteType: row.siteType, host });
   }

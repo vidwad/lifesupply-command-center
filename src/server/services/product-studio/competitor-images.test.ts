@@ -378,7 +378,7 @@ describe("seller-image search: shape of the service, page and worker", () => {
     const page = app("(dashboard)", "products", "studio", "[id]", "page.tsx");
     expect(page).toContain("{sourceAssets.length === 0 && !photosLocked ? (");
     expect(page).toContain("<SellerImagePanel");
-    expect(page).toContain("const sellerProvenance = await sellerProvenanceByAsset(project.id);");
+    expect(page).toContain("sellerProvenanceByAsset(project.id),");
     expect(page).toContain("not a photograph of this stock");
     const panel = app("(dashboard)", "products", "studio", "[id]", "seller-image-panel.tsx");
     expect(panel).toContain(

@@ -85,9 +85,24 @@ const RESEARCH = {
 };
 
 const db = vi.hoisted(() => ({
-  sites: [] as { id: string; name: string; siteType: string; baseUrl: string }[],
+  sites: [] as {
+    id: string;
+    name: string;
+    siteType: string;
+    baseUrl: string;
+    enabled?: boolean;
+    useForComparisons?: boolean;
+    useForPhotos?: boolean;
+  }[],
   calls: [] as { allowedDomains?: readonly string[]; listedSites?: readonly unknown[] }[],
-  listedResult: null as null | "few_sources" | "nothing" | "good",
+  listedResult: null as
+    | null
+    | "few_sources"
+    | "two_sites"
+    | "nothing"
+    | "good"
+    | "budget"
+    | "rate_limited",
   aiOutputs: [] as { sourceReferences: { searchScope?: string; usedForResearch?: boolean } }[],
   projectUpdate: null as null | { researchSummary?: { searchScope?: string }; warnings?: string[] },
 }));
@@ -121,12 +136,22 @@ vi.mock("@/server/db/client", () => {
         }),
       },
       productStudioImageCandidate: { findMany: async () => [] },
+      // An unused listed attempt is logged at once, outside the transaction.
+      aiOutput: tx.aiOutput,
       pricingCompetitor: {
+        // Applies the list's switches, as the query asks.
         findMany: async ({
           where,
         }: {
-          where: { useForComparisons?: boolean; useForPhotos?: boolean };
-        }) => (where.useForComparisons || where.useForPhotos ? db.sites : []),
+          where: { enabled?: boolean; useForComparisons?: boolean; useForPhotos?: boolean };
+        }) =>
+          db.sites.filter(
+            (site) =>
+              (where.enabled == null || (site.enabled ?? true) === where.enabled) &&
+              (where.useForComparisons == null ||
+                (site.useForComparisons ?? true) === where.useForComparisons) &&
+              (where.useForPhotos == null || (site.useForPhotos ?? true) === where.useForPhotos),
+          ),
       },
       $transaction: async (fn: (t: typeof tx) => Promise<unknown>) => fn(tx),
     },
@@ -143,7 +168,8 @@ vi.mock("./openai", async (original) => {
       ...RESEARCH,
       sources: Array.from({ length: sources }, (_, i) => ({
         ...RESEARCH.sources[0]!,
-        url: RESEARCH.sources[0]!.url + "?n=" + String(i),
+        // A different website each: the threshold counts sites, not pages.
+        url: "https://site" + String(i) + ".test/product",
       })),
     },
     droppedSourceDomains: [],
@@ -160,6 +186,12 @@ vi.mock("./openai", async (original) => {
         db.calls.push({ allowedDomains: args.allowedDomains, listedSites: args.listedSites });
         if (args.allowedDomains?.length) {
           if (db.listedResult === "nothing") throw new real.UnverifiableResearchError("nothing");
+          // A spend limit (no status) and a rate limit must not fall back.
+          if (db.listedResult === "budget") throw new Error("AI daily budget reached");
+          if (db.listedResult === "rate_limited") {
+            throw Object.assign(new Error("rate limited"), { status: 429 });
+          }
+          if (db.listedResult === "two_sites") return result(2);
           return result(db.listedResult === "few_sources" ? 1 : 3);
         }
         return result(3);
@@ -294,8 +326,9 @@ describe("research", () => {
     expect(db.calls.map((c) => c.allowedDomains)).toEqual([["zoll.com"], undefined]);
     expect(db.projectUpdate?.researchSummary?.searchScope).toBe("open_web");
     expect(db.projectUpdate?.warnings?.join(" ")).toMatch(/open web was searched as well/);
-    expect(db.aiOutputs.map((o) => o.sourceReferences.searchScope)).toEqual(["open_web", "listed"]);
-    expect(db.aiOutputs[1]!.sourceReferences.usedForResearch).toBe(false);
+    // The unused listed attempt is logged first, before the open web is searched.
+    expect(db.aiOutputs.map((o) => o.sourceReferences.searchScope)).toEqual(["listed", "open_web"]);
+    expect(db.aiOutputs[0]!.sourceReferences.usedForResearch).toBe(false);
   });
 
   it("and when the listed sites give nothing checkable", async () => {
@@ -304,5 +337,67 @@ describe("research", () => {
     await runProductStudioResearch({ projectId: "p", actorUserId: "u" });
     expect(db.calls).toHaveLength(2);
     expect(db.projectUpdate?.warnings?.join(" ")).toMatch(/gave nothing checkable/);
+  });
+});
+
+describe("research: the edges", () => {
+  const zoll = { id: "z", name: "ZOLL", siteType: "manufacturer", baseUrl: "https://zoll.com" };
+
+  it("two different websites are enough", async () => {
+    db.sites = [zoll];
+    db.listedResult = "two_sites";
+    await runProductStudioResearch({ projectId: "p", actorUserId: "u" });
+    expect(db.calls).toHaveLength(1);
+    expect(db.projectUpdate?.researchSummary?.searchScope).toBe("listed");
+  });
+
+  it("a spend limit or a rate limit on the listed search is a failure, not a reason to search again", async () => {
+    db.sites = [zoll];
+    for (const failure of ["budget", "rate_limited"] as const) {
+      db.calls = [];
+      db.listedResult = failure;
+      await expect(
+        runProductStudioResearch({ projectId: "p", actorUserId: "u" }),
+      ).rejects.toThrow();
+      expect(db.calls, failure).toHaveLength(1);
+    }
+  });
+
+  it("our own stores are never on the list", () => {
+    expect(
+      orderListedSites([
+        {
+          id: "o",
+          name: "Us",
+          siteType: "competitor_retailer",
+          baseUrl: "https://www.lifesupply.ca",
+        },
+        { id: "z", name: "ZOLL", siteType: "manufacturer", baseUrl: "https://zoll.com" },
+      ]).map((site) => site.host),
+    ).toEqual(["zoll.com"]);
+  });
+});
+
+describe("which sites research uses", () => {
+  it("only enabled sites ticked for comparisons", async () => {
+    db.sites = [
+      {
+        id: "a",
+        name: "Off",
+        siteType: "manufacturer",
+        baseUrl: "https://off.test",
+        enabled: false,
+      },
+      {
+        id: "b",
+        name: "Photos only",
+        siteType: "manufacturer",
+        baseUrl: "https://photos.test",
+        useForComparisons: false,
+      },
+      { id: "c", name: "Compare", siteType: "distributor", baseUrl: "https://compare.test" },
+    ];
+    await runProductStudioResearch({ projectId: "p", actorUserId: "u" });
+    expect(db.calls[0]!.allowedDomains).toEqual(["compare.test"]);
   });
 });

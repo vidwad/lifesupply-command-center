@@ -336,22 +336,28 @@ to be abandoned for a new one. The source photographs card offers **Start again*
 
 The competitor list at Admin → Competitors (docs/28) is also Product Studio's list of sites to look
 at first (`listed-sites.ts`). Only enabled entries count; manufacturers come first, then
-distributors, competitor retailers and marketplaces.
+distributors, competitor retailers and marketplaces. Our own stores are never on the list: the form
+refuses them and the searches leave them out.
 
 - **Seller-image search.** When sites are ticked for photos, the search is first limited to them: the
   web-search tool is given their domains (`filters.allowed_domains`, up to 100) and the prompt names
-  them. If that gives no usable image (nothing checkable, nothing fetched, or the provider refusing
-  the request), the open web is searched, and the search says so: "These images are from sites
-  outside the list." Each search is logged as its own AI output, with its scope.
+  them. If that gives no usable image (nothing checkable, nothing fetched, only an image set aside when
+  the project was started again, or the provider refusing the request with a 400), the open web is
+  searched, and the search says so: "These images are from sites outside the list." A spend limit, a
+  rate limit or a server error is a failure, not a reason to search again. Each search is logged as
+  its own AI output as soon as it returns, with its scope, and the audit records the listed search's
+  outcome (`listedOutcome`).
 - **Research.** When sites are ticked for comparisons, research is first limited to them. It is used
-  when it gives at least two checkable sources (`MIN_LISTED_SOURCES`); otherwise the open web is
-  searched as well, the project's warnings say so, and both calls are logged. The research summary
+  when its checkable sources come from at least two different websites (`MIN_LISTED_SOURCES`);
+  otherwise the open web is searched as well, the project's warnings say so, and both calls are
+  logged (the unused one before the second search starts). The research summary
   records which was used (`searchScope`).
 - **Labels.** Research sources, market prices and seller photos carry "Listed site" or "Outside the
   list" when a list exists.
 - **An unattended run's photo.** A usable image from a listed site is taken before any other, even
   a manufacturer's image from a site not on the list.
-- **Cost.** A product none of the listed sites carries costs a second search. With no list, searches
+- **Cost.** A product none of the listed sites carries costs a second search. The worker retries a
+  failed research or image search once, and a retry repeats both searches. With no list, searches
   are as before: one open-web search.
 
 ## 3. What “most effective” means

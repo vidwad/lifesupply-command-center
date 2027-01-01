@@ -148,10 +148,12 @@ export default async function ProductStudioDetailPage({ params, searchParams }: 
   const sourceAssets = project.assets.filter((asset) => asset.kind === "source");
   // Which photographs came from a seller's listing (2026-10-28), so the card
   // can say so rather than present them as photographs of the stock.
-  const sellerProvenance = await sellerProvenanceByAsset(project.id);
   // Sources and market prices are labelled by whether their site is on the
-  // competitor list (2026-12-31).
-  const comparisonSites = await loadListedSites("comparisons");
+  // competitor list (2026-12-31); read alongside the provenance.
+  const [sellerProvenance, comparisonSites] = await Promise.all([
+    sellerProvenanceByAsset(project.id),
+    loadListedSites("comparisons"),
+  ]);
   const allGeneratedAssets = project.assets.filter((asset) => asset.kind === "generated");
   const generatedAssets = allGeneratedAssets.filter(
     (asset, index) =>
