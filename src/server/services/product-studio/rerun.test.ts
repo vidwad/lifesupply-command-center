@@ -10,12 +10,7 @@ import { searchesSinceRestart } from "./autopilot";
 import { chooseSellerImage, type ChoosableCandidate } from "./competitor-images";
 import { liveImageIdForSlot, type PublishableAsset } from "./publish-eligibility";
 import { publishLogLabel } from "./publish-log-label";
-import {
-  isFromUnattendedRun,
-  startAgainBlockedBecause,
-  startProjectAgain,
-  type StartAgainState,
-} from "./rerun";
+import { startAgainBlockedBecause, startProjectAgain, type StartAgainState } from "./rerun";
 import { planGenerationRevision } from "./revisions";
 
 type Asset = {
@@ -29,6 +24,8 @@ type Asset = {
   keepForListing: boolean;
   publishedAt: Date | null;
   bigCommerceImageId: number | null;
+  uploadApprovedAt?: Date | null;
+  uploadApprovedById?: string | null;
 };
 
 const db = vi.hoisted(() => ({
@@ -36,12 +33,16 @@ const db = vi.hoisted(() => ({
     status: "approved",
     autopilotRunId: null as string | null,
     mainImageAssetId: "g1" as string | null,
+    mainImageChosenById: "u0" as string | null,
+    mainImageChosenAt: new Date("2026-12-31T20:08:30Z") as Date | null,
     startedAgainAt: null as Date | null,
     descriptionUploadApprovedAt: new Date("2026-12-31T20:08:00Z") as Date | null,
     descriptionUploadApprovedById: "u0" as string | null,
     errorMessage: null as string | null,
   },
   runStatus: "succeeded",
+  /** The unattended runs that worked on the project: creator and span. */
+  runWindows: [] as { createdById: string; createdAt: Date; completedAt: Date | null }[],
   compositions: [] as { slot: number; status: string; updatedAt: Date }[],
   assets: [] as Asset[],
   searches: [] as { status: string }[],
@@ -104,7 +105,9 @@ vi.mock("@/server/db/client", () => {
       findMany: async ({ where }: { where: { userId: { in: string[] } } }) =>
         where.userId.in.filter((id) => id === "u0").map((userId) => ({ userId })),
     },
-    auditLog: { findFirst: async () => ({ actorUserId: "u0" }) },
+    productStudioRunItem: {
+      findMany: async () => db.runWindows.map((run) => ({ run })),
+    },
     $queryRaw: async () => {
       db.locks += 1;
       db.onLock?.();
@@ -187,12 +190,15 @@ beforeEach(() => {
     status: "approved",
     autopilotRunId: "run-1",
     mainImageAssetId: "g1",
+    mainImageChosenById: "u0",
+    mainImageChosenAt: new Date("2026-12-31T20:08:30Z"),
     startedAgainAt: null,
     descriptionUploadApprovedAt: new Date("2026-12-31T20:08:00Z"),
     descriptionUploadApprovedById: "u0",
     errorMessage: null,
   };
   db.runStatus = "succeeded";
+  db.runWindows = [];
   db.compositions = [1, 2, 3, 4].map((slot) => ({
     slot,
     status: slot === 1 ? "generated" : "planned",
@@ -403,51 +409,72 @@ describe("startProjectAgain", () => {
     expect(db.project.status).toBe("approved");
   });
 
-  it("an Admin cannot start again over a Super Admin's upload mark or main-image choice", async () => {
-    // A project no unattended run worked on.
-    db.project.autopilotRunId = null;
-    await expect(
-      startProjectAgain({
-        projectId: "p",
-        actorUserId: "admin",
-        actorPermissions: ["products.update", "products.approve_bigcommerce_update"],
-        files: [photo()],
-      }),
-    ).rejects.toThrow(/only a Super Admin can start it again/);
+  const asAdmin = () =>
+    startProjectAgain({
+      projectId: "p",
+      actorUserId: "admin",
+      actorPermissions: ["products.update", "products.approve_bigcommerce_update"],
+      files: [photo()],
+    });
+  const RUN = {
+    createdById: "u0",
+    createdAt: new Date("2026-12-31T20:04:00Z"),
+    completedAt: new Date("2026-12-31T20:10:00Z"),
+  };
+
+  it("an Admin cannot start again over a Super Admin's marks made by hand", async () => {
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin can start it again/);
     expect(db.assets.some((a) => a.kind === "superseded")).toBe(false);
     expect(db.project.status).toBe("approved");
-    // With no mark and no main image of a Super Admin's, an Admin may.
+  });
+
+  it("each kind of hand mark is protected on its own", async () => {
+    // Only the description's mark.
+    db.project.mainImageAssetId = null;
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin/);
+    // Only the main-image choice.
+    db.project.mainImageAssetId = "g1";
+    db.project.descriptionUploadApprovedAt = null;
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin/);
+    // Only an upload mark on an unpublished draft.
+    db.project.mainImageAssetId = null;
+    db.assets.push({
+      id: "g2",
+      kind: "generated",
+      compositionSlot: 2,
+      revision: 1,
+      status: "approved",
+      contentHash: "h-g2",
+      origin: null,
+      keepForListing: false,
+      publishedAt: null,
+      bigCommerceImageId: null,
+      uploadApprovedAt: new Date("2026-12-31T21:00:00Z"),
+      uploadApprovedById: "u0",
+    });
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin/);
+    expect(db.project.status).toBe("approved");
+  });
+
+  it("an Admin may start again when the marks were an unattended run's, whoever started it", async () => {
+    db.runWindows = [RUN];
+    await asAdmin();
+    expect(db.project.status).toBe("draft");
+    expect(db.project.mainImageChosenById).toBeNull();
+    expect(db.project.mainImageChosenAt).toBeNull();
+  });
+
+  it("a Super Admin's choice made by hand after the run stays protected", async () => {
+    db.runWindows = [RUN];
+    db.project.mainImageChosenAt = new Date("2026-12-31T21:30:00Z");
+    await expect(asAdmin()).rejects.toThrow(/only a Super Admin/);
+  });
+
+  it("an Admin may start again a project no Super Admin marked", async () => {
     db.project.descriptionUploadApprovedAt = null;
     db.project.mainImageAssetId = null;
-    await startProjectAgain({
-      projectId: "p",
-      actorUserId: "admin",
-      actorPermissions: ["products.update", "products.approve_bigcommerce_update"],
-      files: [photo()],
-    });
+    await asAdmin();
     expect(db.project.status).toBe("draft");
-  });
-
-  it("an Admin may start again a project an unattended run worked on, whoever started the run", async () => {
-    // The fixture's project belongs to run-1, and the run marked its content
-    // as its Super Admin creator ("u0").
-    await startProjectAgain({
-      projectId: "p",
-      actorUserId: "admin",
-      actorPermissions: ["products.update", "products.approve_bigcommerce_update"],
-      files: [photo()],
-    });
-    expect(db.project.status).toBe("draft");
-  });
-
-  it("knows a project from a run by its run link, or by drafts a run reviewed", () => {
-    expect(isFromUnattendedRun({ autopilotRunId: "run-1", assets: [] })).toBe(true);
-    expect(
-      isFromUnattendedRun({ autopilotRunId: null, assets: [{ autoReviewedAt: new Date() }] }),
-    ).toBe(true);
-    expect(isFromUnattendedRun({ autopilotRunId: null, assets: [{ autoReviewedAt: null }] })).toBe(
-      false,
-    );
   });
 
   it("refuses more than four photographs", async () => {

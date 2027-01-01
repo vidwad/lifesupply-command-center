@@ -83,7 +83,11 @@ export async function queueResearchAction(
   const user = await requireStudioUser();
   const projectId = String(formData.get("projectId") ?? "");
   try {
-    await queueProductStudioResearch({ projectId, actorUserId: user.id });
+    await queueProductStudioResearch({
+      projectId,
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+    });
   } catch (error) {
     return actionError(error);
   }
@@ -107,6 +111,7 @@ export async function queueGenerationAction(
       await reviewProductStudioAsset({
         assetId: rejectAssetId,
         actorUserId: user.id,
+        actorPermissions: user.permissions,
         decision: "rejected",
       });
     }
@@ -117,6 +122,7 @@ export async function queueGenerationAction(
       operatorInstructions: typeof operatorInstructions === "string" ? operatorInstructions : null,
       autoContinue: formData.get("autoContinue") === "1",
       revise: formData.get("revise") === "1",
+      actorPermissions: user.permissions,
     });
   } catch (error) {
     return actionError(error);
@@ -137,7 +143,12 @@ export async function reviewAssetAction(
     if (rawDecision !== "approved" && rawDecision !== "rejected") {
       throw new ProductStudioInputError("Choose approve or reject.");
     }
-    await reviewProductStudioAsset({ assetId, actorUserId: user.id, decision: rawDecision });
+    await reviewProductStudioAsset({
+      assetId,
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      decision: rawDecision,
+    });
   } catch (error) {
     return actionError(error);
   }

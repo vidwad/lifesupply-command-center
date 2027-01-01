@@ -107,7 +107,12 @@ import {
 import { listTwinBacklog } from "./twin-backlog";
 import { linkTwinListing } from "./twin-links";
 import { planTwinPublish } from "./twin-publish-plan";
-import { mainImageChosenBy, mayChangeWorkOf, SUPER_ADMIN_WORK_MESSAGE } from "./super-admin-work";
+import {
+  mainImageMark,
+  mayChangeProjectWork,
+  mayChangeWorkOf,
+  SUPER_ADMIN_WORK_MESSAGE,
+} from "./super-admin-work";
 import { isWorkflowBusy } from "./workflow-progress";
 import { looseSkuKey } from "@/lib/sku-match";
 
@@ -124,6 +129,7 @@ const ASSET_SELECT = {
   bytes: true,
   contentHash: true,
   uploadApprovedAt: true,
+  uploadApprovedById: true,
   publishedAt: true,
   bigCommerceImageId: true,
 } as const;
@@ -218,10 +224,13 @@ export async function setAssetUploadMark(args: {
     select: { ...ASSET_SELECT, projectId: true, uploadApprovedById: true },
   });
   if (!asset) throw new ProductStudioInputError("Draft not found.");
-  // A Super Admin's mark is changed only by a Super Admin (owner, 2026-12-31).
+  // A Super Admin's mark set by hand is changed only by a Super Admin
+  // (owner, 2026-12-31); a run's mark is the run's work.
   if (
     asset.uploadApprovedAt &&
-    !(await mayChangeWorkOf(args.actorPermissions, [asset.uploadApprovedById]))
+    !(await mayChangeProjectWork(args.actorPermissions, asset.projectId, [
+      { userId: asset.uploadApprovedById, at: asset.uploadApprovedAt },
+    ]))
   ) {
     throw new ProductStudioInputError(SUPER_ADMIN_WORK_MESSAGE);
   }
@@ -237,12 +246,21 @@ export async function setAssetUploadMark(args: {
       "This draft has already been published; its mark is part of the record.",
     );
   }
-  await prisma.productStudioAsset.update({
-    where: { id: asset.id },
+  // Only if the mark is still as read: a Super Admin's mark set in between
+  // is not overwritten.
+  const changed = await prisma.productStudioAsset.updateMany({
+    where: {
+      id: asset.id,
+      uploadApprovedAt: asset.uploadApprovedAt,
+      uploadApprovedById: asset.uploadApprovedById,
+    },
     data: args.marked
       ? { uploadApprovedAt: new Date(), uploadApprovedById: args.actorUserId }
       : { uploadApprovedAt: null, uploadApprovedById: null },
   });
+  if (changed.count === 0) {
+    throw new ProductStudioInputError("The mark changed meanwhile. Reload the page and try again.");
+  }
   await writeAudit({
     actorUserId: args.actorUserId,
     action: args.marked ? "product_studio.upload_mark_set" : "product_studio.upload_mark_cleared",
@@ -276,15 +294,18 @@ export async function setMainImage(args: {
   }
   const project = await prisma.productStudioProject.findUnique({
     where: { id: args.projectId },
-    select: { id: true, mainImageAssetId: true, assets: { select: ASSET_SELECT } },
+    select: {
+      id: true,
+      mainImageAssetId: true,
+      mainImageChosenById: true,
+      mainImageChosenAt: true,
+      assets: { select: ASSET_SELECT },
+    },
   });
   if (!project) throw new ProductStudioInputError("Project not found.");
-  // A Super Admin's choice is changed only by a Super Admin (owner, 2026-12-31).
-  if (
-    !(await mayChangeWorkOf(args.actorPermissions, async () => [
-      await mainImageChosenBy(project.id),
-    ]))
-  ) {
+  // A Super Admin's choice made by hand is changed only by a Super Admin
+  // (owner, 2026-12-31); a run's choice is the run's work.
+  if (!(await mayChangeProjectWork(args.actorPermissions, project.id, mainImageMark(project)))) {
     throw new ProductStudioInputError(SUPER_ADMIN_WORK_MESSAGE);
   }
   if (args.assetId) {
@@ -303,7 +324,11 @@ export async function setMainImage(args: {
   }
   await prisma.productStudioProject.update({
     where: { id: project.id },
-    data: { mainImageAssetId: args.assetId },
+    data: {
+      mainImageAssetId: args.assetId,
+      mainImageChosenById: args.assetId ? args.actorUserId : null,
+      mainImageChosenAt: args.assetId ? new Date() : null,
+    },
   });
   await writeAudit({
     actorUserId: args.actorUserId,
@@ -344,7 +369,9 @@ export async function setDescriptionUploadMark(args: {
   if (!project) throw new ProductStudioInputError("Project not found.");
   if (
     project.descriptionUploadApprovedAt &&
-    !(await mayChangeWorkOf(args.actorPermissions, [project.descriptionUploadApprovedById]))
+    !(await mayChangeProjectWork(args.actorPermissions, project.id, [
+      { userId: project.descriptionUploadApprovedById, at: project.descriptionUploadApprovedAt },
+    ]))
   ) {
     throw new ProductStudioInputError(SUPER_ADMIN_WORK_MESSAGE);
   }
@@ -371,12 +398,20 @@ export async function setDescriptionUploadMark(args: {
         "and published to replace it.",
     );
   }
-  await prisma.productStudioProject.update({
-    where: { id: project.id },
+  // Only if the mark is still as read (a Super Admin's set in between stays).
+  const changed = await prisma.productStudioProject.updateMany({
+    where: {
+      id: project.id,
+      descriptionUploadApprovedAt: project.descriptionUploadApprovedAt,
+      descriptionUploadApprovedById: project.descriptionUploadApprovedById,
+    },
     data: args.marked
       ? { descriptionUploadApprovedAt: new Date(), descriptionUploadApprovedById: args.actorUserId }
       : { descriptionUploadApprovedAt: null, descriptionUploadApprovedById: null },
   });
+  if (changed.count === 0) {
+    throw new ProductStudioInputError("The mark changed meanwhile. Reload the page and try again.");
+  }
   await writeAudit({
     actorUserId: args.actorUserId,
     action: args.marked ? "product_studio.upload_mark_set" : "product_studio.upload_mark_cleared",
@@ -1073,15 +1108,32 @@ export async function restoreProductStudioListing(args: {
   }
   // Undoing a Super Admin's publish is a Super Admin's call (owner, 2026-12-31).
   if (targetProductId) {
+    // Who published to this listing; an earlier restore is not a publish.
     const writers = async () =>
       (
         await prisma.productStudioPublishLog.findMany({
           where: { projectId: row.id, productId: targetProductId, status: "succeeded" },
-          distinct: ["writtenById"],
-          select: { writtenById: true },
+          select: { writtenById: true, requestPayload: true },
         })
-      ).map((w) => w.writtenById);
-    if (!(await mayChangeWorkOf(args.actorPermissions, writers))) {
+      )
+        .filter((log) => !isRestorePayload(log.requestPayload))
+        .map((log) => log.writtenById);
+    // A restore of the main listing also clears the pending upload marks and
+    // the description's mark; a Super Admin's set by hand stay theirs.
+    const pendingMarks = restoringMain
+      ? [
+          ...row.assets
+            .filter((asset) => asset.uploadApprovedAt && !asset.publishedAt)
+            .map((asset) => ({ userId: asset.uploadApprovedById, at: asset.uploadApprovedAt })),
+          ...(row.descriptionUploadApprovedAt
+            ? [{ userId: row.descriptionUploadApprovedById, at: row.descriptionUploadApprovedAt }]
+            : []),
+        ]
+      : [];
+    if (
+      !(await mayChangeWorkOf(args.actorPermissions, writers)) ||
+      !(await mayChangeProjectWork(args.actorPermissions, row.id, pendingMarks))
+    ) {
       throw new ProductStudioInputError(
         "A Super Admin published to this listing, so only a Super Admin can restore it.",
       );

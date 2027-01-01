@@ -527,6 +527,11 @@ model ProductStudioProject {
   /// Null keeps the store's current main image, or, when the store has
   /// none, lets the first published draft take it.
   mainImageAssetId              String?
+  /// Who chose the main image and when (2026-12-31), so a Super Admin's
+  /// choice can be protected and a run's told apart from a person's. Cleared
+  /// with the choice.
+  mainImageChosenById           String?
+  mainImageChosenAt             DateTime?
   /// Projects created together from the products list (2026-10-26) share a
   /// batch id, so the project page can step through them in order.
   batchId           String?

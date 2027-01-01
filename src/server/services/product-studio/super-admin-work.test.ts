@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const db = vi.hoisted(() => ({
   superAdmins: new Set<string>(["vid"]),
   lookups: 0,
-  mainImageActor: null as string | null,
+  runs: [] as { createdById: string | null; createdAt: Date; completedAt: Date | null }[],
 }));
 
 vi.mock("@/server/db/client", () => ({
@@ -31,19 +31,18 @@ vi.mock("@/server/db/client", () => ({
           : [];
       },
     },
-    auditLog: {
-      findFirst: async ({ where }: { where: { entityType: string; action: { in: string[] } } }) =>
-        where.entityType === "ProductStudioProject" &&
-        where.action.in.includes("product_studio.main_image_set")
-          ? { actorUserId: db.mainImageActor }
-          : null,
+    productStudioRunItem: {
+      findMany: async ({ where }: { where: { projectId: string } }) =>
+        where.projectId === "p" ? db.runs.map((run) => ({ run })) : [],
     },
   },
 }));
 
 import {
+  isRunWork,
   isSuperAdmin,
-  mainImageChosenBy,
+  mainImageMark,
+  mayChangeProjectWork,
   mayChangeWorkOf,
   superAdminsAmong,
 } from "./super-admin-work";
@@ -54,7 +53,7 @@ const ADMIN = ["products.update", "products.approve_bigcommerce_update"];
 beforeEach(() => {
   db.superAdmins = new Set(["vid"]);
   db.lookups = 0;
-  db.mainImageActor = null;
+  db.runs = [];
 });
 
 describe("who may change whose work", () => {
@@ -89,10 +88,61 @@ describe("who may change whose work", () => {
     expect((await superAdminsAmong([null])).size).toBe(0);
     expect(db.lookups).toBe(1);
   });
+});
 
-  it("the main-image chooser comes from the project's audit trail", async () => {
-    db.mainImageActor = "vid";
-    expect(await mainImageChosenBy("p")).toBe("vid");
+describe("a run's work and a person's", () => {
+  const FROM = new Date("2026-12-31T20:04:00Z");
+  const TO = new Date("2026-12-31T20:10:00Z");
+  const window = { createdById: "vid", from: FROM, to: TO };
+
+  it("a mark is the run's when its creator set it while the run worked on the project", () => {
+    expect(isRunWork({ userId: "vid", at: new Date("2026-12-31T20:08:00Z") }, [window])).toBe(true);
+    expect(isRunWork({ userId: "vid", at: new Date("2026-12-31T21:00:00Z") }, [window])).toBe(
+      false,
+    );
+    expect(isRunWork({ userId: "vid", at: new Date("2026-12-31T20:00:00Z") }, [window])).toBe(
+      false,
+    );
+    expect(isRunWork({ userId: "deep", at: new Date("2026-12-31T20:08:00Z") }, [window])).toBe(
+      false,
+    );
+    expect(isRunWork({ userId: null, at: FROM }, [window])).toBe(false);
+    // A run still going counts until now.
+    expect(
+      isRunWork(
+        { userId: "vid", at: new Date("2027-01-01T00:00:00Z") },
+        [{ ...window, to: null }],
+        new Date("2027-01-02T00:00:00Z"),
+      ),
+    ).toBe(true);
+  });
+
+  it("an Admin may clear a run's mark, not a Super Admin's made by hand", async () => {
+    db.runs = [{ createdById: "vid", createdAt: FROM, completedAt: TO }];
+    expect(
+      await mayChangeProjectWork(ADMIN, "p", [
+        { userId: "vid", at: new Date("2026-12-31T20:08:00Z") },
+      ]),
+    ).toBe(true);
+    expect(
+      await mayChangeProjectWork(ADMIN, "p", [
+        { userId: "vid", at: new Date("2026-12-31T21:30:00Z") },
+      ]),
+    ).toBe(false);
+    expect(await mayChangeProjectWork(ADMIN, "p", [])).toBe(true);
+    expect(
+      await mayChangeProjectWork(SUPER, "p", async () => [{ userId: "vid", at: new Date() }]),
+    ).toBe(true);
+  });
+
+  it("the main-image choice is a mark only while an image is chosen", () => {
+    const at = new Date();
+    expect(
+      mainImageMark({ mainImageAssetId: "a", mainImageChosenById: "vid", mainImageChosenAt: at }),
+    ).toEqual([{ userId: "vid", at }]);
+    expect(
+      mainImageMark({ mainImageAssetId: null, mainImageChosenById: "vid", mainImageChosenAt: at }),
+    ).toEqual([]);
   });
 });
 
@@ -105,22 +155,63 @@ describe("every action that changes or removes Studio work asks first", () => {
     return code.slice(at, next === -1 ? undefined : next);
   };
 
+  // Each service, and what it must ask about: not merely that it asks.
   it.each([
-    ["autopilot.ts", "export async function cancelProductStudioRun("],
-    ["autopilot.ts", "export async function deleteProductStudioRun("],
-    ["publish.ts", "export async function setAssetUploadMark("],
-    ["publish.ts", "export async function setDescriptionUploadMark("],
-    ["publish.ts", "export async function setMainImage("],
-    ["publish.ts", "export async function restoreProductStudioListing("],
-    ["index.ts", "export async function deleteProductStudioProject("],
-    ["description.ts", "export async function updateProductStudioLongDescription("],
-    ["description.ts", "export async function reformatProductStudioDescription("],
-    ["twin-links.ts", "export async function unlinkTwinListing("],
-    ["rerun.ts", "export async function startProjectAgain("],
-  ])("%s %s", (file, start) => {
+    ["autopilot.ts", "export async function cancelProductStudioRun(", "[run.createdById]"],
+    ["autopilot.ts", "export async function deleteProductStudioRun(", "[run.createdById]"],
+    [
+      "publish.ts",
+      "export async function setAssetUploadMark(",
+      "{ userId: asset.uploadApprovedById, at: asset.uploadApprovedAt }",
+    ],
+    [
+      "publish.ts",
+      "export async function setDescriptionUploadMark(",
+      "userId: project.descriptionUploadApprovedById",
+    ],
+    ["publish.ts", "export async function setMainImage(", "mainImageMark(project)"],
+    [
+      "publish.ts",
+      "export async function restoreProductStudioListing(",
+      ".filter((log) => !isRestorePayload(log.requestPayload))",
+    ],
+    ["index.ts", "export async function deleteProductStudioProject(", "[project.createdById]"],
+    [
+      "index.ts",
+      "export async function reviewProductStudioAsset(",
+      "draftChoiceMarks(asset, asset.project)",
+    ],
+    [
+      "index.ts",
+      "export async function queueProductStudioGeneration(",
+      "draftChoiceMarks(latest, latest.project)",
+    ],
+    [
+      "index.ts",
+      "export async function queueProductStudioResearch(",
+      "userId: project.descriptionUploadApprovedById",
+    ],
+    [
+      "description.ts",
+      "export async function updateProductStudioLongDescription(",
+      "userId: project.descriptionUploadApprovedById",
+    ],
+    [
+      "description.ts",
+      "export async function reformatProductStudioDescription(",
+      "userId: project.descriptionUploadApprovedById",
+    ],
+    [
+      "twin-links.ts",
+      "export async function unlinkTwinListing(",
+      "[link.linkedById, link.approvedById]",
+    ],
+    ["rerun.ts", "export async function startProjectAgain(", "...mainImageMark(before),"],
+  ])("%s %s", (file, start, asksAbout) => {
     const body = section(read(file), start);
-    expect(body).toContain("actorPermissions: readonly string[];");
-    expect(body).toMatch(/await mayChangeWorkOf\(args\.actorPermissions,/);
+    expect(body).toMatch(/actorPermissions\??: readonly string\[\];/);
+    expect(body).toMatch(/await mayChange(WorkOf|ProjectWork)\(\s*args\.actorPermissions/);
+    expect(body).toContain(asksAbout);
   });
 
   it("the bulk deletion passes the actor's permissions to each deletion", () => {
