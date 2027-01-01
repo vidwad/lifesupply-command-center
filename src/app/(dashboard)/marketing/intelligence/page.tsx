@@ -172,7 +172,8 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
         )
       : Promise.resolve(null),
   ]);
-  const ordersSyncedAt = health.find((h) => h.key === "orders")?.lastSuccess ?? null;
+  // Sales are complete only up to when the last order sync started.
+  const ordersSyncedAt = health.find((h) => h.key === "orders")?.heldThrough ?? null;
   const sales: StoreSales = !ordersSyncedAt
     ? { kind: "not_synced" }
     : !salesRead || !salesRead.ok

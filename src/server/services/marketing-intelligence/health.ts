@@ -18,6 +18,11 @@ export type HealthRow = {
   state: HealthState;
   detail: string;
   lastSuccess: Date | null;
+  /**
+   * Orders only: when the last successful order sync started. Orders placed
+   * after it may not be held, so sales are complete only up to this time.
+   */
+  heldThrough?: Date | null;
   from: string | null;
   to: string | null;
 };
@@ -69,6 +74,7 @@ export async function storeDataHealth(
       ? "Sales, orders and units for the store, under the shared sale rule"
       : "No successful order sync for this store",
     lastSuccess: orderAt,
+    heldThrough: lastOrderSync?.startedAt ?? null,
     from: null,
     to: null,
   });

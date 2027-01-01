@@ -152,7 +152,7 @@ export type StoreSales =
       amount: number;
       orderCount: number;
       lineItemCoverage: number;
-      /** When the store's last successful order sync ran. */
+      /** When the store's last successful order sync started: orders after it may not be held. */
       syncedAt: Date;
       /** The period's exclusive end (midnight UTC after its last day). */
       periodEnd: Date;
