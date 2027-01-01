@@ -2,6 +2,12 @@
  * Tiny zero-dep CSV serializer. RFC-4180-ish: quote any field containing
  * a comma, quote, CR, or LF; escape inner quotes by doubling them. Decimal
  * values from Prisma serialize via toString() — callers should map them.
+ *
+ * Formula injection (docs/49 §3, MI-04): a text cell that a spreadsheet
+ * would read as a formula (starting with =, +, -, @, a tab or a carriage
+ * return) is written with a leading apostrophe, so a product name or a note
+ * an outsider wrote cannot run when someone opens the export. Numbers, and
+ * text that is exactly a number (such as "-12.50"), are left as they are.
  */
 export type CsvCell = string | number | boolean | Date | null | undefined;
 
@@ -12,9 +18,18 @@ function formatCell(value: CsvCell): string {
   return String(value);
 }
 
+const FORMULA_START = /^[=+\-@\t\r]/;
+const PLAIN_NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
+
+/** Neutralises a text cell a spreadsheet would evaluate as a formula. */
+export function neutraliseFormula(s: string): string {
+  return FORMULA_START.test(s) && !PLAIN_NUMBER.test(s) ? `'${s}` : s;
+}
+
 function escapeCell(value: CsvCell): string {
-  const s = formatCell(value);
-  if (s === "") return "";
+  const formatted = formatCell(value);
+  if (formatted === "") return "";
+  const s = typeof value === "string" ? neutraliseFormula(formatted) : formatted;
   if (/[",\r\n]/.test(s)) {
     return `"${s.replace(/"/g, '""')}"`;
   }
