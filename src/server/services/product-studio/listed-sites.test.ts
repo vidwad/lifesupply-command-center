@@ -99,7 +99,9 @@ const db = vi.hoisted(() => ({
     | null
     | "few_sources"
     | "two_sites"
+    | "one_site_three_pages"
     | "nothing"
+    | "nothing_with_call"
     | "good"
     | "budget"
     | "rate_limited",
@@ -118,7 +120,13 @@ vi.mock("@/server/db/client", () => {
       },
     },
     aiOutput: {
-      create: async ({ data }: { data: (typeof db.aiOutputs)[number] }) => {
+      // As Prisma does: a JSON column refuses a plain null.
+      create: async ({
+        data,
+      }: {
+        data: (typeof db.aiOutputs)[number] & { structuredOutput?: unknown };
+      }) => {
+        if (data.structuredOutput === null) throw new Error("structuredOutput must not be null");
         db.aiOutputs.push(data);
       },
     },
@@ -192,6 +200,23 @@ vi.mock("./openai", async (original) => {
             throw Object.assign(new Error("rate limited"), { status: 429 });
           }
           if (db.listedResult === "two_sites") return result(2);
+          if (db.listedResult === "nothing_with_call") {
+            throw new real.UnverifiableResearchError("no checkable sources", {
+              prompt: "listed prompt",
+              rawOutput: "{}",
+              modelName: "m",
+              usage: { inputTokens: 1, outputTokens: 1 },
+              evidenceUrls: [],
+            });
+          }
+          if (db.listedResult === "one_site_three_pages") {
+            const three = result(3);
+            three.result.sources = three.result.sources.map((source, i) => ({
+              ...source,
+              url: "https://zoll.com/page" + String(i),
+            }));
+            return three;
+          }
           return result(db.listedResult === "few_sources" ? 1 : 3);
         }
         return result(3);
@@ -399,5 +424,29 @@ describe("which sites research uses", () => {
     ];
     await runProductStudioResearch({ projectId: "p", actorUserId: "u" });
     expect(db.calls[0]!.allowedDomains).toEqual(["compare.test"]);
+  });
+});
+
+describe("research: a listed search that is refused but was made", () => {
+  const zoll = { id: "z", name: "ZOLL", siteType: "manufacturer", baseUrl: "https://zoll.com" };
+
+  it("is logged (with an empty structured output) and the open web is still searched", async () => {
+    db.sites = [zoll];
+    db.listedResult = "nothing_with_call";
+    await runProductStudioResearch({ projectId: "p", actorUserId: "u" });
+    expect(db.calls).toHaveLength(2);
+    expect(db.aiOutputs[0]!.sourceReferences).toMatchObject({
+      searchScope: "listed",
+      usedForResearch: false,
+    });
+    expect(db.projectUpdate?.researchSummary?.searchScope).toBe("open_web");
+  });
+
+  it("three pages from one site are one site: the open web is searched as well", async () => {
+    db.sites = [zoll];
+    db.listedResult = "one_site_three_pages";
+    await runProductStudioResearch({ projectId: "p", actorUserId: "u" });
+    expect(db.calls).toHaveLength(2);
+    expect(db.projectUpdate?.warnings?.join(" ")).toMatch(/from 1 site/);
   });
 });

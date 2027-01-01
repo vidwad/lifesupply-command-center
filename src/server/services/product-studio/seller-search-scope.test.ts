@@ -23,7 +23,13 @@ vi.mock("@/server/db/client", () => {
       },
     },
     aiOutput: {
-      create: async ({ data }: { data: (typeof db.aiOutputs)[number] }) => {
+      // As Prisma does: a JSON column refuses a plain null.
+      create: async ({
+        data,
+      }: {
+        data: (typeof db.aiOutputs)[number] & { structuredOutput?: unknown };
+      }) => {
+        if (data.structuredOutput === null) throw new Error("structuredOutput must not be null");
         db.aiOutputs.push(data);
       },
     },
@@ -71,7 +77,14 @@ vi.mock("./openai", async (original) => {
         throw Object.assign(new Error("rate limited"), { status: 429 });
       }
       if (args.allowedDomains?.length && db.listedThrows) {
-        throw new real.UnverifiableResearchError("nothing on the listed sites");
+        // The call was made and billed: it carries its record.
+        throw new real.UnverifiableResearchError("nothing on the listed sites", {
+          prompt: "listed prompt",
+          rawOutput: "{}",
+          modelName: "m",
+          usage: { inputTokens: 1, outputTokens: 1 },
+          evidenceUrls: [],
+        });
       }
       const host = args.allowedDomains?.length ? "zoll.com" : "cmecorp.com";
       return {
@@ -156,6 +169,15 @@ describe("the seller-image search", () => {
     db.listedThrows = true;
     await runCompetitorImageSearch({ searchId: "search1", actorUserId: "u" });
     expect(db.calls).toEqual([["zoll.com"], undefined]);
+    expect(
+      db.aiOutputs.map((o) => [
+        o.sourceReferences.searchScope,
+        o.sourceReferences.usedForCandidates,
+      ]),
+    ).toEqual([
+      ["listed", false],
+      ["open_web", true],
+    ]);
     expect(db.warnings.join(" ")).toMatch(/gave nothing that could be checked/);
   });
 });

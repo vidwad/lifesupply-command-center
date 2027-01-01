@@ -97,6 +97,12 @@ describe("competitor validation", () => {
     notes: null,
   };
 
+  it("refuses our own stores (2026-12-31)", () => {
+    for (const own of ["https://lifesupply.ca", "https://www.wellmartmedical.com/shop"]) {
+      expect(() => validateCompetitorInput({ ...valid, baseUrl: own })).toThrow(/our own stores/);
+    }
+  });
+
   it("knows the kinds of site, and never uses a manufacturer for price checks (2026-12-31)", () => {
     expect(() => validateCompetitorInput({ ...valid, siteType: "blog" })).toThrow(/kind of site/);
     expect(() => validateCompetitorInput({ ...valid, siteType: "manufacturer" })).toThrow(

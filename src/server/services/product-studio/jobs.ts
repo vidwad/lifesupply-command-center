@@ -16,11 +16,12 @@
  */
 import { createHash } from "node:crypto";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
+import { logger } from "@/server/logger";
 import { requireFeature } from "@/server/services/feature-flags";
 
 import { buildDepictionRules, parseDepictableSpec, parseProductMode } from "./depiction";
@@ -193,30 +194,44 @@ export async function runProductStudioResearch(args: {
     // A listed attempt that is not used is logged at once, before the open
     // web is searched, so a later failure cannot lose its record.
     const logUnusedListed = async (made: UnverifiableCall, structured: unknown, note: string) => {
-      await prisma.aiOutput.create({
-        data: {
-          userId: args.actorUserId,
-          modelProvider: "openai",
-          modelName: made.modelName,
-          module: "product_studio_research",
-          prompt: made.prompt,
-          output: made.rawOutput,
-          structuredOutput: (structured ?? null) as Prisma.InputJsonValue,
-          sourceReferences: {
-            projectId: project.id,
-            searchScope: "listed",
-            usedForResearch: false,
-            listedSites: sent.map((site) => site.host),
-            verifiedWebSearchUrls: made.evidenceUrls,
-            observedAt: new Date().toISOString(),
+      // Best effort: a failed log must never stop the search going on to the
+      // open web (the call is still in the usage ledger).
+      try {
+        await prisma.aiOutput.create({
+          data: {
+            userId: args.actorUserId,
+            modelProvider: "openai",
+            modelName: made.modelName,
+            module: "product_studio_research",
+            prompt: made.prompt,
+            output: made.rawOutput,
+            // A JSON column takes Prisma.JsonNull, never a plain null.
+            structuredOutput:
+              structured == null ? Prisma.JsonNull : (structured as Prisma.InputJsonValue),
+            sourceReferences: {
+              projectId: project.id,
+              searchScope: "listed",
+              usedForResearch: false,
+              listedSites: sent.map((site) => site.host),
+              verifiedWebSearchUrls: made.evidenceUrls,
+              observedAt: new Date().toISOString(),
+            },
+            tokenUsage: made.usage as Prisma.InputJsonValue,
+            status: "generated",
+            assumptions: [],
+            warnings: [note],
+            confidence: null,
           },
-          tokenUsage: made.usage as Prisma.InputJsonValue,
-          status: "generated",
-          assumptions: [],
-          warnings: [note],
-          confidence: null,
-        },
-      });
+        });
+      } catch (error) {
+        logger.error(
+          {
+            projectId: project.id,
+            message: error instanceof Error ? error.message : String(error),
+          },
+          "product studio: could not log a listed-sites search",
+        );
+      }
     };
     let listedAttempt: Awaited<ReturnType<typeof researchProduct>> | null = null;
     let listedNote: string | null = null;

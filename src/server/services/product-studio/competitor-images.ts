@@ -30,13 +30,14 @@ import { createHash } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import sharp from "sharp";
 
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { isOwnStoreHost } from "@/lib/own-stores";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
+import { logger } from "@/server/logger";
 import { inngest } from "@/server/inngest/client";
 import { requireFeature } from "@/server/services/feature-flags";
 
@@ -713,34 +714,50 @@ export async function runCompetitorImageSearch(args: {
         used: boolean;
       },
     ) => {
-      await prisma.aiOutput.create({
-        data: {
-          userId: args.actorUserId,
-          modelProvider: "openai",
-          modelName: made.modelName,
-          module: "product_studio_image_search",
-          prompt: made.prompt,
-          output: made.rawOutput,
-          structuredOutput: (details.structured ?? null) as Prisma.InputJsonValue,
-          sourceReferences: {
-            projectId: project.id,
-            searchId: search.id,
-            searchScope: scope,
-            usedForCandidates: details.used,
-            listedSites: sent.map((site) => site.host),
-            keptListingUrls: details.kept,
-            droppedListings: details.dropped as Prisma.InputJsonValue,
-            verifiedWebSearchUrls: made.evidenceUrls,
-            fetchedImages: details.fetched,
-            observedAt: new Date().toISOString(),
+      // Best effort: a failed log must never stop the search going on to the
+      // open web (the call is still in the usage ledger).
+      try {
+        await prisma.aiOutput.create({
+          data: {
+            userId: args.actorUserId,
+            modelProvider: "openai",
+            modelName: made.modelName,
+            module: "product_studio_image_search",
+            prompt: made.prompt,
+            output: made.rawOutput,
+            // A JSON column takes Prisma.JsonNull, never a plain null.
+            structuredOutput:
+              details.structured == null
+                ? Prisma.JsonNull
+                : (details.structured as Prisma.InputJsonValue),
+            sourceReferences: {
+              projectId: project.id,
+              searchId: search.id,
+              searchScope: scope,
+              usedForCandidates: details.used,
+              listedSites: sent.map((site) => site.host),
+              keptListingUrls: details.kept,
+              droppedListings: details.dropped as Prisma.InputJsonValue,
+              verifiedWebSearchUrls: made.evidenceUrls,
+              fetchedImages: details.fetched,
+              observedAt: new Date().toISOString(),
+            },
+            tokenUsage: made.usage as Prisma.InputJsonValue,
+            status: "generated",
+            assumptions: [],
+            warnings: details.warnings,
+            confidence: null,
           },
-          tokenUsage: made.usage as Prisma.InputJsonValue,
-          status: "generated",
-          assumptions: [],
-          warnings: details.warnings,
-          confidence: null,
-        },
-      });
+        });
+      } catch (error) {
+        logger.error(
+          {
+            projectId: project.id,
+            message: error instanceof Error ? error.message : String(error),
+          },
+          "product studio: could not log a listed-sites search",
+        );
+      }
     };
     let listedOutcome: "not_tried" | "used" | "no_usable_image" | "nothing_checkable" | "refused" =
       "not_tried";
