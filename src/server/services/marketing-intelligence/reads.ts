@@ -56,6 +56,12 @@ export type AccountPerformance = {
    * but absent from it is a day of no spend, not a missing day.
    */
   daysCovered: number;
+  /**
+   * Rows rejected by the confirmed spend imports that overlap the period. A
+   * rejected row may be one campaign's day while others' rows stand, so the
+   * spend can be short even on a covered day.
+   */
+  rowsRejected: number;
   firstDate: string | null;
   lastDate: string | null;
   lastConfirmedAt: Date | null;
@@ -342,6 +348,7 @@ export async function storeAdPerformance(input: {
         input.from,
         input.to,
       ),
+      rowsRejected: spans.reduce((n, r) => n + r.rowsRejected, 0),
       firstDate: summary.firstDate,
       lastDate: summary.lastDate,
       lastConfirmedAt: last?.confirmedAt ?? null,

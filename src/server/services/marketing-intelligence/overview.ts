@@ -38,12 +38,16 @@ export const PLATFORM_LABEL: Record<string, string> = {
 export const REPORTED_CONVERSIONS_NOTE =
   "Platform-reported: every action the account counts in its Conversions column, under its own attribution";
 
-/** Sales on this page: order-line sales before tax and before order discounts. */
-export const GROSS_SALES_NOTE =
-  "Gross product sales: order-line sales before tax and order discounts";
+/** Sales on this page (docs/49 §5a, D-1): net of discounts and refunds, excluding tax and shipping. */
+export const NET_SALES_NOTE =
+  "Net sales: order totals after discounts, less refunds, excluding tax and shipping";
 
-/** Line items must be held for at least this share of the period's orders to divide by sales. */
-export const MIN_LINE_COVERAGE = 0.99;
+/**
+ * Net sales must be measured for at least this share of the period's orders
+ * to divide by them (docs/49 §5a, coverage); below 100% the figure is marked
+ * partial with its coverage.
+ */
+export const MIN_SALES_COVERAGE = 0.95;
 
 export type PlatformFigures = {
   adAccountId: string;
@@ -84,8 +88,14 @@ export function platformFigures(account: AccountPerformance, periodDays: number)
   const partial = coverage < 1 ? [`${account.daysCovered} of ${periodDays} days imported`] : [];
   const held = account.daysHeld > 0 && t.spend != null;
 
+  const rejected =
+    account.rowsRejected > 0
+      ? [
+          `The imports for this period rejected ${account.rowsRejected} row${account.rowsRejected === 1 ? "" : "s"}; spend may be short (Data Health)`,
+        ]
+      : [];
   const spend = held
-    ? actual(t.spend!, partial, coverage)
+    ? actual(t.spend!, [...partial, ...rejected], coverage)
     : missing("No imported spend days in the period");
   const impressions =
     held && t.impressions != null && t.daysWithImpressions > 0
@@ -151,7 +161,8 @@ export type StoreSales =
       kind: "value";
       amount: number;
       orderCount: number;
-      lineItemCoverage: number;
+      /** Share of the period's orders whose net sales were measured, 0 to 1. */
+      coverage: number;
       /** When the store's last successful order sync started: orders after it may not be held. */
       syncedAt: Date;
       /** The period's exclusive end (midnight UTC after its last day). */
@@ -170,10 +181,16 @@ export function storeBlended(input: {
   platforms: readonly PlatformFigures[];
   storeCurrency: string;
   sales: StoreSales;
-}): { spend: Figure; tacos: Figure; mer: Figure; excludedCurrencies: string[] } {
+}): {
+  spend: Figure;
+  sales: Figure;
+  tacos: Figure;
+  mer: Figure;
+  excludedCurrencies: string[];
+} {
   if (input.platforms.length === 0) {
     const off = notConnected("No advertising account is recorded for this store");
-    return { spend: off, tacos: off, mer: off, excludedCurrencies: [] };
+    return { spend: off, sales: off, tacos: off, mer: off, excludedCurrencies: [] };
   }
   const same = input.platforms.filter(
     (p) => p.currency.toUpperCase() === input.storeCurrency.toUpperCase(),
@@ -185,7 +202,7 @@ export function storeBlended(input: {
   ];
   if (same.length === 0) {
     const none = missing(`No account in ${input.storeCurrency}`);
-    return { spend: none, tacos: none, mer: none, excludedCurrencies };
+    return { spend: none, sales: none, tacos: none, mer: none, excludedCurrencies };
   }
   const spend = sumInOneCurrency(
     same.map((p) => ({ currency: p.currency, figure: p.spend })),
@@ -208,40 +225,50 @@ export function storeBlended(input: {
       `Orders are synced only to ${input.sales.syncedAt.toISOString().slice(0, 16).replace("T", " ")} UTC, before the period ends`,
     );
   }
-  // With no orders in a fully synced period there are no lines to miss: the
-  // sales are a true zero.
-  else if (input.sales.orderCount > 0 && input.sales.lineItemCoverage < MIN_LINE_COVERAGE) {
+  // With no orders in a fully synced period the sales are a true zero.
+  else if (input.sales.orderCount > 0 && input.sales.coverage < MIN_SALES_COVERAGE) {
     blocked = missing(
-      `Order lines held for ${(input.sales.lineItemCoverage * 100).toFixed(0)}% of the period's orders`,
+      `Net sales measured for ${(input.sales.coverage * 100).toFixed(0)}% of the period's orders`,
     );
   }
-  if (blocked) return { spend, tacos: blocked, mer: blocked, excludedCurrencies };
+  const salesFigure: Figure =
+    input.sales.kind === "value"
+      ? estimate(
+          input.sales.amount,
+          [NET_SALES_NOTE, DAY_BOUNDARY_NOTE],
+          input.sales.orderCount > 0 ? input.sales.coverage : 1,
+        )
+      : input.sales.kind === "not_synced"
+        ? notConnected("No successful order sync")
+        : missing("Store sales could not be read just now");
+  if (blocked) {
+    return { spend, sales: salesFigure, tacos: blocked, mer: blocked, excludedCurrencies };
+  }
 
-  const sales = estimate(
-    (input.sales as Extract<StoreSales, { kind: "value" }>).amount,
-    [GROSS_SALES_NOTE, DAY_BOUNDARY_NOTE],
-    (input.sales as Extract<StoreSales, { kind: "value" }>).orderCount > 0
-      ? (input.sales as Extract<StoreSales, { kind: "value" }>).lineItemCoverage
-      : 1,
-  );
+  const sales = salesFigure;
   return {
     spend,
+    sales,
     tacos: tacos(spend, sales),
     mer: blendedSalesPerAdDollar(sales, spend),
     excludedCurrencies,
   };
 }
 
-/** The labels this page gives the store-wide ratios: gross sales, not net. */
+/** The labels this page gives the store-wide figures: net sales (docs/49 §5a, D-1). */
 export const STORE_RATIO_LABELS = {
-  tacos: {
-    label: "TACoS (gross sales)",
+  sales: {
+    label: "Net sales",
     definition:
-      "Advertising spend ÷ gross product sales for the same days (before tax and order discounts)",
+      "Order totals after coupon and manual discounts, less refunds (each reduced to its net share), excluding tax, shipping, handling and wrapping",
+  },
+  tacos: {
+    label: "TACoS (net sales)",
+    definition: "Advertising spend ÷ net sales for the same days",
   },
   mer: {
-    label: "Gross sales per ad dollar (MER)",
-    definition: "Gross product sales ÷ advertising spend for the same days (blended; not ROAS)",
+    label: "Net sales per ad dollar (MER)",
+    definition: "Net sales ÷ advertising spend for the same days (blended; not ROAS)",
   },
 } as const;
 

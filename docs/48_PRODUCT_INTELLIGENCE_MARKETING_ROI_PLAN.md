@@ -199,6 +199,9 @@ paid to carriers or suppliers, marketplace fees). These make contribution comput
 
 ## 5. Open decisions
 
+D-1 to D-7 were decided on January 1, 2027, under the owner's delegation: see docs/49 §5a. The
+"Default" column below is what applied until then.
+
 | # | Decision | Owner | Default until decided |
 |---|---|---|---|
 | D-1 | How order discounts and partial refunds are allocated to products (pro rata by line subtotal; refunds carry tax and shipping) | Owner / finance | Not deducted; net sales marked an estimate saying so |

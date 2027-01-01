@@ -37,7 +37,7 @@ import {
   type Figure,
   type MetricUnit,
 } from "@/server/services/product-intelligence/metrics";
-import { getSalesOverview } from "@/server/services/sales-intelligence";
+import { getNetSales } from "@/server/services/sales-intelligence/net-sales";
 
 export const metadata = { title: "Marketing Intelligence" };
 export const dynamic = "force-dynamic";
@@ -154,20 +154,16 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
   }
 
   const periodDays = daysInPeriod(period.from, period.to);
+  const periodStart = new Date(period.from + "T00:00:00Z");
+  const periodEnd = new Date(Date.parse(period.to + "T00:00:00Z") + 86_400_000);
   const [accounts, health, salesRead] = await Promise.all([
     view === "health"
       ? Promise.resolve([])
       : storeAdPerformance({ storeId, from: period.from, to: period.to }),
     view === "health" || view === "overview" ? storeDataHealth(storeId, now) : Promise.resolve([]),
     view === "overview"
-      ? getSalesOverview(
-          {
-            from: new Date(period.from + "T00:00:00Z"),
-            to: new Date(Date.parse(period.to + "T00:00:00Z") + 86_400_000),
-          },
-          { storeId },
-        ).then(
-          (overview) => ({ ok: true as const, overview }),
+      ? getNetSales({ from: periodStart, to: periodEnd }, { storeId }).then(
+          (net) => ({ ok: true as const, net }),
           () => ({ ok: false as const }),
         )
       : Promise.resolve(null),
@@ -180,11 +176,11 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       ? { kind: "unreadable" }
       : {
           kind: "value",
-          amount: salesRead.overview.lineRevenue,
-          orderCount: salesRead.overview.orderCount,
-          lineItemCoverage: salesRead.overview.lineItemCoverage,
+          amount: salesRead.net.netSales,
+          orderCount: salesRead.net.orderCount,
+          coverage: salesRead.net.coverage,
           syncedAt: ordersSyncedAt,
-          periodEnd: salesRead.overview.range.to,
+          periodEnd,
         };
   const platforms = accounts.map((account) => platformFigures(account, periodDays));
   const blended = storeBlended({ platforms, storeCurrency: STORE_CURRENCY, sales });
@@ -337,14 +333,21 @@ function Overview({
             {blended.excludedCurrencies.length
               ? ` (accounts in ${blended.excludedCurrencies.join(", ")} are shown below, never added)`
               : ""}
-            , against the store&apos;s own sales for the same days.
+            , against the store&apos;s own net sales for the same days.
           </CardDescription>
         </CardHeader>
-        <CardContent className="grid gap-3 sm:grid-cols-3">
+        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <FigureTile
             label={METRICS.ad_spend.label}
             definition={METRICS.ad_spend.formula}
             figure={blended.spend}
+            unit="currency"
+            currency={STORE_CURRENCY}
+          />
+          <FigureTile
+            label={STORE_RATIO_LABELS.sales.label}
+            definition={STORE_RATIO_LABELS.sales.definition}
+            figure={blended.sales}
             unit="currency"
             currency={STORE_CURRENCY}
           />
@@ -461,6 +464,7 @@ function Overview({
             <summary className="cursor-pointer text-foreground">Definitions</summary>
             <dl className="mt-2 grid gap-x-4 gap-y-1 sm:grid-cols-[max-content_1fr]">
               {[
+                STORE_RATIO_LABELS.sales,
                 STORE_RATIO_LABELS.tacos,
                 STORE_RATIO_LABELS.mer,
                 { label: "ROAS (platform-reported)", definition: METRICS.roas.formula },
