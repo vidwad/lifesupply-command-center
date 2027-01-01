@@ -14,7 +14,7 @@
  * stale while the next load runs (docs/44); it is not warmed at start.
  */
 import type { UsdCadRate } from "@/server/services/fx/convert";
-import { getLatestUsdCadRate } from "@/server/services/fx/rates";
+import { getLatestUsdCadRate } from "@/server/services/fx/rate-read";
 import { Prisma } from "@prisma/client";
 
 import { createKeyedTtlCache } from "@/server/cache/ttl-cache";

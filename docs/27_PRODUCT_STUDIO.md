@@ -376,8 +376,9 @@ a conversion is made: "Converted at 1 USD = 1.4434 CAD (Bank of Canada, Dec 31, 
   shown as it is and left out of the Canadian figures, and with no rate stored a US price is shown in
   US dollars with a note saying it is not converted.
 - **One module converts.** `src/server/services/fx/convert.ts` holds the conversion and the wording
-  of the note; the project page, the PDF report, Product Intelligence and pricing recommendations use
-  it. The research model is told to record each price in the seller's own currency and never to
+  of the note; the project page, the PDF report, Product Intelligence, pricing recommendations, the
+  recommendation page and the assistant's competitor-price tool use it. Rates are read through
+  `fx/rate-read.ts`, which writes nothing; `fx/rates.ts` stores them. The research model is told to record each price in the seller's own currency and never to
   convert one itself.
 - **Project page and PDF.** The market range is shown in Canadian dollars with the researched range
   in its own currency beneath it; each observed price is shown in Canadian dollars with the seller's

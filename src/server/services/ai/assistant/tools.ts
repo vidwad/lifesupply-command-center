@@ -30,7 +30,10 @@ import {
   withoutOrderListCost,
 } from "@/server/services/orders/cost-redaction";
 import { LIVE_ORDER_WHERE, SALE_ORDER_WHERE } from "@/server/services/orders/sale-rule";
+import { conversionNote, NO_RATE_NOTE, toCad } from "@/server/services/fx/convert";
+import { getLatestUsdCadRate } from "@/server/services/fx/rate-read";
 import { listPricingCompetitors } from "@/server/services/pricing";
+import { STORE_CURRENCY } from "@/server/services/product-studio/store-price";
 import { getDataQualityScorecard } from "@/server/services/data-quality/scorecard";
 import { getStoreLifecycleCohorts } from "@/server/services/marketing/cohorts";
 import { getCandidateQueue } from "@/server/services/product-studio/candidate-queue";
@@ -875,7 +878,7 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
   {
     name: "competitor_prices",
     description:
-      "The competitors Pricing Intelligence tracks and, for a product, the latest observed competitor prices against our floor price.",
+      "The competitors Pricing Intelligence tracks and, for a product, the latest observed competitor prices against our floor price. Our stores price in CAD: a US-dollar observation carries its CAD equivalent in `inCad`, at the Bank of Canada rate stated in `conversion`; compare the CAD figures with ours and quote that rate whenever you convert.",
     permissions: [PERMISSIONS.PRICING_VIEW],
     parameters: {
       type: "object",
@@ -904,7 +907,42 @@ export const ASSISTANT_TOOLS: AssistantTool[] = [
           pricingRunItem: { select: { floorPrice: true, createdAt: true } },
         },
       });
-      return { competitors, observations: observations.map((o) => toJsonSafe(o)) };
+      // US-dollar prices come with their CAD equivalent and the rate (2026-12-31).
+      const usd = observations.filter((o) => (o.currency ?? "").trim().toUpperCase() === "USD");
+      let rateReadFailed = false;
+      const rate =
+        usd.length > 0
+          ? await getLatestUsdCadRate().catch(() => {
+              rateReadFailed = true;
+              return null;
+            })
+          : null;
+      const inCad = (value: unknown): number | null =>
+        value == null ? null : (toCad(Number(value), "USD", rate)?.cad ?? null);
+      return {
+        competitors,
+        storeCurrency: STORE_CURRENCY,
+        conversion:
+          usd.length === 0
+            ? null
+            : rate
+              ? conversionNote(rate)
+              : rateReadFailed
+                ? "The USD/CAD rate could not be read just now: US-dollar prices are not converted."
+                : NO_RATE_NOTE,
+        observations: observations.map((o) => {
+          const safe = toJsonSafe(o) as Record<string, unknown>;
+          if (!rate || !usd.includes(o)) return safe;
+          return {
+            ...safe,
+            inCad: {
+              regular: inCad(o.observedRegularPrice),
+              sale: inCad(o.observedSalePrice),
+              effective: inCad(o.observedEffectivePrice),
+            },
+          };
+        }),
+      };
     },
   },
 

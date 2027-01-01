@@ -82,7 +82,7 @@ import { StorePhotosPanel } from "./store-photos-panel";
 import { PublishPanel } from "./publish-panel";
 import { SellerImagePanel } from "./seller-image-panel";
 import { CadPrice } from "../cad-price";
-import { getLatestUsdCadRate } from "@/server/services/fx/rates";
+import { getLatestUsdCadRate } from "@/server/services/fx/rate-read";
 import { conversionNote, NO_RATE_NOTE } from "@/server/services/fx/convert";
 import { ListedBadge } from "../listed-badge";
 import { loadListedSites } from "@/server/services/product-studio/listed-sites";
