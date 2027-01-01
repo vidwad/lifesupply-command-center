@@ -9,6 +9,7 @@
  * approval, no BigCommerce call. Concurrency is capped at 1 per run so two
  * dispatches cannot double-spend a competitor's hourly rate limit.
  */
+import { canContactCompetitor } from "@/server/services/pricing/eligibility";
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
@@ -77,6 +78,25 @@ export const competitorPriceCheck = inngest.createFunction(
         if (wait > 0) await sleep(wait);
       }
       lastRequestAt.set(competitor.id, Date.now());
+
+      // Read the site's entry again just before contacting it (2026-12-31):
+      // switched off, unticked for price checks, made a manufacturer, or its
+      // terms changed during the batch's waits, and it is not contacted.
+      const current = await prisma.pricingCompetitor.findUnique({
+        where: { id: competitor.id },
+        select: {
+          id: true,
+          enabled: true,
+          termsReviewStatus: true,
+          rateLimitPerHour: true,
+          siteType: true,
+          useForPriceChecks: true,
+        },
+      });
+      if (!current || !canContactCompetitor(current, { checksInLastHour: 0 }).allowed) {
+        unavailable += 1;
+        continue;
+      }
 
       const checkedAt = new Date();
       const outcome = await fetchCompetitorPage(target.competitorUrl);

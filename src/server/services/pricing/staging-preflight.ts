@@ -259,8 +259,14 @@ export async function runStagingPreflight(): Promise<{
     ),
   );
 
+  // Only a site ticked for price checks, and not a manufacturer (2026-12-31).
   const allowedCompetitors = await prisma.pricingCompetitor.count({
-    where: { enabled: true, termsReviewStatus: "reviewed_allowed" },
+    where: {
+      enabled: true,
+      termsReviewStatus: "reviewed_allowed",
+      useForPriceChecks: true,
+      siteType: { not: "manufacturer" },
+    },
   });
   checks.push(
     check(

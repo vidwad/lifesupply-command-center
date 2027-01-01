@@ -1476,6 +1476,12 @@ entry has:
 - **who added it.** A Super Admin's entry, or one from before creators were recorded, is changed only
   by a Super Admin (docs/06 §4.6.1).
 
+One entry per website: a second entry for a site already on the list is refused, so no one can set
+other terms or ticks beside a Super Admin's entry. A running price check reads each site's entry again
+just before contacting it. Within a scope (one store, or all stores) a pricing rule a Super Admin set
+up, or one from before creators were recorded, governs ahead of any newer rule
+(`rule-resolution.ts`), so a newer rule cannot replace it.
+
 Managing the list needs `pricing.manage_competitors`; it is no longer behind the Pricing
 Intelligence switch, since it changes nothing outside the Command Center and Product Studio reads it
 too. Product Studio's searches use the list in the next change: listed sites first, the open web only

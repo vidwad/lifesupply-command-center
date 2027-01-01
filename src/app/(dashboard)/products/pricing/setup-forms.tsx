@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { Loader2, Save, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -127,6 +127,9 @@ export function CompetitorForm({ values = {} }: { values?: CompetitorFormValues 
     saveCompetitorAction,
     undefined,
   );
+  // A manufacturer is never price-checked: choosing it unticks and locks the box.
+  const [siteType, setSiteType] = useState(values.siteType ?? "competitor_retailer");
+  const isManufacturer = siteType === "manufacturer";
   return (
     <form action={formAction} className="space-y-4">
       {values.id ? <input type="hidden" name="id" value={values.id} /> : null}
@@ -146,7 +149,8 @@ export function CompetitorForm({ values = {} }: { values?: CompetitorFormValues 
         >
           <select
             name="siteType"
-            defaultValue={values.siteType ?? "competitor_retailer"}
+            value={siteType}
+            onChange={(event) => setSiteType(event.target.value)}
             className={selectClass}
           >
             <option value="manufacturer">Manufacturer</option>
@@ -158,11 +162,17 @@ export function CompetitorForm({ values = {} }: { values?: CompetitorFormValues 
         <fieldset className="space-y-1 text-sm font-medium">
           <legend>Used for</legend>
           <div className="flex flex-wrap gap-4 pt-1 font-normal">
-            <Checkbox
-              name="useForPriceChecks"
-              label="Price checks"
-              defaultChecked={values.useForPriceChecks ?? true}
-            />
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                key={isManufacturer ? "maker" : "other"}
+                type="checkbox"
+                name="useForPriceChecks"
+                defaultChecked={isManufacturer ? false : (values.useForPriceChecks ?? true)}
+                disabled={isManufacturer}
+                className="h-4 w-4 rounded border"
+              />
+              Price checks{isManufacturer ? " (never for a manufacturer)" : ""}
+            </label>
             <Checkbox
               name="useForComparisons"
               label="Product comparisons"

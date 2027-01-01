@@ -555,6 +555,19 @@ vi.mock("@/server/db/client", () => {
       userRole: { findMany: vi.fn(async () => []) },
       supplierPriceSendRun: {
         ...table(() => db.runs, "run"),
+        // Resolves the run's required \`update\` relation, as Prisma does.
+        findUnique: vi.fn(async (args: { where: { id: string } }) => {
+          const run = db.runs.find((row) => row.id === args.where.id);
+          return run
+            ? {
+                ...run,
+                update: {
+                  createdById: db.update?.createdById ?? null,
+                  approvedById: db.update?.approvedById ?? null,
+                },
+              }
+            : null;
+        }),
         create: vi.fn(async (args: { data: Row }) => {
           const row: Row = {
             id: `run${db.runs.length + 1}`,

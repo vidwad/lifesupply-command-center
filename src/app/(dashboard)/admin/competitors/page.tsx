@@ -51,14 +51,15 @@ export default async function AdminCompetitorsPage() {
     creatorIds.length > 0
       ? prisma.user.findMany({
           where: { id: { in: creatorIds } },
-          select: { id: true, name: true, email: true },
+          select: { id: true, name: true },
         })
       : Promise.resolve([]),
     isSuperAdmin(user.permissions)
       ? Promise.resolve(new Set<string>())
       : superAdminsAmong(creatorIds),
   ]);
-  const creatorName = new Map(creators.map((row) => [row.id, row.name ?? row.email]));
+  // Names only: a colleague's email address is not shown here.
+  const creatorName = new Map(creators.map((row) => [row.id, row.name ?? "A colleague"]));
   // The service's own rule (mayChangePricingRecord): a Super Admin may change
   // anything; anyone else what a non-Super Admin added. An entry from before
   // creators were recorded counts as a Super Admin's.

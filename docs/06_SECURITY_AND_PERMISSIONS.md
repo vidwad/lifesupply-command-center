@@ -122,7 +122,8 @@ The same holds outside Product Studio (owner decisions, 2026-12-31;
 - change, switch off or delete a competitor or a pricing rule a Super Admin created; one created
   before creators were recorded (such as the bootstrapped global rule) counts as a Super Admin's;
 - cancel, approve or decide lines on a supplier price update a Super Admin created or approved, or
-  stop a price send a Super Admin started or that belongs to such an update;
+  start, send, put back or stop a price send on such an update (or one a Super Admin started);
+- replace a Super Admin's pricing rule: within a scope their rule governs ahead of newer ones;
 - cancel a draft pricing run a Super Admin created.
 
 ## 4.7 Customer Service

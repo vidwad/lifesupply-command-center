@@ -118,9 +118,16 @@ export async function startSupplierPriceRun(args: {
   if (inNightlySyncWindow(at)) return refuse("nightly_window", NIGHTLY_MESSAGE);
   const update = await prisma.supplierPriceUpdate.findUnique({
     where: { id: args.updateId },
-    select: { id: true, status: true, approvedAt: true },
+    select: { id: true, status: true, approvedAt: true, createdById: true, approvedById: true },
   });
   if (!update) return refuse("not_found", "That price update no longer exists.");
+  // No one starts what they may not stop (owner decision, 2026-12-31).
+  if (!(await mayChangeWorkOf(args.actorPermissions, [update.createdById, update.approvedById]))) {
+    return refuse(
+      "super_admin_update",
+      "A Super Admin created or approved this price update, so only a Super Admin can send it.",
+    );
+  }
   const allowed = args.kind === "send" ? ["approved"] : ["approved", "cancelled"];
   if (!allowed.includes(update.status) || update.approvedAt == null) {
     return refuse(
@@ -249,9 +256,8 @@ export async function requestStopSupplierPriceRun(args: {
     owners &&
     !(await mayChangeWorkOf(args.actorPermissions, [
       owners.startedById,
-      // Optional: a test's fake may not resolve the relation.
-      owners.update?.createdById,
-      owners.update?.approvedById,
+      owners.update.createdById,
+      owners.update.approvedById,
     ]))
   ) {
     throw new PricingValidationError(

@@ -16,6 +16,7 @@
  * database, so a background worker would add failure modes without buying
  * anything.
  */
+import { findGoverningRule } from "./rule-resolution";
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
@@ -48,15 +49,8 @@ const num = (value: unknown): number | null => {
  * "active" for a store.
  */
 export async function resolveRuleSettings(storeId: string): Promise<RuleSettings> {
-  const rule =
-    (await prisma.pricingRule.findFirst({
-      where: { enabled: true, storeId },
-      orderBy: { updatedAt: "desc" },
-    })) ??
-    (await prisma.pricingRule.findFirst({
-      where: { enabled: true, storeId: null },
-      orderBy: { updatedAt: "desc" },
-    }));
+  // A Super Admin's rule comes first within a scope (rule-resolution.ts).
+  const rule = await findGoverningRule(storeId);
   if (!rule) {
     throw new PricingValidationError(
       "No enabled pricing rule found. Seed the default global rule or create one before generating recommendations.",

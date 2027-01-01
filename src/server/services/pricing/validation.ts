@@ -233,3 +233,16 @@ export function validatePricingRuleInput(input: PricingRuleInput): PricingRuleIn
     notes,
   };
 }
+
+/**
+ * A website's host for telling entries apart: lower case, without "www.".
+ * Null when the address is not a web address. Pure.
+ */
+export function competitorHostKey(url: string): string | null {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host.replace(/^www\./, "") || null;
+  } catch {
+    return null;
+  }
+}

@@ -8,6 +8,7 @@
  * Every mutation re-checks pricing.intelligence so a direct call fails closed,
  * and writes an audit entry. pricing.writebacks is deliberately not referenced.
  */
+import { findGoverningRule } from "./rule-resolution";
 import { mayChangeWorkOf } from "@/server/services/super-admin";
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
@@ -31,15 +32,8 @@ const num = (value: unknown): number | null =>
 
 /** Multiplier from the most specific enabled rule for the store, else global. */
 export async function resolveMinCostMultiplier(storeId: string): Promise<number> {
-  const rule =
-    (await prisma.pricingRule.findFirst({
-      where: { enabled: true, storeId },
-      orderBy: { updatedAt: "desc" },
-    })) ??
-    (await prisma.pricingRule.findFirst({
-      where: { enabled: true, storeId: null },
-      orderBy: { updatedAt: "desc" },
-    }));
+  // A Super Admin's rule comes first within a scope (rule-resolution.ts).
+  const rule = await findGoverningRule(storeId);
   if (!rule) {
     throw new PricingValidationError(
       "No enabled pricing rule found. Seed the default global rule or create one before building a list.",

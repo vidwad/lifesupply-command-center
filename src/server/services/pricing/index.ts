@@ -6,9 +6,12 @@
  * recommendations, approvals, and writebacks arrive in later DP phases, each
  * behind its own flags, permissions, and approvals.
  *
- * Callers (server actions/pages) enforce permissions; every mutation here
- * re-checks the module flag so direct calls fail closed when disabled, and
- * writes an audit entry with before/after data.
+ * Callers (server actions/pages) enforce permissions; every rule mutation
+ * here re-checks the module flag so direct calls fail closed when disabled,
+ * and every mutation writes an audit entry with before/after data. The
+ * competitor list is not behind the flag (2026-12-31): Product Studio reads
+ * it too, and editing it contacts nothing. A Super Admin's entry or rule is
+ * changed only by a Super Admin.
  */
 import { isSuperAdmin, mayChangeWorkOf } from "@/server/services/super-admin";
 import { FEATURE_FLAGS } from "@/lib/feature-flags";
@@ -17,6 +20,7 @@ import { prisma } from "@/server/db/client";
 import { requireFeature } from "@/server/services/feature-flags";
 
 import {
+  competitorHostKey,
   PricingValidationError,
   validateCompetitorInput,
   validatePricingRuleInput,
@@ -61,6 +65,7 @@ export async function createPricingCompetitor(args: {
   const existing = await prisma.pricingCompetitor.findUnique({ where: { name: input.name } });
   if (existing)
     throw new PricingValidationError(`A competitor named "${input.name}" already exists.`);
+  await assertNoOtherEntryForSite(input.baseUrl, null);
   const competitor = await prisma.pricingCompetitor.create({
     data: { ...input, createdById: args.actorUserId },
   });
@@ -83,6 +88,7 @@ export async function updatePricingCompetitor(args: {
   const input = validateCompetitorInput(args.input);
   const before = await prisma.pricingCompetitor.findUniqueOrThrow({ where: { id: args.id } });
   await assertMayChangePricingRecord(args.actorPermissions, before.createdById, "competitor");
+  await assertNoOtherEntryForSite(input.baseUrl, args.id);
   const clash = await prisma.pricingCompetitor.findUnique({ where: { name: input.name } });
   if (clash && clash.id !== args.id) {
     throw new PricingValidationError(`A competitor named "${input.name}" already exists.`);
@@ -167,6 +173,26 @@ export async function mayChangePricingRecord(
   if (isSuperAdmin(actorPermissions)) return true;
   if (!createdById) return false;
   return mayChangeWorkOf(actorPermissions, [createdById]);
+}
+
+/**
+ * One entry per website (2026-12-31): a second entry for the same site would
+ * let someone set different terms or ticks beside a Super Admin's entry, and
+ * price checks would use whichever matched first.
+ */
+async function assertNoOtherEntryForSite(baseUrl: string, exceptId: string | null): Promise<void> {
+  const key = competitorHostKey(baseUrl);
+  if (!key) return;
+  const others = await prisma.pricingCompetitor.findMany({
+    where: exceptId ? { id: { not: exceptId } } : {},
+    select: { name: true, baseUrl: true },
+  });
+  const clash = others.find((row) => competitorHostKey(row.baseUrl) === key);
+  if (clash) {
+    throw new PricingValidationError(
+      `"${clash.name}" is already on the list for ${key}. Change that entry instead of adding another.`,
+    );
+  }
 }
 
 async function assertMayChangePricingRecord(

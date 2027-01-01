@@ -12,6 +12,14 @@ const db = vi.hoisted(() => ({
   rules: [] as Row[],
   updates: [] as (Row & { approvedById: string | null; status: string })[],
   runs: [] as (Row & { status: string })[],
+  sendRuns: [] as { id: string; startedById: string | null; updateId: string; status: string }[],
+  planRun: null as null | { id: string; status: string; dailyBatchSize: number; items: Row[] },
+  mappings: [] as {
+    competitorId: string;
+    competitorUrl: string;
+    productId: string;
+    verifiedAt: Date | null;
+  }[],
   writes: [] as string[],
 }));
 
@@ -41,6 +49,8 @@ vi.mock("@/server/db/client", () => {
       db.writes.push(name + ":delete");
     },
     count: async () => 2,
+    findMany: async (args?: { where?: { id?: { not?: string } } }) =>
+      rows().filter((r) => !args?.where?.id?.not || r.id !== args.where.id.not),
   });
   return {
     prisma: {
@@ -54,15 +64,56 @@ vi.mock("@/server/db/client", () => {
         ...table(() => db.rules, "rule"),
         count: async () => 2,
         findFirst: async () => null,
+        findMany: async ({ where }: { where: { enabled?: boolean; storeId?: string | null } }) =>
+          db.rules
+            .filter(
+              (r) =>
+                (where.enabled == null || r.enabled === where.enabled) &&
+                r.storeId === where.storeId,
+            )
+            .sort((a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0)),
       },
       supplierPriceUpdate: table(() => db.updates, "update"),
-      pricingRun: table(() => db.runs, "run"),
+      pricingRun: {
+        ...table(() => db.runs, "run"),
+        findUniqueOrThrow: async ({ where }: { where: { id: string } }) => {
+          if (db.planRun && db.planRun.id === where.id) return db.planRun;
+          const row = db.runs.find((r) => r.id === where.id);
+          if (!row) throw new Error("not found");
+          return row;
+        },
+      },
+      supplierPriceSendRun: {
+        // Resolves the required \`update\` relation, as Prisma does.
+        findUnique: async ({ where }: { where: { id: string } }) => {
+          const run = db.sendRuns.find((r) => r.id === where.id);
+          if (!run) return null;
+          const update = db.updates.find((u) => u.id === run.updateId)!;
+          return {
+            ...run,
+            supplierPriceUpdateId: run.updateId,
+            update: { createdById: update.createdById, approvedById: update.approvedById },
+          };
+        },
+        updateMany: async () => {
+          db.writes.push("sendRun:stop");
+          return { count: 1 };
+        },
+      },
+      competitorPriceObservation: { count: async () => 0 },
+      productCompetitorUrl: {
+        findMany: async ({ where }: { where: { competitorId: { in: string[] } } }) =>
+          db.mappings.filter((m) => where.competitorId.in.includes(m.competitorId)),
+      },
       store: { count: async () => 1 },
     },
   };
 });
 vi.mock("@/server/audit", () => ({ writeAudit: vi.fn() }));
-vi.mock("@/server/services/feature-flags", () => ({ requireFeature: vi.fn() }));
+vi.mock("@/server/services/feature-flags", () => ({
+  requireFeature: vi.fn(),
+  isFeatureOn: async () => true,
+}));
 
 import {
   createPricingCompetitor,
@@ -72,8 +123,17 @@ import {
   setPricingCompetitorEnabled,
   updatePricingCompetitor,
 } from "./index";
-import { cancelDraftPricingRun } from "./runs";
-import { cancelSupplierPriceUpdate } from "./supplier-price-update/service";
+import { planObservationBatch } from "./observations";
+import { pickGoverningRule } from "./rule-resolution";
+import { cancelDraftPricingRun, resolveMinCostMultiplier } from "./runs";
+import { requestStopSupplierPriceRun, startSupplierPriceRun } from "./supplier-price-send/run";
+import {
+  approveSupplierPriceUpdate,
+  cancelSupplierPriceUpdate,
+  decideApprovedSupplierPriceUpdateItems,
+  decideSupplierPriceUpdateItems,
+} from "./supplier-price-update/service";
+import { setPricingRuleEnabled, updatePricingRule } from "./index";
 
 const ADMIN = ["pricing.view", "pricing.manage_competitors", "pricing.manage_rules"];
 const SUPER = [...ADMIN, "admin.manage_roles"];
@@ -108,6 +168,9 @@ beforeEach(() => {
     { id: "u-amy", createdById: "amy", approvedById: null, status: "draft" },
   ];
   db.runs = [{ id: "run-vid", createdById: "vid", status: "draft" }];
+  db.sendRuns = [{ id: "send-1", startedById: "vid", updateId: "u-vid", status: "running" }];
+  db.planRun = null;
+  db.mappings = [];
   db.writes = [];
 });
 
@@ -189,5 +252,255 @@ describe("supplier price updates and pricing runs", () => {
     ).rejects.toThrow(/only a Super Admin/);
     await cancelDraftPricingRun({ actorUserId: "vid", actorPermissions: SUPER, runId: "run-vid" });
     expect(db.writes).toEqual(["run:update"]);
+  });
+});
+
+const ruleInput = {
+  name: "Super's rule",
+  storeId: null,
+  minCostMultiplier: 1.4,
+  defaultUndercutAmount: 0.01,
+  defaultUndercutPct: null,
+  maxIncreasePct: 10,
+  maxDecreasePct: 20,
+  dailyBatchSize: 300,
+  minConfidence: 0.85,
+  evidenceFreshnessHours: 48,
+  requiresApproval: true,
+  autoApproveEligible: false,
+  enabled: true,
+  notes: null,
+};
+
+describe("rules: every change is guarded", () => {
+  it("an Admin cannot edit or switch off a Super Admin's rule", async () => {
+    await expect(
+      updatePricingRule({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        id: "r-vid",
+        input: ruleInput,
+      }),
+    ).rejects.toThrow(/only a Super Admin/);
+    await expect(
+      setPricingRuleEnabled({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        id: "r-vid",
+        enabled: false,
+      }),
+    ).rejects.toThrow(/only a Super Admin/);
+    expect(db.writes).toEqual([]);
+  });
+
+  it("records who created a rule", async () => {
+    const { createPricingRule } = await import("./index");
+    await createPricingRule({ actorUserId: "amy", input: { ...ruleInput, name: "Amy's rule" } });
+    expect(db.rules.at(-1)).toMatchObject({ name: "Amy's rule", createdById: "amy" });
+  });
+
+  it("a newer rule does not displace a Super Admin's in the same scope", async () => {
+    const at = (iso: string) => new Date(iso);
+    const superRule = {
+      id: "g1",
+      name: "Global",
+      createdById: "vid",
+      storeId: null,
+      enabled: true,
+      minCostMultiplier: 1.4,
+      updatedAt: at("2026-10-01"),
+    };
+    const newer = {
+      id: "g2",
+      name: "Global 2",
+      createdById: "amy",
+      storeId: null,
+      enabled: true,
+      minCostMultiplier: 1.0,
+      updatedAt: at("2026-12-31"),
+    };
+    db.rules = [superRule, newer];
+    expect(await resolveMinCostMultiplier("store-1")).toBe(1.4);
+    // With no Super Admin rule in scope, the newest governs.
+    db.rules = [{ ...superRule, createdById: "bob" }, newer];
+    expect(await resolveMinCostMultiplier("store-1")).toBe(1.0);
+    // A rule from before creators were recorded counts as a Super Admin's.
+    expect(pickGoverningRule([{ createdById: "amy" }, { createdById: null }], new Set())).toEqual({
+      createdById: null,
+    });
+  });
+});
+
+describe("one entry per website", () => {
+  it("refuses a second entry for a site already on the list", async () => {
+    db.competitors = [
+      { id: "c1", name: "ExampleMed", createdById: "vid", baseUrl: "https://www.examplemed.test" },
+    ];
+    await expect(
+      createPricingCompetitor({
+        actorUserId: "amy",
+        input: { ...input, name: "ExampleMed CA", baseUrl: "https://examplemed.test/ca" },
+      }),
+    ).rejects.toThrow(/already on the list/);
+    expect(db.writes).toEqual([]);
+  });
+});
+
+describe("supplier price updates: approve, decide, send, stop", () => {
+  it("an Admin cannot approve or decide lines on a Super Admin's update", async () => {
+    await expect(
+      approveSupplierPriceUpdate({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        updateId: "u-vid",
+      } as never),
+    ).rejects.toThrow(/only a Super Admin/);
+    await expect(
+      decideSupplierPriceUpdateItems({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        updateId: "u-vid",
+        decision: "skip",
+        itemIds: ["x"],
+      } as never),
+    ).rejects.toThrow(/only a Super Admin/);
+    await expect(
+      decideApprovedSupplierPriceUpdateItems({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        updateId: "u-vid",
+        decision: "skip",
+        itemIds: ["x"],
+        kind: "new_product",
+      } as never),
+    ).rejects.toThrow(/only a Super Admin/);
+    expect(db.writes).toEqual([]);
+  });
+
+  it("a holder of the send permission cannot start or stop a send on a Super Admin's update", async () => {
+    const SENDER = [...ADMIN, "pricing.writeback_bigcommerce"];
+    await expect(
+      requestStopSupplierPriceRun({
+        runId: "send-1",
+        actorUserId: "amy",
+        actorPermissions: SENDER,
+      }),
+    ).rejects.toThrow(/only a Super Admin can stop it/);
+    // The run's starter alone does not decide it: the update's approver counts.
+    db.sendRuns[0]!.startedById = "amy";
+    await expect(
+      requestStopSupplierPriceRun({
+        runId: "send-1",
+        actorUserId: "amy",
+        actorPermissions: SENDER,
+      }),
+    ).rejects.toThrow(/only a Super Admin can stop it/);
+    expect(db.writes).toEqual([]);
+    await expect(
+      startSupplierPriceRun({
+        updateId: "u-vid",
+        kind: "send",
+        actorUserId: "amy",
+        actorPermissions: SENDER,
+        now: new Date("2027-01-01T15:00:00Z"),
+      }),
+    ).rejects.toThrow(/only a Super Admin can send it/);
+  });
+});
+
+describe("price checks never plan a manufacturer or an unticked site", () => {
+  it("produces no target for either, and says why", async () => {
+    const site = {
+      createdById: null,
+      enabled: true,
+      termsReviewStatus: "reviewed_allowed",
+      rateLimitPerHour: 60,
+    };
+    db.competitors = [
+      {
+        ...site,
+        id: "maker",
+        name: "Maker",
+        baseUrl: "https://maker.test",
+        siteType: "manufacturer",
+        useForPriceChecks: true,
+      },
+      {
+        ...site,
+        id: "quiet",
+        name: "Quiet",
+        baseUrl: "https://quiet.test",
+        siteType: "competitor_retailer",
+        useForPriceChecks: false,
+      },
+    ];
+    db.mappings = [
+      {
+        competitorId: "maker",
+        competitorUrl: "https://maker.test/p",
+        productId: "prod",
+        verifiedAt: new Date(),
+      },
+      {
+        competitorId: "quiet",
+        competitorUrl: "https://quiet.test/p",
+        productId: "prod",
+        verifiedAt: new Date(),
+      },
+    ];
+    db.planRun = {
+      id: "plan",
+      status: "draft",
+      dailyBatchSize: 10,
+      items: [
+        {
+          id: "i1",
+          createdById: null,
+          sku: "S1",
+          productId: "prod",
+          productVariantId: null,
+          status: "pending",
+          blockedReason: null,
+          costPrice: 1,
+          floorPrice: 1,
+          metadata: null,
+          productName: "P",
+        },
+      ],
+    };
+    const plan = await planObservationBatch({ pricingRunId: "plan" });
+    expect(plan.targets).toEqual([]);
+    expect(plan.skipCounts["competitor:not_for_price_checks"]).toBe(2);
+  });
+});
+
+describe("the pricing actions pass the person's own permissions", () => {
+  it("every guarded call passes user.permissions", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { join } = await import("node:path");
+    const root = join(__dirname, "../../../app/(dashboard)/products/pricing");
+    const all = ["actions.ts", "supplier-updates/actions.ts", "runs/actions.ts"]
+      .map((f) => readFileSync(join(root, f), "utf8"))
+      .join("\n");
+    expect(all).not.toMatch(/actorPermissions: \[/);
+    for (const fn of [
+      "updatePricingCompetitor",
+      "setPricingCompetitorEnabled",
+      "deletePricingCompetitor",
+      "updatePricingRule",
+      "setPricingRuleEnabled",
+      "deletePricingRule",
+      "approveSupplierPriceUpdate",
+      "cancelSupplierPriceUpdate",
+      "cancelDraftPricingRun",
+    ]) {
+      const at = all.indexOf("await " + fn + "({");
+      expect(at, fn).toBeGreaterThan(-1);
+      expect(all.slice(at, at + 200), fn).toContain("actorPermissions: user.permissions");
+    }
+    // Line decisions go through one input object.
+    expect(all).toMatch(
+      /const input = \{\s*actorUserId: user\.id,\s*actorPermissions: user\.permissions,/,
+    );
   });
 });
