@@ -36,6 +36,7 @@ const account = (over: Partial<AccountPerformance> = {}): AccountPerformance => 
   conversionBasis: ["reported_total"],
   daysHeld: 30,
   daysCovered: 30,
+  rowsRejected: 0,
   firstDate: "2026-11-01",
   lastDate: "2026-11-30",
   lastConfirmedAt: new Date(),
@@ -98,7 +99,7 @@ describe("store-wide efficiency", () => {
     kind: "value" as const,
     amount: 2000,
     orderCount: 40,
-    lineItemCoverage: 1,
+    coverage: 1,
     syncedAt: SYNCED,
     periodEnd: PERIOD_END,
   };
@@ -111,7 +112,7 @@ describe("store-wide efficiency", () => {
       basis: "estimate",
       notes: expect.arrayContaining([
         expect.stringMatching(/time zone/),
-        expect.stringMatching(/Gross product sales/),
+        expect.stringMatching(/Net sales/),
       ]),
     });
   });
@@ -124,14 +125,33 @@ describe("store-wide efficiency", () => {
     expect(b.spend).toMatchObject({ kind: "value", coverage: 0.5 });
   });
 
-  it("sales with order lines missing for the period's orders are not divided by", () => {
+  it("net sales measured for under 95% of the period's orders are not divided by", () => {
     const p = platformFigures(account(), 30);
     const b = storeBlended({
       storeCurrency: "CAD",
       platforms: [p],
-      sales: { ...sales, lineItemCoverage: 0.8 },
+      sales: { ...sales, coverage: 0.8 },
     });
     expect(b.tacos).toMatchObject({ kind: "unavailable", note: expect.stringMatching(/80%/) });
+    const edge = storeBlended({
+      storeCurrency: "CAD",
+      platforms: [p],
+      sales: { ...sales, coverage: 0.9496 },
+    });
+    expect(edge.tacos).toMatchObject({ note: expect.stringMatching(/94\.9%/) });
+    expect(b.sales).toMatchObject({ kind: "value", coverage: 0.8 });
+  });
+
+  it("net sales measured for 95% or more are used, marked with their coverage", () => {
+    const p = platformFigures(account(), 30);
+    const b = storeBlended({
+      storeCurrency: "CAD",
+      platforms: [p],
+      sales: { ...sales, coverage: 0.97 },
+    });
+    expect(b.tacos).toMatchObject({ kind: "value", coverage: 0.97 });
+    expect(b.mer).toMatchObject({ kind: "value", coverage: 0.97 });
+    expect(b.sales).toMatchObject({ kind: "value", basis: "estimate", coverage: 0.97 });
   });
 
   it("a USD account is named, never converted or added", () => {
@@ -450,7 +470,7 @@ describe("re-check fixes (2026-12-31)", () => {
         kind: "value",
         amount: 0,
         orderCount: 0,
-        lineItemCoverage: 0,
+        coverage: 0,
         syncedAt: SYNCED,
         periodEnd: PERIOD_END,
       },
@@ -468,7 +488,7 @@ describe("re-check fixes (2026-12-31)", () => {
           kind: "value",
           amount: orderCount * 50,
           orderCount,
-          lineItemCoverage: 1,
+          coverage: 1,
           syncedAt: new Date("2026-11-20T04:00:00Z"),
           periodEnd: PERIOD_END,
         },
@@ -476,7 +496,39 @@ describe("re-check fixes (2026-12-31)", () => {
       expect(b.tacos).toMatchObject({ kind: "unavailable", reason: "missing" });
       expect(b.mer).toMatchObject({ kind: "unavailable", reason: "missing" });
       expect((b.mer as { note: string }).note).toMatch(/synced only to 2026-11-20/);
+      // The net sales total is as unknown as the ratios, never a short figure shown as whole.
+      expect(b.sales).toMatchObject({ kind: "unavailable", reason: "missing" });
     }
+  });
+
+  it("spend from imports that rejected rows says it may be short", () => {
+    const p = platformFigures(account({ rowsRejected: 3 }), 30);
+    expect(p.spend).toMatchObject({
+      kind: "value",
+      notes: expect.arrayContaining([expect.stringMatching(/rejected 3 rows/)]),
+    });
+    expect(platformFigures(account(), 30).spend).toMatchObject({ notes: [] });
+  });
+
+  it("a stale sync withholds net sales even when spend covers part of the period", () => {
+    const p = platformFigures(account({ daysHeld: 15, daysCovered: 15 }), 30);
+    const b = storeBlended({
+      storeCurrency: "CAD",
+      platforms: [p],
+      sales: {
+        kind: "value",
+        amount: 600,
+        orderCount: 12,
+        coverage: 1,
+        syncedAt: new Date("2026-11-20T04:00:00Z"),
+        periodEnd: PERIOD_END,
+      },
+    });
+    expect(b.sales).toMatchObject({
+      kind: "unavailable",
+      note: expect.stringMatching(/synced only to 2026-11-20/),
+    });
+    expect(b.tacos).toMatchObject({ kind: "unavailable" });
   });
 
   it("a day whose rows an import rejected is not covered", () => {

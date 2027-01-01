@@ -110,14 +110,46 @@ grain and last update.
 
 ## 5. Decisions needed
 
-Carried from docs/48 §5 (D-1 to D-7, still open), plus:
+Carried from docs/48 §5 (D-1 to D-7), plus the four below. **All were decided on January 1, 2027: D-8 by the owner, the rest under the owner's delegation (§5a).**
 
 | # | Decision | Default until decided |
 |---|---|---|
-| D-8 | Whether pull requests carrying an additive migration may be merged, which applies the migration on production at deploy. The brief asks for no production migration without explicit approval; the earlier standing instruction merged migrations | MI-01 is built and reviewed, then held for the owner's word before merging |
+| D-8 | Whether pull requests carrying an additive migration may be merged, which applies the migration on production at deploy. The brief asks for no production migration without explicit approval; the earlier standing instruction merged migrations | **Decided by the owner, January 1, 2027: approved for MI-01; MI-01 merged (PRs #413, #412).** Later migrations still need the owner's word |
 | D-9 | Who holds the new permissions (marketing intelligence view, advertising metrics view, budget and target manage, tier and action manage, marketing exports); in particular whether Deep sees contribution and break-even (D-5) | Added to Super Admin and Admin only; the owner assigns others |
 | D-10 | The baseline month for reconciliation (the brief suggests November 2026) | November 2026 if exports exist |
 | D-11 | Attribution policy: provider-reported only, labelled per platform, until a de-duplication method is approved | Provider-reported only |
+
+## 5a. Decisions taken January 1, 2027
+
+The owner approved the MI-01 migration (D-8) and delegated the marketing-analytics decisions to
+Claude on January 1, 2027, asking for the choices that give the most reliable insight and that can
+later carry supervised AI automation. Each choice below is a management-reporting policy, not an
+accounting entry: QuickBooks stays the accounting source of truth, and the owner or finance can
+reverse any of them. Governance decisions that are not about marketing measurement stay with the
+owner: who may see what inside the Super Admin's settings, the approval rules for price sends, and
+the competitor-photo terms questions.
+
+| # | Decision | Why |
+|---|---|---|
+| D-1 | **Net sales is the basis for every store-wide efficiency ratio (TACoS, MER, marketing cost ratio).** Net sales for an order = the store's total excluding tax (already after coupon and manual discounts), less shipping, handling and gift wrapping excluding tax, less its refunds, each capped at the order's total and reduced to its net-sales share of the grand total (a refund carries tax and shipping pro rata: an estimate until item-level refunds arrive with MI-03). A refund reduces the period of the order's date, not the refund's date, so a closed period can still fall as refunds arrive. An order in another currency, or whose net comes out below zero, counts as unmeasured. Orders that buy gift certificates count as sales for now. The screen shows net sales as a figure of its own, beside the ratios. Product-level allocation of order discounts and partial refunds is pro rata by line subtotal, delivered with the product grain (MI-03). | Profit-oriented ratios must use the sales the business keeps. Tax and shipping are pass-through; refunds and discounts are real reductions. Pro rata allocation is the standard method and needs no judgement per order, so a machine can apply it consistently. |
+| D-2 | Current cost may stand in for historical cost for management figures, always labelled "current-cost estimate". From MI-03 the order sync keeps the cost at the time of sale on each line, so history becomes actual over time. | A labelled estimate is useful today; recording cost at sale removes the estimate going forward. |
+| D-3 | Direct selling costs are entered by finance as rates per store (payment processing percentage plus fixed fee per order, platform fees) and as actual monthly fulfilment and shipping costs where known. Until entered, contribution after marketing stays unavailable. | The method is fixed now; only the rates are finance's to supply. |
+| D-4 / D-11 | **Two lenses, never merged.** Platform-reported conversions are used within each platform, to compare its own campaigns, labelled with the platform and its attribution model, and never summed across platforms. The business-truth lens is store orders: MER and TACoS from net sales and total spend. When GA4 is connected, a GA4 last non-direct click view is added as a third, cross-platform reference. Any claim that a channel "drove" sales uses the store lens, or all three side by side. | Platforms each claim the same sale, so summing them overstates results. Store orders count each sale once. Keeping the lenses apart is the common practice when data-driven attribution is not available, and it gives an automated system a fixed rule to follow. |
+| D-5 | Marketing readers (the agency included) see target ROAS and ACoS by tier, campaign performance, and contribution after marketing at store and campaign level. They do not see unit cost, per-product margin or per-product break-even. | The agency needs the targets to optimise against, not the cost sheet; tiers group products, so no single product's margin can be worked out. |
+| D-6 | Classifications, recommendation only, evaluated over a trailing 30 days: **wasted spend**, 30 or more clicks and no conversion, or spend of at least twice the target cost per acquisition with no conversion; **below break-even**, ROAS under break-even with at least 10 conversions; **insufficient data**, fewer than 10 conversions (never classed as good or bad); **scale candidate**, ROAS at least 20% above target with at least 10 conversions. | Minimum volumes stop a handful of clicks from triggering a decision. The thresholds are settings an Admin can change, and they classify only: nothing pauses, bids or moves budget. |
+| D-7 | Amazon and the U.S. store are in scope as their own store in USD. Figures are shown in their own currency first. A combined CAD total converts USD at the average of the stored Bank of Canada daily rates across the period (the daily rate for a single day), labelled with the rate and its dates; with no rate for the period, nothing is combined. | The rate source is already stored (January 1, 2027). A period average is the usual management convention, and the label keeps it auditable. |
+| D-9 | Super Admin and Admin hold every marketing permission. A marketing manager role holds view, advertising metrics, targets and exports. The agency role holds view, advertising metrics and advertising exports, and may propose budgets and targets but not approve them. Tiers, actions and approvals stay with Admin. Creating the roles and granting them to real accounts is the owner's action. | Least privilege, with the agency able to contribute proposals without approving its own work. |
+| D-10 | The reconciliation baseline is **November 2026**, if the exports exist, as the brief suggests. The performance baseline is the trailing 90 days to December 31, 2026, so the Black Friday and holiday weeks are diluted rather than setting the normal, with year-over-year comparison once twelve months of exports arrive. | A single complete month is enough to check the imports against the platforms; a 90-day baseline smooths seasonality for judging performance. |
+| Coverage | A figure covering the whole period is shown normally. A **store-wide ratio** needs spend for every day of the period, because dividing part of the days' spend by all of the days' sales would understate it; it is also withheld when the last order sync started before the period ends. On the sales side, net sales measured for at least 95% of the period's orders are used, marked with their coverage; below 95% the ratio is withheld. When the order sync is behind the period, the net sales total is withheld too. **Totals** are always shown with their coverage. **Automation (future) may act only on figures at 100% coverage from reconciled sources.** | People can read a clearly marked partial figure; an automated system cannot weigh the caveat, so it acts only on complete data. |
+
+### Automation readiness
+
+These choices are meant to carry supervised automation later, in this order: the system
+classifies (D-6) → recommends an action with its evidence → a person approves → only after a
+reviewed record of approved recommendations, and an owner decision, may a bounded action run by
+itself within limits. Every figure already carries its coverage and source in a machine-readable
+form; every recommendation and its outcome will be kept so the rules can be evaluated against what
+actually happened. Nothing in MI-01 to MI-04 changes an advertising account.
 
 ## 6. Access still needed
 
@@ -247,3 +279,27 @@ Not opened in a browser: the local database cannot take this migration (an unrel
 local migration is marked failed), and the page needs its tables. The figures are covered by the
 unit tests; the page by the type check, the build and review. Brand and tier labels for campaigns,
 targets, expenses and the remaining views are MI-04.
+
+## 10. MI-01c: the January 1, 2027 decisions applied (coded January 1, 2027)
+
+- §5a records the decisions; docs/48 §5 points to it.
+- **Net sales (D-1):** `sales-intelligence/net-sales.ts` reads only. It chooses orders by the
+  shared sale rule, then reads from each order's stored store record its total excluding tax, less
+  shipping, handling and wrapping excluding tax (the store's total is already after coupon and
+  manual discounts; the order columns hold shipping including tax and only the manual discount, so
+  they cannot give this). Refunds are deducted at their net-sales share of the order's grand total.
+  An order without the figures is left out and counted, so the figure carries its coverage.
+  Measured read-only on production for December 2026 on LifeSupply.ca: every order carried the
+  figures, none came out negative, and the 90-day read took about 50 ms.
+- **The screen:** store-wide efficiency shows net sales as its own figure and divides by it; the
+  labels read "TACoS (net sales)" and "Net sales per ad dollar (MER)". Line items are no longer
+  needed for these ratios. Net sales measured for at least 95% of orders are used, marked with
+  their coverage; below 95%, and whenever spend misses a day or the last order sync started before
+  the period ends, the ratios are withheld with the reason.
+- **Rejected rows:** when a confirmed spend import overlapping the period rejected rows, the
+  spend figure says so and points to Data Health, because a rejected row can leave one campaign's
+  day short while the day still counts as covered.
+
+D-2 to D-7 and D-9 to D-11 change nothing on the screen yet: they fix the method for MI-02 to
+MI-04 (cost at sale, selling-cost rates, the three attribution lenses, tier targets, the
+classifications, the FX convention and the roles).
