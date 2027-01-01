@@ -106,7 +106,14 @@ vi.mock("@/server/db/client", () => {
         where.userId.in.filter((id) => id === "u0").map((userId) => ({ userId })),
     },
     productStudioRunItem: {
-      findMany: async () => db.runWindows.map((run) => ({ run })),
+      findMany: async () =>
+        db.runWindows
+          .filter((run) => run.completedAt != null)
+          .map((run) => ({
+            startedAt: run.createdAt,
+            completedAt: run.completedAt,
+            run: { createdById: run.createdById },
+          })),
     },
     $queryRaw: async () => {
       db.locks += 1;

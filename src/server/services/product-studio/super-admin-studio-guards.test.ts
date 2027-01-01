@@ -50,7 +50,15 @@ vi.mock("@/server/db/client", () => {
     },
     productStudioRunItem: {
       findMany: async ({ where }: { where: { projectId: string } }) =>
-        where.projectId === "p" ? db.runs.map((run) => ({ run })) : [],
+        where.projectId === "p"
+          ? db.runs
+              .filter((run) => run.completedAt != null)
+              .map((run) => ({
+                startedAt: run.createdAt,
+                completedAt: run.completedAt,
+                run: { createdById: run.createdById },
+              }))
+          : [],
     },
     productStudioRun: { findUnique: async () => null },
     productStudioAsset: {

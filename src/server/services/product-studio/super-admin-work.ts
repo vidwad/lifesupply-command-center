@@ -81,17 +81,23 @@ export function isRunWork(
   );
 }
 
-/** The unattended runs that worked on a project, with their creators and spans. */
+/**
+ * The spans in which unattended runs worked on a project: from when the run
+ * took up this product to when it finished with it, with the run's creator.
+ * Only finished work counts: a run item not yet taken up, or never finished
+ * (a run that stalled), has no span, so a mark made by hand meanwhile stays
+ * protected rather than passing for the run's.
+ */
 export async function runWindowsFor(projectId: string): Promise<RunWindow[]> {
   const items = await prisma.productStudioRunItem.findMany({
-    where: { projectId },
-    select: { run: { select: { createdById: true, createdAt: true, completedAt: true } } },
+    where: { projectId, startedAt: { not: null }, completedAt: { not: null } },
+    select: { startedAt: true, completedAt: true, run: { select: { createdById: true } } },
   });
-  return items.map((item) => ({
-    createdById: item.run.createdById,
-    from: item.run.createdAt,
-    to: item.run.completedAt,
-  }));
+  return items.flatMap((item) =>
+    item.startedAt && item.completedAt
+      ? [{ createdById: item.run.createdById, from: item.startedAt, to: item.completedAt }]
+      : [],
+  );
 }
 
 /**

@@ -322,14 +322,26 @@ export async function setMainImage(args: {
       );
     }
   }
-  await prisma.productStudioProject.update({
-    where: { id: project.id },
+  // Only if the choice is still as read: a Super Admin's choice made in
+  // between is not overwritten.
+  const chosen = await prisma.productStudioProject.updateMany({
+    where: {
+      id: project.id,
+      mainImageAssetId: project.mainImageAssetId,
+      mainImageChosenById: project.mainImageChosenById,
+      mainImageChosenAt: project.mainImageChosenAt,
+    },
     data: {
       mainImageAssetId: args.assetId,
       mainImageChosenById: args.assetId ? args.actorUserId : null,
       mainImageChosenAt: args.assetId ? new Date() : null,
     },
   });
+  if (chosen.count === 0) {
+    throw new ProductStudioInputError(
+      "The main image changed meanwhile. Reload the page and try again.",
+    );
+  }
   await writeAudit({
     actorUserId: args.actorUserId,
     action: args.assetId ? "product_studio.main_image_set" : "product_studio.main_image_cleared",

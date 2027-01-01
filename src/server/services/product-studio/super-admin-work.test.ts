@@ -33,7 +33,15 @@ vi.mock("@/server/db/client", () => ({
     },
     productStudioRunItem: {
       findMany: async ({ where }: { where: { projectId: string } }) =>
-        where.projectId === "p" ? db.runs.map((run) => ({ run })) : [],
+        where.projectId === "p"
+          ? db.runs
+              .filter((run) => run.completedAt != null)
+              .map((run) => ({
+                startedAt: run.createdAt,
+                completedAt: run.completedAt,
+                run: { createdById: run.createdById },
+              }))
+          : [],
     },
   },
 }));
@@ -135,6 +143,15 @@ describe("a run's work and a person's", () => {
     ).toBe(true);
   });
 
+  it("a run that never finished with the product exempts nothing", async () => {
+    db.runs = [{ createdById: "vid", createdAt: FROM, completedAt: null }];
+    expect(
+      await mayChangeProjectWork(ADMIN, "p", [
+        { userId: "vid", at: new Date("2026-12-31T20:08:00Z") },
+      ]),
+    ).toBe(false);
+  });
+
   it("the main-image choice is a mark only while an image is chosen", () => {
     const at = new Date();
     expect(
@@ -143,6 +160,15 @@ describe("a run's work and a person's", () => {
     expect(
       mainImageMark({ mainImageAssetId: null, mainImageChosenById: "vid", mainImageChosenAt: at }),
     ).toEqual([]);
+  });
+});
+
+describe("run spans", () => {
+  it("come from the run's work on this product, finished only", () => {
+    const code = readFileSync(join(__dirname, "super-admin-work.ts"), "utf8");
+    expect(code).toContain(
+      "where: { projectId, startedAt: { not: null }, completedAt: { not: null } },",
+    );
   });
 });
 

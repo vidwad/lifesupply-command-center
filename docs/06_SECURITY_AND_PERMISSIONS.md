@@ -105,9 +105,11 @@ included).** In Product Studio, no one but a Super Admin may:
 - delete a project a Super Admin created.
 
 **What an unattended run did is the run's work.** A mark or main-image choice the run's creator set
-while that run was working on the project may be cleared by an Admin, whoever started the run (owner
-decision, 2026-12-31). What a Super Admin set by hand, before or after the run, stays protected.
-When a run's record is deleted its span is lost, and its marks are then treated as set by hand.
+while that run was working on this product (from when the run took the product up to when it
+finished with it) may be cleared by an Admin, whoever started the run (owner decision, 2026-12-31).
+What a Super Admin set by hand, before or after, stays protected; so does anything set while a run
+item is unfinished or stalled. When a run's record is deleted its spans are lost, and its marks are
+then treated as set by hand.
 
 A Super Admin is whoever holds `admin.manage_roles`, read from their roles now
 (`product-studio/super-admin-work.ts`); a person who loses the role loses this protection for their
