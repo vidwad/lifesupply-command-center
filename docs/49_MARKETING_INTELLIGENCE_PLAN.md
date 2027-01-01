@@ -1,0 +1,144 @@
+# 49 — Marketing Intelligence and product profitability: gap plan and stages
+
+**Status:** MI-00 (this plan and the metric additions) coded and verified locally on December 31,
+2026, at the owner's instruction of the same day. Nothing is connected to an advertising, search or
+feed source. **Companions:** `docs/48_PRODUCT_INTELLIGENCE_MARKETING_ROI_PLAN.md` (PI-01 and the
+data plan for Deep), `docs/47_PRODUCT_INTELLIGENCE.md` (the screen as built).
+
+The owner's brief of December 31, 2026 asks for a Marketing Intelligence screen under Marketing and
+a stronger Product Intelligence screen, on one shared data model, so management can see whether
+marketing produces profitable growth, down to campaign and, where the source allows, product. It
+extends docs/48's five stages rather than replacing them: PI-02 to PI-05 become MI-01 to MI-05 below.
+
+The brief's revenue and return figures are management targets, not measured performance. They are
+kept out of this repository, which is public, and will be entered as effective-dated targets in the
+Command Center once the target table exists (MI-01).
+
+## 1. What exists today (verified December 31, 2026)
+
+Checked in the code and, read-only, in production.
+
+| Area | State | Where |
+|---|---|---|
+| Metric contract (Figure type, actual/estimate, coverage, unavailable reasons, ratios from totals, audiences) | Built, tested (PI-01) | `services/product-intelligence/metrics.ts` |
+| Store economics, source statuses, reader permissions | Built; takes advertising figures but none are passed | `economics.ts`, `access.ts` |
+| Product Intelligence screen: classifications, profitability, market price, repeat purchase, costs to find | Built | `app/(dashboard)/products/intelligence/page.tsx` |
+| Sales, orders, lines under one sale rule, store-scoped keys, retired orders excluded | Built | `services/orders/sale-rule.ts` and DAT-01 work |
+| Order discounts, coupons, partial refunds | Measured per period, not allocated to products (D-1) | `product-intelligence/index.ts` |
+| Product cost | About 35% of recent sales costed (supplier sheets; the store holds almost none) | `classify.ts`, docs/47 §2 |
+| Historical cost of goods | Not held (4 of 2,876 recent lines carry an order cost) | docs/48 §1 |
+| Direct selling costs | Not held | docs/48 D-3 |
+| Advertising (Google Ads, Microsoft Ads) | **Not connected.** No table, no import | — |
+| GA4 | **Stale:** 30 store-level days per store, the latest May 10, 2026; no GA4 connection in production; the sync runs on an event only, with no schedule | `integrations/ga4/`, `website_metrics` |
+| GA4 purchase reconciliation | Built (transaction id to order) | `services/analytics/purchase-reconciliation*.ts` |
+| Search Console, Merchant Center | Not connected | — |
+| Email campaigns and metrics (Mailchimp) | Built; these are email, not paid media, and are not reused for ads | `services/marketing/campaign*.ts` |
+| Lifecycle cohorts, replenishment drafts, consent and suppression | Built, no-send canaries | `services/marketing/cohorts/`, `replenishment-drafts/` |
+| Tasks and approvals | Built (`Task` with polymorphic related entity, `Approval`) | `services/tasks`, `services/approvals` |
+| Financial budgets | Built for finance (`Budget`, `BudgetLine`); not marketing budgets | `services/financials` |
+| CSV export with formula-injection protection | Built | `services/exports/csv.ts` |
+| Spreadsheet upload, parse, preview, confirm | Built for supplier sheets (reusable pattern) | `services/pricing/supplier-price-update/` |
+| Exchange rates | Bank of Canada USD/CAD stored daily since 2026-12-31 (display conversion only; no finance-approved consolidation policy) | `services/fx/` |
+| Stores | LifeSupply.ca and WellmartMedical.com (BigCommerce, CAD); Balkowitsch Worldwide (Amazon US) exists with no orders or connection | `stores` |
+
+The December 30 review's findings still hold: no advertising data reaches the store economics, GA4
+is aggregate-only and stale, cost coverage is about a third of sales, and there is no marketing
+spend pipeline.
+
+## 2. Gap matrix against the brief
+
+| Brief section | Gap | Stage |
+|---|---|---|
+| §6 metric dictionary | Target ACoS and ROAS, contribution after all marketing, marketing cost ratio, a mixed-currency guard, the brief's worked examples as tests | **MI-00, done** |
+| §8 data model | Ad accounts per store, campaign dimension, campaign-day facts, conversion-action facts, advertised-item facts, item mapping registry, marketing targets and budgets, other marketing expenses, import runs | MI-01 |
+| §7.2 imports | Validated CSV import of a platform export: header mapping, preview, duplicate and total checks, a person's confirmation, reversible batch | MI-01 |
+| §4.H Data Health | One panel per store and source: state, first and last date, last run, rows, rejects, unmatched, stale threshold | MI-01 |
+| §3.1 screen | `/marketing/intelligence` with Overview, Channels and Campaigns, Data Health first; every figure from the shared library with its status | MI-01 (states only), MI-02 (figures once data is imported) |
+| §7 connectors | Google Ads and Microsoft Advertising read-only connectors behind one provider interface, daily, trailing attribution window, idempotent | MI-02 (needs access, docs/48 §4.1) |
+| §9.2 reconciliation | One baseline month: provider spend and conversions against the provider's own report; BigCommerce net sales against the baseline | MI-02 |
+| §4.E, §7 GA4, Search Console, Merchant Center | GA4 refresh with items and transactions, Search Console facts, Merchant Center offer and issue history | MI-03 (needs access) |
+| §5 Product Intelligence | Paid figures per product at valid grain, tiers A to E with approval, readiness, product drawer | MI-03, MI-04 |
+| §4.D customers | New and returning customers, cohorts by first order, repeat rates, observed lifetime revenue | MI-03 (reuses cohorts) |
+| §4.F budget and ROI | Editable budgets and targets, expenses, pacing | MI-01 tables, MI-04 screen |
+| §4.G actions | Worklist on the existing `Task` model, rules with thresholds and cooldown | MI-04 |
+| §11 exports | Filtered CSVs through `exports/csv.ts` | MI-04 |
+| §12 Phase 5 | UAT with Vid, Deep and Tyler; finance approval of definitions and the baseline | MI-05 |
+
+## 3. Stages
+
+Each stage is one or more pull requests, reviewed independently, merged after green CI.
+
+- **MI-00 Plan and metric foundation (done).** This document; `targetAcos`, `targetRoas`,
+  `contributionAfterMarketing`, `marketingCostRatio`, `sumInOneCurrency` and their dictionary
+  entries in `metrics.ts`; `metrics-fixtures.test.ts` runs the brief's §6 examples 1 to 7. No
+  migration, no screen change.
+- **MI-01 Marketing data foundation.** An additive migration (the entities of §4 below), a CSV
+  import of Google Ads and Microsoft Advertising campaign-day exports with preview and confirmation,
+  new permissions, the Marketing Intelligence route with Overview, Channels and Campaigns and Data
+  Health showing honest states ("not connected", "no import yet"), and targets held as
+  effective-dated configuration. Synthetic fixtures only in tests; no live figure in the
+  repository.
+- **MI-02 Paid media pilot and baseline reconciliation.** The first real import or connector for
+  LifeSupply.ca, one reconciled month, then twelve months. Gate: a rerun adds nothing, totals match
+  the platform's own report or the difference is explained.
+- **MI-03 GA4, feed, search, product economics.** GA4 items and transactions, Search Console,
+  Merchant Center, item mapping review queue, paid figures in Product Intelligence at valid grain,
+  customers and retention.
+- **MI-04 Screens, budgets, tiers, actions, exports.** Budget and ROI, tiers with approval, the
+  worklist, exports, executive dashboard links.
+- **MI-05 Acceptance.** UAT, finance approval of definitions and the baseline, runbook.
+
+## 4. Proposed MI-01 data model (additive)
+
+| Table | Grain and key |
+|---|---|
+| `ad_accounts` | Store × platform × external account id; currency, time zone, effective dates; unique on platform and external id |
+| `ad_campaigns` | Account × external campaign id; name, type, status, brand/non-brand and tier labels (explicitly unknown allowed) |
+| `ad_campaign_daily` | Account × campaign × date (account time zone); spend, impressions, clicks; import run; unique on account, campaign, date, so a rerun replaces |
+| `ad_conversion_daily` | Account × campaign × date × conversion action × attribution model and window; conversions (fractional kept), value; spend is never repeated here |
+| `ad_item_daily` | Account × campaign × date × item/offer id; a separate grain, never summed with campaign facts |
+| `ad_item_mappings` | Store × platform × item/offer id → product and variant; method, confidence, reviewer, effective dates; ambiguous and unmapped kept |
+| `marketing_targets` | Store × scope × period × metric; value, currency, version, effective dates, owner, comment; history kept |
+| `marketing_expenses` | Store × period × category (agency, creative, tools, other); amount, currency, whether media is included, allocation status |
+| `marketing_import_runs` | Source, store, file name and checksum, date range, rows read, stored, rejected, duplicates, confirmed by, reversed at |
+
+Amounts in their source currency at source precision (`Decimal`); no CAD and USD total without a
+finance-approved policy (D-7). Every figure on the screen carries its source, period, currency,
+grain and last update.
+
+## 5. Decisions needed
+
+Carried from docs/48 §5 (D-1 to D-7, still open), plus:
+
+| # | Decision | Default until decided |
+|---|---|---|
+| D-8 | Whether pull requests carrying an additive migration may be merged, which applies the migration on production at deploy. The brief asks for no production migration without explicit approval; the earlier standing instruction merged migrations | MI-01 is built and reviewed, then held for the owner's word before merging |
+| D-9 | Who holds the new permissions (marketing intelligence view, advertising metrics view, budget and target manage, tier and action manage, marketing exports); in particular whether Deep sees contribution and break-even (D-5) | Added to Super Admin and Admin only; the owner assigns others |
+| D-10 | The baseline month for reconciliation (the brief suggests November 2026) | November 2026 if exports exist |
+| D-11 | Attribution policy: provider-reported only, labelled per platform, until a de-duplication method is approved | Provider-reported only |
+
+## 6. Access still needed
+
+docs/48 §4 lists what Deep is asked for (Google Ads, Microsoft Advertising, Merchant Center, GA4,
+their ids and conversion definitions, twelve months of exports). The brief adds:
+
+- **Google Search Console:** read-only (restricted) user on each property, with the property per
+  store.
+- **Merchant Center:** the account and data source per store and market, and a sample of offer ids
+  against the store's SKU or product id.
+- **Windsor.ai:** whether a workspace exists and which connectors it holds. It is evaluated as a
+  read-only route only after its terms, quotas and fields are checked; live figures will not depend
+  on an ad hoc AI prompt or an MCP session.
+- **Finance:** agency and management fees, creative and tool costs by month and store, with whether
+  media spend is inside an agency invoice; direct selling costs (D-3).
+
+No password, API key or token is to be sent in chat, email, a ticket or a pull request: access is
+granted to a named LifeSupply account or by OAuth consent once a connector exists.
+
+## 7. Verification record (MI-00)
+
+- `pnpm typecheck`, `pnpm lint`, `pnpm format:check`, `pnpm test` and `pnpm build` on the branch.
+- `metrics-fixtures.test.ts`: the brief's examples 1 to 6 give the stated figures; example 7's
+  cases (partial cost coverage, missing cost, zero denominators, confirmed zeros, refunds, a source
+  not connected, mixed currencies) come out as explicit statuses, never inflated totals.
+- No migration, no screen change, no external call, no write to any store or platform.
