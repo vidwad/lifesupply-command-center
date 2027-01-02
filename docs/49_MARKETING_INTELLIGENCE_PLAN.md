@@ -429,3 +429,21 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   so its queries never pile up on the database (docs/44), and reading only the order sync's start
   time rather than the whole Data Health set. The card renders in its own Suspense boundary, so the
   rest of the dashboard never waits for it.
+
+## 17. MI-04g: brand and non-brand campaigns (coded January 2, 2027)
+
+- **Why:** a brand campaign bids on the store's own name; its returns come mostly from people
+  already looking for the store, so its ROAS flatters advertising as a whole. Splitting brand from
+  non-brand shows what advertising actually finds.
+- **Labels:** "Campaign labels" (`/marketing/intelligence/campaign-labels`, `marketing.manage_targets`,
+  linked from the targets page and the screen's header) marks each campaign brand, non-brand,
+  mixed or unknown. A suggestion from the campaign's name is shown beside each (the store's name
+  suggests brand; "non-brand" or "generic" suggests non-brand) and is never applied without a
+  person saving. `marketing-intelligence/brand.ts` writes only the campaigns' brand class and a
+  `marketing.campaigns_labelled` audit row listing each change; another store's campaign or an
+  unknown label is refused.
+- **Overview:** a "Brand and non-brand" table for accounts in the store's currency: campaigns,
+  spend and platform-reported ROAS per label, with unlabelled campaigns counted. A label's ROAS is
+  withheld unless every campaign in it reports conversions and their value for every day it
+  spent; unknown spend is never a zero.
+- Nothing here reaches an advertising account.
