@@ -254,6 +254,7 @@ export async function itemReviewQueue(storeId: string, now: Date = new Date()) {
     from: window.from,
     to: window.to,
   });
+  const seen = new Set<string>();
   const open = items
     .filter(
       (i) =>
@@ -263,10 +264,12 @@ export async function itemReviewQueue(storeId: string, now: Date = new Date()) {
     )
     // One row per platform and item, whatever currency it was advertised in:
     // the decision is per platform and item.
-    .filter(
-      (i, index, all) =>
-        all.findIndex((j) => j.platform === i.platform && j.itemId === i.itemId) === index,
-    )
+    .filter((i) => {
+      const key = `${i.platform}|${i.itemId}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
     .slice(0, QUEUE_SIZE);
   const candidateIds = [
     ...new Set(
