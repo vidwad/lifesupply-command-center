@@ -15,8 +15,8 @@ import { missing, type Figure } from "@/server/services/product-intelligence/met
 import { getNetSales } from "@/server/services/sales-intelligence/net-sales";
 
 import { classifyStoreCampaigns } from "./classify-store";
-import { storeDataHealth } from "./health";
-import { platformFigures, storeBlended, type StoreSales } from "./overview";
+import { ordersHeldThrough } from "./health";
+import { daysInPeriod, platformFigures, storeBlended, type StoreSales } from "./overview";
 import { resolvePeriod } from "./period";
 import { storeAdPerformance } from "./reads";
 import { buildWorklist } from "./worklist";
@@ -28,6 +28,8 @@ const DAY_MS = 86_400_000;
 export type StoreMarketingSummary = {
   storeId: string;
   storeName: string;
+  /** False when this store's figures could not be read; then nothing else is known. */
+  read: boolean;
   accounts: number;
   spend: Figure;
   tacos: Figure;
@@ -57,19 +59,19 @@ async function storeSummary(
       return {
         storeId: store.id,
         storeName: store.name,
+        read: true,
         accounts: 0,
         spend: none,
         tacos: none,
         worklist: 0,
       };
     }
-    const health = await storeDataHealth(store.id, now);
+    const syncedAt = await ordersHeldThrough(store.id);
     const periodEnd = new Date(Date.parse(window.to + "T00:00:00Z") + DAY_MS);
     const net = await getNetSales(
       { from: new Date(window.from + "T00:00:00Z"), to: periodEnd },
       { storeId: store.id, currency: STORE_CURRENCY },
     ).catch(() => null);
-    const syncedAt = health.find((h) => h.key === "orders")?.heldThrough ?? null;
     const sales: StoreSales = !syncedAt
       ? { kind: "not_synced" }
       : !net
@@ -82,7 +84,7 @@ async function storeSummary(
             syncedAt,
             periodEnd,
           };
-    const days = Math.round((Date.parse(window.to) - Date.parse(window.from)) / DAY_MS) + 1;
+    const days = daysInPeriod(window.from, window.to);
     const blended = storeBlended({
       platforms: accounts.map((a) => platformFigures(a, days)),
       storeCurrency: STORE_CURRENCY,
@@ -92,6 +94,7 @@ async function storeSummary(
     return {
       storeId: store.id,
       storeName: store.name,
+      read: true,
       accounts: accounts.length,
       spend: blended.spend,
       tacos: blended.tacos,
@@ -103,6 +106,7 @@ async function storeSummary(
     return {
       storeId: store.id,
       storeName: store.name,
+      read: false,
       accounts: 0,
       spend: unread,
       tacos: unread,
@@ -117,6 +121,11 @@ export async function loadMarketingSummary(now: Date): Promise<MarketingSummary>
   const stores = await listIntelligenceStores();
   const out: StoreMarketingSummary[] = [];
   for (const store of stores) out.push(await storeSummary(store, now, window));
+  // When nothing could be read, fail the load so the cache keeps nothing and
+  // the card is left out, rather than caching "no account" for ten minutes.
+  if (out.length > 0 && out.every((store) => !store.read)) {
+    throw new Error("No store's marketing figures could be read");
+  }
   return { from: window.from, to: window.to, stores: out };
 }
 

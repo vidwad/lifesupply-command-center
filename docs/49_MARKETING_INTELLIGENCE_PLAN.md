@@ -421,6 +421,11 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   screen), and how many campaigns the worklist holds, linking to the store's Marketing
   Intelligence page and its worklist. Before any account or import exists it says so and links to
   Data Health.
+- **Honest states:** each figure carries its qualifier as on the screen (days imported, why TACoS
+  is withheld); a store that could not be read says so, never "nothing connected"; when no store
+  could be read the load fails, so nothing false is cached and the card is left out.
 - **Load:** `marketing-intelligence/dashboard-summary.ts` is the same for every reader, so it is
   loaded once and shared for ten minutes (stale-while-revalidate), reading stores one after another
-  so its queries never pile up on the database (docs/44).
+  so its queries never pile up on the database (docs/44), and reading only the order sync's start
+  time rather than the whole Data Health set. The card renders in its own Suspense boundary, so the
+  rest of the dashboard never waits for it.
