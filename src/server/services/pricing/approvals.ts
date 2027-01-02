@@ -18,6 +18,7 @@ import { FEATURE_FLAGS } from "@/lib/feature-flags";
 import { writeAudit } from "@/server/audit";
 import { prisma } from "@/server/db/client";
 import { requireFeature } from "@/server/services/feature-flags";
+import { mayChangeWorkOf } from "@/server/services/super-admin";
 
 import {
   canApprove,
@@ -49,12 +50,41 @@ async function loadForDecision(recommendationId: string) {
           currentSalePrice: true,
           currentEffectivePrice: true,
           pricingRunId: true,
+          pricingRun: { select: { createdById: true } },
         },
       },
     },
   });
   if (!row) throw new PricingValidationError("Recommendation not found.");
   return row;
+}
+
+/**
+ * A recommendation in a Super Admin's pricing run is approved or rejected
+ * only by a Super Admin (owner decision, January 1, 2027); a Super Admin may
+ * decide their own run's recommendations, so they never wait on a second
+ * person.
+ */
+async function assertMayDecide(
+  actorUserId: string,
+  actorPermissions: readonly string[],
+  row: LoadedRow,
+  intent: "approve" | "reject",
+): Promise<void> {
+  const owner = row.pricingRunItem?.pricingRun?.createdById ?? null;
+  if (!(await mayChangeWorkOf(actorPermissions, [owner]))) {
+    await writeAudit({
+      actorUserId,
+      action: "pricing.recommendation_approval_refused",
+      entityType: "PriceRecommendation",
+      entityId: row.id,
+      beforeData: { status: row.status },
+      afterData: { ...auditContext(row), intent, refusedBecause: "super_admin_work" },
+    });
+    throw new PricingValidationError(
+      "A Super Admin created this pricing run, so only a Super Admin can approve or reject its recommendations.",
+    );
+  }
 }
 
 type LoadedRow = Awaited<ReturnType<typeof loadForDecision>>;
@@ -144,12 +174,14 @@ export async function markExpired(args: {
 
 export async function approveRecommendation(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   recommendationId: string;
   now?: Date;
 }): Promise<{ id: string; status: string }> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const now = args.now ?? new Date();
   const row = await loadForDecision(args.recommendationId);
+  await assertMayDecide(args.actorUserId, args.actorPermissions, row, "approve");
 
   const verdict = canApprove(toRecommendationLike(row), toRunItemLike(row), now);
   if (!verdict.allowed) {
@@ -204,6 +236,7 @@ export async function approveRecommendation(args: {
 
 export async function rejectRecommendation(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   recommendationId: string;
   reason: string;
   now?: Date;
@@ -211,6 +244,7 @@ export async function rejectRecommendation(args: {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const now = args.now ?? new Date();
   const row = await loadForDecision(args.recommendationId);
+  await assertMayDecide(args.actorUserId, args.actorPermissions, row, "reject");
 
   const verdict = canReject({ status: row.status }, args.reason);
   if (!verdict.allowed) {

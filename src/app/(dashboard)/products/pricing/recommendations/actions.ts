@@ -96,7 +96,11 @@ export async function approveRecommendationAction(
   const recommendationId = String(formData.get("recommendationId") ?? "");
 
   try {
-    await approveRecommendation({ actorUserId: user.id, recommendationId });
+    await approveRecommendation({
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      recommendationId,
+    });
     revalidateDecision(recommendationId);
     return {
       ok:
@@ -122,7 +126,12 @@ export async function rejectRecommendationAction(
   }
 
   try {
-    await rejectRecommendation({ actorUserId: user.id, recommendationId, reason });
+    await rejectRecommendation({
+      actorUserId: user.id,
+      actorPermissions: user.permissions,
+      recommendationId,
+      reason,
+    });
     revalidateDecision(recommendationId);
     return { ok: "Rejected. No price was changed." };
   } catch (error) {

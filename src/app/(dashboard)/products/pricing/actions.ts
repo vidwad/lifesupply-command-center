@@ -167,7 +167,7 @@ export async function saveRuleAction(
         input,
       });
     } else {
-      await createPricingRule({ actorUserId: user.id, input });
+      await createPricingRule({ actorUserId: user.id, actorPermissions: user.permissions, input });
     }
   } catch (error) {
     return actionError(error, "Could not save the pricing rule.");

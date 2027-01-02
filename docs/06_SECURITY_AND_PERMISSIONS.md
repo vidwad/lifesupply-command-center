@@ -126,6 +126,21 @@ The same holds outside Product Studio (owner decisions, 2026-12-31;
 - replace a Super Admin's pricing rule: within a scope their rule governs ahead of newer ones;
 - cancel a draft pricing run a Super Admin created.
 
+Owner decisions, January 1, 2027 ("Yes but super admin should not need further approvals if not
+needed. Or they can approve their own"):
+- **Store rules:** only a Super Admin can set a store rule that overrides a Super Admin's global
+  pricing rule. Creating, editing or switching on such a store rule is refused to anyone else, and
+  when the governing rule is chosen a store rule someone else set up gives way to a Super Admin's
+  global rule (`pricing/rule-resolution.ts`, `pickStoreOrGlobal`).
+- **Approvals:** recommendations in a pricing run a Super Admin created are approved or rejected
+  only by a Super Admin (`pricing/approvals.ts`); and the store-write approvals on a supplier price
+  update (sending its prices, hiding listings, creating products) are decided only by a Super Admin
+  when a Super Admin created or approved the update or asked for the approval
+  (`approvals/index.ts`, `SUPPLIER_UPDATE_APPROVAL_TYPES`).
+- **Self-approval:** a Super Admin may approve their own update, run, recommendation or request, so
+  they never wait on a second person. The decision is still recorded and audited with who and
+  when. The feature flags stay separate switches.
+
 ## 4.7 Customer Service
 
 Access to customer profiles, orders, order status, support tasks, and customer notes. Restricted from full financials, investor data, admin settings, and sensitive integrations.

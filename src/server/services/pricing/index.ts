@@ -27,6 +27,7 @@ import {
   type CompetitorInput,
   type PricingRuleInput,
 } from "./validation";
+import { governingGlobalRule } from "./rule-resolution";
 
 export { PricingValidationError };
 
@@ -228,6 +229,24 @@ function isGlobalRule(rule: {
   return !rule.storeId && !rule.categoryId && !rule.productId && !rule.productVariantId;
 }
 
+/**
+ * Only a Super Admin can set a store rule that overrides a Super Admin's
+ * global rule (owner decision, January 1, 2027). Checked when a store rule is
+ * created, edited or switched on; resolution holds to it as well.
+ */
+async function assertMayOverrideGlobalRule(
+  actorPermissions: readonly string[],
+  rule: { storeId: string | null; enabled: boolean },
+): Promise<void> {
+  if (!rule.storeId || !rule.enabled || isSuperAdmin(actorPermissions)) return;
+  const global = await governingGlobalRule();
+  if (global?.bySuperAdmin) {
+    throw new PricingValidationError(
+      "The global rule is a Super Admin's, so only a Super Admin can set a store rule that overrides it.",
+    );
+  }
+}
+
 async function assertNotLastGlobalRule(id: string): Promise<void> {
   const rule = await prisma.pricingRule.findUniqueOrThrow({ where: { id } });
   if (!isGlobalRule(rule) || !rule.enabled) return;
@@ -250,10 +269,15 @@ async function assertNotLastGlobalRule(id: string): Promise<void> {
 
 export async function createPricingRule(args: {
   actorUserId: string;
+  actorPermissions: readonly string[];
   input: PricingRuleInput;
 }): Promise<string> {
   await requireFeature(FEATURE_FLAGS.PRICING_INTELLIGENCE);
   const input = validatePricingRuleInput(args.input);
+  await assertMayOverrideGlobalRule(args.actorPermissions, {
+    storeId: input.storeId ?? null,
+    enabled: input.enabled,
+  });
   const existing = await prisma.pricingRule.findUnique({ where: { name: input.name } });
   if (existing) throw new PricingValidationError(`A rule named "${input.name}" already exists.`);
   if (input.storeId) {
@@ -283,6 +307,10 @@ export async function updatePricingRule(args: {
   const input = validatePricingRuleInput(args.input);
   const before = await prisma.pricingRule.findUniqueOrThrow({ where: { id: args.id } });
   await assertMayChangePricingRecord(args.actorPermissions, before.createdById, "rule");
+  await assertMayOverrideGlobalRule(args.actorPermissions, {
+    storeId: input.storeId ?? null,
+    enabled: input.enabled,
+  });
   const clash = await prisma.pricingRule.findUnique({ where: { name: input.name } });
   if (clash && clash.id !== args.id) {
     throw new PricingValidationError(`A rule named "${input.name}" already exists.`);
@@ -320,6 +348,10 @@ export async function setPricingRuleEnabled(args: {
   const before = await prisma.pricingRule.findUniqueOrThrow({ where: { id: args.id } });
   await assertMayChangePricingRecord(args.actorPermissions, before.createdById, "rule");
   if (before.enabled === args.enabled) return;
+  await assertMayOverrideGlobalRule(args.actorPermissions, {
+    storeId: before.storeId,
+    enabled: args.enabled,
+  });
   if (!args.enabled) await assertNotLastGlobalRule(args.id);
   await prisma.pricingRule.update({ where: { id: args.id }, data: { enabled: args.enabled } });
   await writeAudit({

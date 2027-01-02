@@ -124,7 +124,7 @@ import {
   updatePricingCompetitor,
 } from "./index";
 import { planObservationBatch } from "./observations";
-import { pickGoverningRule } from "./rule-resolution";
+import { pickGoverningRule, pickStoreOrGlobal } from "./rule-resolution";
 import { cancelDraftPricingRun, resolveMinCostMultiplier } from "./runs";
 import { requestStopSupplierPriceRun, startSupplierPriceRun } from "./supplier-price-send/run";
 import {
@@ -295,7 +295,11 @@ describe("rules: every change is guarded", () => {
 
   it("records who created a rule", async () => {
     const { createPricingRule } = await import("./index");
-    await createPricingRule({ actorUserId: "amy", input: { ...ruleInput, name: "Amy's rule" } });
+    await createPricingRule({
+      actorUserId: "amy",
+      actorPermissions: ADMIN,
+      input: { ...ruleInput, name: "Amy's rule" },
+    });
     expect(db.rules.at(-1)).toMatchObject({ name: "Amy's rule", createdById: "amy" });
   });
 
@@ -554,5 +558,84 @@ describe("the guards the last review asked to test", () => {
     expect(reread).toBeGreaterThan(0);
     expect(reread).toBeLessThan(fetch);
     expect(check).toContain("!canContactCompetitor(current, { checksInLastHour: 0 }).allowed");
+  });
+});
+
+describe("store rules over a Super Admin's global rule (owner decision, 2027-01-01)", () => {
+  const globalBy = (createdById: string | null) => ({
+    id: "g",
+    name: "Global",
+    createdById,
+    storeId: null,
+    enabled: true,
+    minCostMultiplier: 1.4,
+    updatedAt: new Date("2026-10-01"),
+  });
+  const storeBy = (createdById: string) => ({
+    id: "s",
+    name: "Store rule",
+    createdById,
+    storeId: "store-1",
+    enabled: true,
+    minCostMultiplier: 1.1,
+    updatedAt: new Date("2026-12-01"),
+  });
+
+  it("an Admin cannot create a store rule while the global rule is a Super Admin's", async () => {
+    const { createPricingRule } = await import("./index");
+    for (const owner of ["vid", null]) {
+      db.rules = [globalBy(owner)];
+      db.writes = [];
+      await expect(
+        createPricingRule({
+          actorUserId: "amy",
+          actorPermissions: ADMIN,
+          input: { ...ruleInput, name: "Amy's store rule", storeId: "store-1", enabled: true },
+        }),
+      ).rejects.toThrow(/only a Super Admin can set a store rule/);
+      expect(db.writes).toEqual([]);
+    }
+  });
+
+  it("a Super Admin can; an Admin can when the global rule is an Admin's", async () => {
+    const { createPricingRule } = await import("./index");
+    db.rules = [globalBy("vid")];
+    await createPricingRule({
+      actorUserId: "vid",
+      actorPermissions: SUPER,
+      input: { ...ruleInput, name: "Vid's store rule", storeId: "store-1", enabled: true },
+    });
+    db.rules = [globalBy("bob")];
+    await createPricingRule({
+      actorUserId: "amy",
+      actorPermissions: ADMIN,
+      input: { ...ruleInput, name: "Amy's store rule", storeId: "store-1", enabled: true },
+    });
+    expect(db.writes).toEqual(["rule:create", "rule:create"]);
+  });
+
+  it("an Admin cannot switch on a store rule over a Super Admin's global rule", async () => {
+    db.rules = [globalBy("vid"), { ...storeBy("amy"), enabled: false }];
+    await expect(
+      setPricingRuleEnabled({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        id: "s",
+        enabled: true,
+      }),
+    ).rejects.toThrow(/only a Super Admin can set a store rule/);
+    expect(db.writes).toEqual([]);
+  });
+
+  it("a store rule someone else set up gives way to a Super Admin's global rule", async () => {
+    db.rules = [globalBy("vid"), storeBy("amy")];
+    expect(await resolveMinCostMultiplier("store-1")).toBe(1.4);
+    db.rules = [globalBy("vid"), storeBy("vid")];
+    expect(await resolveMinCostMultiplier("store-1")).toBe(1.1);
+    db.rules = [globalBy("bob"), storeBy("amy")];
+    expect(await resolveMinCostMultiplier("store-1")).toBe(1.1);
+    expect(pickStoreOrGlobal(null, { createdById: "vid" }, new Set(["vid"]))).toEqual({
+      createdById: "vid",
+    });
   });
 });
