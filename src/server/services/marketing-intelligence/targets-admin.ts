@@ -20,6 +20,7 @@ import { PLATFORM_LABEL } from "./overview";
 import { isIsoDay } from "./period";
 import { BUDGET_METRIC } from "./budget";
 import { TARGET_METRICS } from "./targets";
+import { TIERS } from "./tiers";
 
 /**
  * Everything the targets page sets: the classification targets, and the
@@ -39,6 +40,7 @@ export const TARGET_SCOPES = {
   store: "Whole store",
   channel: "Platform",
   campaign: "Campaign",
+  tier: "Product tier",
 } as const;
 export type TargetScope = keyof typeof TARGET_SCOPES;
 
@@ -97,10 +99,22 @@ export function validateTargetInput(input: TargetInput): ValidTarget {
   if (scope === "campaign" && !scopeRef) {
     throw new TargetValidationError("Choose the campaign the target is for.");
   }
+  if (scope === "tier" && (!scopeRef || !Object.hasOwn(TIERS, scopeRef))) {
+    throw new TargetValidationError("Choose the tier, A to E, the target is for.");
+  }
   if (!Object.values(SETTABLE_METRICS).includes(input.metric as never)) {
     throw new TargetValidationError(
       "Choose a target ROAS, a break-even ROAS, a target cost per acquisition or a media budget.",
     );
+  }
+  // A tier groups products across campaigns and currencies, so it takes a
+  // ratio (ROAS), never an amount.
+  if (
+    scope === "tier" &&
+    input.metric !== TARGET_METRICS.roas &&
+    input.metric !== TARGET_METRICS.breakEvenRoas
+  ) {
+    throw new TargetValidationError("A tier takes a target ROAS or a break-even ROAS.");
   }
   const budget = input.metric === BUDGET_METRIC;
   if (budget && scope === "campaign") {
@@ -222,7 +236,11 @@ export async function listStoreTargets(storeId: string, today: Date = new Date()
         ? TARGET_SCOPES.store
         : r.scope === "channel"
           ? (PLATFORM_LABEL[r.scopeRef ?? ""] ?? r.scopeRef ?? "Unknown platform")
-          : (campaignName.get(r.scopeRef ?? "") ?? "Campaign no longer held"),
+          : r.scope === "tier"
+            ? Object.hasOwn(TIERS, r.scopeRef ?? "")
+              ? `Tier ${TIERS[r.scopeRef as keyof typeof TIERS].label}`
+              : "Unknown tier"
+            : (campaignName.get(r.scopeRef ?? "") ?? "Campaign no longer held"),
     metric: r.metric,
     metricLabel: TARGET_METRIC_LABEL[r.metric] ?? r.metric,
     value: Number(r.value),

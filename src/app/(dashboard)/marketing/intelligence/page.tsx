@@ -43,6 +43,12 @@ import {
 } from "@/server/services/marketing-intelligence/budget";
 import { BRAND_CLASSES, brandSplit } from "@/server/services/marketing-intelligence/brand";
 import { storeItemPerformance } from "@/server/services/marketing-intelligence/items";
+import { storeTargetsInForce } from "@/server/services/marketing-intelligence/targets";
+import {
+  tierSummary,
+  TIER_VERDICT_LABEL,
+} from "@/server/services/marketing-intelligence/tier-summary";
+import { TIERS } from "@/server/services/marketing-intelligence/tiers";
 import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
 import {
   buildWorklist,
@@ -228,6 +234,19 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           },
         )
       : null;
+  // Tier targets in force at the period's end, for the "By tier" table.
+  const tierRows =
+    view === "products" && productItems && !productItems.tooMany
+      ? tierSummary(
+          productItems.items,
+          await storeTargetsInForce({ storeId, from: period.from, to: period.to }).catch(
+            (error: unknown) => {
+              console.warn("marketing-intelligence: tier targets read failed", error);
+              return [];
+            },
+          ),
+        )
+      : [];
   // The worklist always judges the trailing 30 days, whatever period is shown.
   const worklist = view === "worklist" ? await readWorklist(storeId, now) : null;
   const worklistFlash =
@@ -392,7 +411,10 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
         />
       ) : null}
       {view === "products" ? (
-        <ProductItems data={productItems} storeId={storeId} canDecide={canManageTargets} />
+        <>
+          <TierTable rows={tierRows} />
+          <ProductItems data={productItems} storeId={storeId} canDecide={canManageTargets} />
+        </>
       ) : null}
       {view === "worklist" && worklist ? (
         <Worklist
@@ -480,6 +502,54 @@ function BrandSplitCard({
             </TBody>
           </DataTable>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+function TierTable({ rows }: { rows: ReturnType<typeof tierSummary> }) {
+  if (rows.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">By tier</CardTitle>
+        <CardDescription>
+          Matched advertised products grouped by their approved tier, per currency, against the
+          tier&apos;s target ROAS and break-even ROAS on the targets page. ROAS is
+          platform-reported; a verdict needs every day&apos;s conversion value and at least{" "}
+          {CLASSIFICATION_RULES.minConversions} conversions. Recommendation only.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <DataTable>
+          <THead>
+            <TR>
+              <TH>Tier</TH>
+              <TH className="text-right">Products</TH>
+              <TH className="text-right">Spend</TH>
+              <TH className="text-right">ROAS</TH>
+              <TH className="text-right">Target / break-even</TH>
+              <TH>Verdict</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {rows.map((r) => (
+              <TR key={`${r.tier ?? "none"}|${r.currency}`}>
+                <TD>{r.tier ? TIERS[r.tier].label : "No approved tier"}</TD>
+                <TD className="text-right tabular-nums">{r.items}</TD>
+                <TD className="text-right tabular-nums">{formatCurrency(r.spend, r.currency)}</TD>
+                <TD className="text-right tabular-nums">
+                  {r.roas == null ? "Unknown" : `${r.roas.toFixed(2)}x`}
+                </TD>
+                <TD className="text-right text-xs tabular-nums">
+                  {r.targetRoas ? `${r.targetRoas}x` : "—"} /{" "}
+                  {r.breakEvenRoas ? `${r.breakEvenRoas}x` : "—"}
+                </TD>
+                <TD className="text-xs">{TIER_VERDICT_LABEL[r.verdict]}</TD>
+              </TR>
+            ))}
+          </TBody>
+        </DataTable>
       </CardContent>
     </Card>
   );

@@ -534,3 +534,19 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   product with that SKU appears later), and leaves the matched share of item spend altogether
   (decided under the owner's delegation, §5a): it is spend on something that is not a store
   product, so it neither counts as matched nor against it.
+
+## 21. MI-04i: targets by tier (coded January 2, 2027)
+
+- **Targets page:** a new scope, "Product tier" (A to E), takes a target ROAS or a break-even ROAS,
+  never an amount (a tier groups products across campaigns and currencies). The campaign
+  classifications (§11) do not read tier targets, because campaigns are not product grain.
+- **Products view, "By tier":** the period's advertised products matched to a product (§19, §20)
+  grouped by their approved tier (§18), per currency, with spend, platform-reported ROAS, the
+  tier's target and break-even in force at the period's end, and a verdict under the same rules as
+  the classifications: ROAS only when every item reports conversions and their value for every day,
+  a verdict only from ten conversions, break-even before target, and "20% or more above target".
+  Matched products with no approved tier are a row of their own; suggested, ambiguous, unmatched
+  and "not a store product" items are left out. `marketing-intelligence/tier-summary.ts` (pure).
+  Recommendation only.
+- This is D-5's "targets by tier": the agency can work to tier targets without unit costs or
+  per-product margins.

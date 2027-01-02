@@ -62,7 +62,9 @@ export async function setTargetAction(form: FormData): Promise<void> {
             ? text(form, "platform")
             : scope === "campaign"
               ? text(form, "campaign")
-              : null,
+              : scope === "tier"
+                ? text(form, "tier")
+                : null,
         metric: text(form, "metric"),
         value: text(form, "value"),
         currency: text(form, "currency") || null,
