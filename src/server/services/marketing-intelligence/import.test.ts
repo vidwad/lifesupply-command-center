@@ -681,6 +681,7 @@ describe("boundaries", () => {
             "adCampaignDaily",
             "adConversionDaily",
             "marketingTarget",
+            "productTier",
           ],
           `${file}: ${model}`,
         ).toContain(model);

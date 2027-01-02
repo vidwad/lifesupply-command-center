@@ -470,6 +470,7 @@ model Product {
   competitorUrls   ProductCompetitorUrl[]
   supplyListLines  SupplyListLine[]
   reorderDraftLines ReorderDraftLine[]
+  tiers            ProductTier[]
 
   /// BigCommerce ids are unique only within a store (DAT-01j, December 10, 2026):
   /// the key is scoped by storeId so two stores' records never share a row.
@@ -3921,4 +3922,30 @@ model MarketingExpense {
 
   @@index([storeId, periodStart])
   @@map("marketing_expenses")
+}
+
+/// A product's strategic tier, A to E (docs/49 §18, owner approval
+/// 2027-01-02): proposed by a person, approved or rejected by another (a
+/// Super Admin may approve their own). Only an approved tier counts; a newer
+/// approval supersedes the old one, and nothing is deleted.
+model ProductTier {
+  id           String    @id @default(cuid())
+  productId    String
+  /// A, B, C, D or E.
+  tier         String
+  /// proposed, approved, rejected or superseded.
+  status       String    @default("proposed")
+  reason       String?
+  proposedById String?
+  proposedAt   DateTime  @default(now())
+  decidedById  String?
+  decidedAt    DateTime?
+  decisionNote String?
+  supersededAt DateTime?
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([productId, status])
+  @@index([status, proposedAt])
+  @@map("product_tiers")
 }
