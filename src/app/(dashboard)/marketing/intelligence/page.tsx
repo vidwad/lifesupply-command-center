@@ -48,6 +48,17 @@ import {
   otherMarketingFigure,
   type ExpenseRow,
 } from "@/server/services/marketing-intelligence/expenses";
+import {
+  cohortDisplay,
+  customerFigures,
+  customersStaleReason,
+  readCustomerRetention,
+  type CustomerRetentionRead,
+} from "@/server/services/marketing-intelligence/customers";
+import {
+  COHORT_MONTHS,
+  REPEAT_WINDOWS,
+} from "@/server/services/sales-intelligence/customer-retention";
 import { storeItemPerformance } from "@/server/services/marketing-intelligence/items";
 import { storeTargetsInForce } from "@/server/services/marketing-intelligence/targets";
 import {
@@ -84,6 +95,7 @@ const VIEWS = {
   overview: "Overview",
   campaigns: "Channels & Campaigns",
   products: "Products",
+  customers: "Customers",
   worklist: "Worklist",
   health: "Data Health",
 } as const;
@@ -199,10 +211,12 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
   const periodStart = new Date(period.from + "T00:00:00Z");
   const periodEnd = new Date(Date.parse(period.to + "T00:00:00Z") + 86_400_000);
   const [accounts, health, salesRead] = await Promise.all([
-    view === "health" || view === "worklist" || view === "products"
+    view === "health" || view === "worklist" || view === "products" || view === "customers"
       ? Promise.resolve([])
       : storeAdPerformance({ storeId, from: period.from, to: period.to }),
-    view === "health" || view === "overview" ? storeDataHealth(storeId, now) : Promise.resolve([]),
+    view === "health" || view === "overview" || view === "customers"
+      ? storeDataHealth(storeId, now)
+      : Promise.resolve([]),
     view === "overview"
       ? getNetSales(
           { from: periodStart, to: periodEnd },
@@ -264,6 +278,23 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
               daysCovered: productItems.daysCovered,
               periodDays: productItems.periodDays,
             };
+  // New and returning customers, and first-order cohorts (docs/49 §23).
+  const customerStale =
+    view === "customers" ? customersStaleReason(ordersSyncedAt, periodEnd) : null;
+  const customerRead: CustomerRetentionRead | null =
+    view === "customers" && ordersSyncedAt
+      ? await readCustomerRetention({
+          storeId,
+          from: period.from,
+          to: period.to,
+          currency: STORE_CURRENCY,
+          now,
+          ordersSyncedAt,
+        }).catch((error: unknown) => {
+          console.warn("marketing-intelligence: customer read failed", error);
+          return null;
+        })
+      : null;
   // The worklist always judges the trailing 30 days, whatever period is shown.
   const worklist = view === "worklist" ? await readWorklist(storeId, now) : null;
   const worklistFlash =
@@ -454,6 +485,9 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           <ProductItems data={productItems} storeId={storeId} canDecide={canManageTargets} />
         </>
       ) : null}
+      {view === "customers" ? (
+        <CustomersView read={customerRead} stale={customerStale} synced={ordersSyncedAt != null} />
+      ) : null}
       {view === "worklist" && worklist ? (
         <Worklist
           storeId={storeId}
@@ -479,6 +513,191 @@ async function readWorklist(storeId: string, now: Date) {
     console.warn("marketing-intelligence: worklist read failed", error);
     return { window, read: false, accounts: 0, items: [] as WorklistItem[], tasks: new Map() };
   }
+}
+
+function CustomersView({
+  read,
+  stale,
+  synced,
+}: {
+  read: CustomerRetentionRead | null;
+  stale: ReturnType<typeof customersStaleReason>;
+  synced: boolean;
+}) {
+  if (!synced) {
+    return (
+      <Card>
+        <CardContent className="py-4 text-sm text-muted-foreground">
+          No successful order sync for this store yet, so there are no customer figures.
+        </CardContent>
+      </Card>
+    );
+  }
+  if (!read) {
+    return (
+      <Card>
+        <CardContent className="py-4 text-sm text-muted-foreground">
+          Customer figures could not be read just now. Reload the page to try again.
+        </CardContent>
+      </Card>
+    );
+  }
+  const f = customerFigures(read.period, stale?.kind === "stale" ? stale.reason : null);
+  const cohorts = cohortDisplay(read.cohorts);
+  const pct = (share: number) => `${(share * 100).toFixed(1)}%`;
+  return (
+    <div className="space-y-4">
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">New and returning customers</CardTitle>
+          <CardDescription>
+            Customers with a sale order in the period: new when their first sale order falls in it,
+            returning when it fell before. Guest checkouts count as customers, identified by email.
+            From the store&apos;s synced orders; net sales exclude tax and shipping, after refunds.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <FigureTile
+              label="Customers buying"
+              definition="Distinct customers with a sale order in the period"
+              figure={f.buyers}
+              unit="count"
+              currency={STORE_CURRENCY}
+            />
+            <FigureTile
+              label="New customers"
+              definition="Customers whose first sale order is in the period"
+              figure={f.newCustomers}
+              unit="count"
+              currency={STORE_CURRENCY}
+            />
+            <FigureTile
+              label="Returning customers"
+              definition="Customers whose first sale order was before the period"
+              figure={f.returningCustomers}
+              unit="count"
+              currency={STORE_CURRENCY}
+            />
+            <FigureTile
+              label="Returning share"
+              definition="Returning ÷ (new + returning) customers"
+              figure={f.returningShare}
+              unit="percent"
+              currency={STORE_CURRENCY}
+            />
+            <FigureTile
+              label="Net sales, new customers"
+              definition="Net sales of new customers' sale orders in the period"
+              figure={f.newNetSales}
+              unit="currency"
+              currency={STORE_CURRENCY}
+            />
+            <FigureTile
+              label="Net sales, returning customers"
+              definition="Net sales of returning customers' sale orders in the period"
+              figure={f.returningNetSales}
+              unit="currency"
+              currency={STORE_CURRENCY}
+            />
+            <FigureTile
+              label="Per new customer"
+              definition="Net sales of new customers ÷ new customers"
+              figure={f.newNetPerCustomer}
+              unit="currency"
+              currency={STORE_CURRENCY}
+            />
+            <FigureTile
+              label="Per returning customer"
+              definition="Net sales of returning customers ÷ returning customers"
+              figure={f.returningNetPerCustomer}
+              unit="currency"
+              currency={STORE_CURRENCY}
+            />
+          </div>
+          {f.notes.length ? (
+            <ul className="list-disc space-y-0.5 pl-5 text-xs text-muted-foreground">
+              {f.notes.map((note) => (
+                <li key={note}>{note}</li>
+              ))}
+            </ul>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">First-order cohorts</CardTitle>
+          <CardDescription>
+            Customers grouped by the month of their first sale order (UTC), the last {COHORT_MONTHS}{" "}
+            complete months whatever period is chosen, and how many ordered again within 90, 180 and
+            365 days. A window is shown only once it has passed for the whole month, with orders
+            synced to {read.knownThrough.toISOString().slice(0, 10)}; until then it reads &quot;Not
+            yet&quot;. Net sales per customer run from the first order to today.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="overflow-x-auto">
+            <DataTable>
+              <THead>
+                <TR>
+                  <TH>First order</TH>
+                  <TH className="text-right">New customers</TH>
+                  {REPEAT_WINDOWS.map((n) => (
+                    <TH key={n} className="text-right">
+                      Again in {n} days
+                    </TH>
+                  ))}
+                  <TH className="text-right">Net sales per customer</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {cohorts.map((c) => (
+                  <TR key={c.month}>
+                    <TD className="whitespace-nowrap tabular-nums">{c.month}</TD>
+                    <TD className="text-right tabular-nums">{c.customers}</TD>
+                    {REPEAT_WINDOWS.map((n) => {
+                      const r = c.repeat[n];
+                      return (
+                        <TD key={n} className="text-right tabular-nums">
+                          {r == null ? (
+                            <span className="text-xs text-muted-foreground">
+                              {c.customers === 0 ? "—" : "Not yet"}
+                            </span>
+                          ) : (
+                            <>
+                              {pct(r.share)}
+                              <span className="block text-xs text-muted-foreground">{r.count}</span>
+                            </>
+                          )}
+                        </TD>
+                      );
+                    })}
+                    <TD className="text-right tabular-nums">
+                      {"withheld" in c.netPerCustomer ? (
+                        <span className="text-xs text-muted-foreground">
+                          {c.netPerCustomer.withheld}
+                        </span>
+                      ) : (
+                        <>
+                          {formatCurrency(c.netPerCustomer.value, STORE_CURRENCY)}
+                          {c.netPerCustomer.coverage < 1 ? (
+                            <span className="block text-xs text-muted-foreground">
+                              {(c.netPerCustomer.coverage * 100).toFixed(0)}% of orders measured
+                            </span>
+                          ) : null}
+                        </>
+                      )}
+                    </TD>
+                  </TR>
+                ))}
+              </TBody>
+            </DataTable>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
 }
 
 function BrandSplitCard({

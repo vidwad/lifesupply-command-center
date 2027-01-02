@@ -47,6 +47,32 @@ export type NetSales = {
   coverage: number;
 };
 
+/**
+ * An order's net sales before refunds, from its stored store record (alias
+ * `o` for orders): total excluding tax, less shipping, handling and wrapping
+ * excluding tax. Shared with the customer split (./customer-retention) so the
+ * definition lives once.
+ */
+export const ORDER_NET_SQL = Prisma.sql`(
+  NULLIF(o.metadata->'bcRaw'->>'total_ex_tax', '')::numeric
+    - COALESCE(NULLIF(o.metadata->'bcRaw'->>'shipping_cost_ex_tax', '')::numeric, 0)
+    - COALESCE(NULLIF(o.metadata->'bcRaw'->>'handling_cost_ex_tax', '')::numeric, 0)
+    - COALESCE(NULLIF(o.metadata->'bcRaw'->>'wrapping_cost_ex_tax', '')::numeric, 0)
+)`;
+
+/** Whether an order's record carries a total in the currency asked for (alias `o`). */
+export const orderMeasurableSql = (currency: string): Prisma.Sql => Prisma.sql`(
+  NULLIF(o.metadata->'bcRaw'->>'total_ex_tax', '') IS NOT NULL
+  AND upper(COALESCE(NULLIF(o.metadata->'bcRaw'->>'default_currency_code', ''), o.currency))
+    = upper(${currency})
+)`;
+
+/**
+ * A refund reduced to the order's net-sales share of its grand total, capped
+ * at the grand total, over columns named `net`, `refunded` and `grand`.
+ */
+export const REFUND_SHARE_SQL = Prisma.sql`(CASE WHEN refunded > 0 AND grand > 0 THEN LEAST(refunded, grand) * net / grand ELSE 0 END)`;
+
 type Row = { measured: bigint; net: Prisma.Decimal | null; refunds: Prisma.Decimal | null };
 
 /** Inclusive-start, exclusive-end window over `Order.orderDate` (as `SalesRange` in ./index). */
@@ -72,24 +98,18 @@ export async function getNetSales(
   const rows = await prisma.$queryRaw<Row[]>(Prisma.sql`
     WITH figures AS (
       SELECT
-        NULLIF(o.metadata->'bcRaw'->>'total_ex_tax', '')::numeric
-          - COALESCE(NULLIF(o.metadata->'bcRaw'->>'shipping_cost_ex_tax', '')::numeric, 0)
-          - COALESCE(NULLIF(o.metadata->'bcRaw'->>'handling_cost_ex_tax', '')::numeric, 0)
-          - COALESCE(NULLIF(o.metadata->'bcRaw'->>'wrapping_cost_ex_tax', '')::numeric, 0) AS net,
+        ${ORDER_NET_SQL} AS net,
         o."refundedTotal" AS refunded,
         o."grandTotal" AS grand
       FROM orders o
       WHERE o.id = ANY(${ids}::text[])
         AND o."deletedAt" IS NULL
-        AND NULLIF(o.metadata->'bcRaw'->>'total_ex_tax', '') IS NOT NULL
-        AND upper(COALESCE(NULLIF(o.metadata->'bcRaw'->>'default_currency_code', ''), o.currency))
-          = upper(${scope.currency})
+        AND ${orderMeasurableSql(scope.currency)}
     )
     SELECT
       count(*) AS measured,
       sum(net) AS net,
-      sum(CASE WHEN refunded > 0 AND grand > 0 THEN LEAST(refunded, grand) * net / grand ELSE 0 END)
-        AS refunds
+      sum(${REFUND_SHARE_SQL}) AS refunds
     FROM figures
     WHERE net >= 0
   `);

@@ -582,3 +582,31 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   withheld whenever TACoS is, for the same reason. More than 1,000 entries overlapping one period is
   treated as a failed read rather than a short total. `marketing-intelligence/expenses.ts`.
 - Contribution after marketing still needs product costs and direct selling costs (D-2, D-3).
+
+## 23. MI-03c: customers and retention (coded January 2, 2027)
+
+- **Customers view** (`/marketing/intelligence?view=customers`, `marketing.view`): from the store's
+  synced orders only, no advertising data needed.
+  - **New and returning customers in the period:** customers buying, new (first sale order in the
+    period), returning (first sale order before it), the returning share, net sales of each group
+    and net sales per customer. Guest checkouts count as customers, identified by email, and the
+    card says how many. A buyer whose `firstOrderAt` the order sync has not yet recomputed is "not
+    yet placed", and the counts carry the share placed as their coverage; sale orders with no linked
+    customer and seed customers' orders are named and left out. Net sales follow D-1 (same
+    expressions as `net-sales.ts`, now exported and shared) and its 95% rule per group.
+  - **First-order cohorts:** customers by the UTC month of their first sale order, the last 24
+    complete months whatever period is chosen (24 so the 365-day window has passed for the older
+    half), and how many ordered again within 90, 180 and 365 days. A window is counted only once it
+    has passed for the whole month before the earlier of now and the last order sync; until then
+    it reads "Not yet", never a low rate. Net sales per customer run from the first order to date,
+    withheld under 95% measured.
+  - Everything in the period card is withheld when the last order sync started before the period
+    ends; the cohorts use the sync time as their horizon instead.
+- Reads in `sales-intelligence/customer-retention.ts` (read-only canary; orders chosen by the
+  shared sale rule first, then their stored figures), shaped in `marketing-intelligence/
+  customers.ts`, shared through a keyed 15-minute cache with the two queries run one after the
+  other. Production `EXPLAIN ANALYZE` on LifeSupply.ca, January 2, 2027: the period split over a
+  full year 0.46 s; the 24-month cohorts 1.26 s (5,801 first-order customers, partly cold).
+- Decided under the delegation (§5a): guests are customers identified by email (the order sync's own
+  rule), because leaving them out would understate new customers on a store where many first
+  orders are guest checkouts; cohorts are by first sale order under the shared sale rule.
