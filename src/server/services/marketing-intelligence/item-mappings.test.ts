@@ -33,7 +33,8 @@ const db = vi.hoisted(() => ({
 const match = (r: Record<string, unknown>, where: Record<string, unknown>) =>
   Object.entries(where).every(([k, c]) => {
     const v = r[k];
-    if (c && typeof c === "object" && !(c instanceof Date)) {
+    if (c instanceof Date) return v instanceof Date && v.getTime() === c.getTime();
+    if (c && typeof c === "object") {
       const cond = c as { in?: unknown[]; not?: unknown; equals?: string };
       if (cond.in) return cond.in.includes(v);
       if ("not" in cond) return v !== cond.not;
@@ -57,6 +58,18 @@ vi.mock("@/server/db/client", () => {
       Object.assign(db.rows.find((r) => r.id === where.id)!, data);
     },
     create: async ({ data }: { data: Omit<Row, "id" | "effectiveTo"> }) => {
+      // The real unique key: one row per store, platform, item and day.
+      if (
+        db.rows.some(
+          (r) =>
+            r.storeId === data.storeId &&
+            r.platform === data.platform &&
+            r.itemId === data.itemId &&
+            r.effectiveFrom.getTime() === data.effectiveFrom.getTime(),
+        )
+      ) {
+        throw Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+      }
       db.n += 1;
       const row = { ...data, id: `m${db.n}`, effectiveTo: null } as Row;
       db.rows.push(row);
@@ -186,6 +199,35 @@ describe("decideItemMapping", () => {
       mappingId: id,
     });
     expect(live()).toHaveLength(0);
+  });
+});
+
+describe("clearing then deciding again the same day", () => {
+  it("reopens today's row instead of colliding with it", async () => {
+    await decide("amy", ADMIN, "p3");
+    const id = live()[0]!.id;
+    await clearItemMapping({
+      actorUserId: "amy",
+      actorPermissions: ADMIN,
+      storeId: "s1",
+      mappingId: id,
+    });
+    expect(live()).toHaveLength(0);
+    await decide("amy", ADMIN, "p1");
+    expect(live()).toEqual([expect.objectContaining({ id, productId: "p1", effectiveTo: null })]);
+    expect(db.rows).toHaveLength(1);
+  });
+
+  it("an Admin cannot reopen a row a Super Admin decided and cleared today", async () => {
+    await decide("vid", SUPER, "p3");
+    const id = live()[0]!.id;
+    await clearItemMapping({
+      actorUserId: "vid",
+      actorPermissions: SUPER,
+      storeId: "s1",
+      mappingId: id,
+    });
+    await expect(decide("amy", ADMIN, "p1")).rejects.toThrow(/only a Super Admin/);
   });
 });
 

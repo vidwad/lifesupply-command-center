@@ -101,11 +101,18 @@ export async function decideItemMapping(args: {
             effectiveFrom: true,
           },
         });
+        // Today's row, current or already ended (a decision cleared earlier
+        // today): the key allows one row per item and day, so it is reopened
+        // rather than a second created.
+        const sameDay = await tx.adItemMapping.findFirst({
+          where: { ...key, effectiveFrom: today },
+          select: { id: true, reviewedById: true },
+        });
         if (
-          !(await mayChangeWorkOf(
-            args.actorPermissions,
-            current.map((c) => c.reviewedById),
-          ))
+          !(await mayChangeWorkOf(args.actorPermissions, [
+            ...current.map((c) => c.reviewedById),
+            sameDay?.reviewedById,
+          ]))
         ) {
           throw new ItemMappingError(
             "A Super Admin decided this item, so only a Super Admin can change the decision.",
@@ -118,8 +125,7 @@ export async function decideItemMapping(args: {
           reviewedById: args.actorUserId,
           reviewedAt: new Date(),
         };
-        const sameDay = current.find((c) => c.effectiveFrom.getTime() === today.getTime());
-        const earlier = current.filter((c) => c !== sameDay);
+        const earlier = current.filter((c) => c.id !== sameDay?.id);
         if (earlier.length) {
           await tx.adItemMapping.updateMany({
             where: { id: { in: earlier.map((c) => c.id) }, effectiveTo: null },
@@ -127,7 +133,10 @@ export async function decideItemMapping(args: {
           });
         }
         if (sameDay) {
-          await tx.adItemMapping.update({ where: { id: sameDay.id }, data });
+          await tx.adItemMapping.update({
+            where: { id: sameDay.id },
+            data: { ...data, effectiveTo: null },
+          });
           return { id: sameDay.id, before: current };
         }
         const created = await tx.adItemMapping.create({
@@ -251,6 +260,12 @@ export async function itemReviewQueue(storeId: string, now: Date = new Date()) {
         i.match.kind === "suggested" ||
         i.match.kind === "ambiguous" ||
         i.match.kind === "unmatched",
+    )
+    // One row per platform and item, whatever currency it was advertised in:
+    // the decision is per platform and item.
+    .filter(
+      (i, index, all) =>
+        all.findIndex((j) => j.platform === i.platform && j.itemId === i.itemId) === index,
     )
     .slice(0, QUEUE_SIZE);
   const candidateIds = [

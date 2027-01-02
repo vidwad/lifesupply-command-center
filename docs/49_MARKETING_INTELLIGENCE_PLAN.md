@@ -526,5 +526,11 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   decision the same day replaces that day's row), and clearing one ends it so the automatic rules
   apply again; nothing is deleted. A Super Admin's decision is changed or cleared only by a Super
   Admin. Each write runs in a serializable transaction.
-- **Effect:** a confirmed mapping outranks every rule in §19; an item recorded as not a store
-  product shows as such and leaves the queue.
+- **Same day:** a decision cleared earlier the same day is reopened by the next decision rather
+  than creating a second row for the day (the key allows one per item and day); an Admin cannot
+  reopen one a Super Admin made.
+- **Effect:** a confirmed mapping outranks every rule in §19. An item recorded as not a store
+  product shows as such, leaves the queue, stays so until the decision is cleared (even if a
+  product with that SKU appears later), and leaves the matched share of item spend altogether
+  (decided under the owner's delegation, §5a): it is spend on something that is not a store
+  product, so it neither counts as matched nor against it.

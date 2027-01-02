@@ -294,7 +294,6 @@ async function itemCandidates(
       select: { platform: true, itemId: true, productId: true, status: true, reviewedById: true },
       orderBy: { effectiveFrom: "asc" },
     });
-    // The latest effective mapping for an item on a platform wins.
     // The latest effective decision for an item on a platform wins (rows
     // come oldest first, so a later one overwrites an earlier one).
     for (const m of mappings) {

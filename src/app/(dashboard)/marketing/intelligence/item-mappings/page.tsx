@@ -148,20 +148,25 @@ export default async function ItemMappingsPage({ searchParams }: Props) {
                     <input type="hidden" name="itemId" value={item.itemId} />
                     {/* Enter in the SKU box must not pick another choice. */}
                     <button type="submit" disabled hidden aria-hidden="true" tabIndex={-1} />
-                    {item.candidates.map((c) => (
-                      <PendingSubmitButton
-                        key={c.id}
-                        name="productId"
-                        value={c.id}
-                        pendingLabel="Saving…"
-                        className={small}
-                        ariaLabel={`Map item ${item.itemId} to ${c.name}`}
-                      >
-                        {c.name}
-                        {c.sku ? ` (${c.sku})` : ""}
-                        {c.removed ? " · removed" : ""}
-                      </PendingSubmitButton>
-                    ))}
+                    {item.candidates.map((c) =>
+                      c.removed ? (
+                        <span key={c.id} className="text-xs text-muted-foreground">
+                          {c.name} (removed from the store)
+                        </span>
+                      ) : (
+                        <PendingSubmitButton
+                          key={c.id}
+                          name="productId"
+                          value={c.id}
+                          pendingLabel="Saving…"
+                          className={small}
+                          ariaLabel={`Map item ${item.itemId} to ${c.name}`}
+                        >
+                          {c.name}
+                          {c.sku ? ` (${c.sku})` : ""}
+                        </PendingSubmitButton>
+                      ),
+                    )}
                     <label className="sr-only" htmlFor={`sku-${item.platform}-${item.itemId}`}>
                       SKU for item {item.itemId}
                     </label>

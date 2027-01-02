@@ -522,6 +522,8 @@ function ProductItems({
   const spendByCurrency = new Map<string, { total: number; matched: number }>();
   for (const item of data.items) {
     const held = spendByCurrency.get(item.currency) ?? { total: 0, matched: 0 };
+    // An item a person recorded as not a store product leaves the share.
+    if (item.match.kind === "dismissed") continue;
     held.total += item.spend;
     if (item.match.kind === "matched") held.matched += item.spend;
     spendByCurrency.set(item.currency, held);
