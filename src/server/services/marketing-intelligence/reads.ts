@@ -27,8 +27,10 @@ export type CampaignFigures = {
   /** Days that carried impressions and clicks: fewer than `days` means those sums are partial. */
   daysWithImpressions: number;
   daysWithClicks: number;
-  /** Campaign-days with a reported conversions figure; fewer than `days` makes ROAS partial. */
+  /** Campaign-days with a reported conversions figure; fewer than `days` makes cost per conversion partial. */
   daysWithConversions: number;
+  /** Campaign-days with both conversions and their value; fewer than `days` makes ROAS and ACoS partial. */
+  daysWithConversionValue: number;
   /** The platform's reported conversions; null when the imports held none. */
   conversions: number | null;
   conversionValue: number | null;
@@ -132,6 +134,7 @@ export function summariseCampaigns(
       daysWithImpressions: 0,
       daysWithClicks: 0,
       daysWithConversions: 0,
+      daysWithConversionValue: 0,
       conversions: null,
       conversionValue: null,
       days: 0,
@@ -159,11 +162,14 @@ export function summariseCampaigns(
     figures.conversionValue = add(figures.conversionValue, n(fact.conversionValue));
     // Counted against the spend days: a conversion on a day with no spend row
     // is still in the totals, but does not stand in for a spend day's figure.
-    if (
-      (fact.conversions != null || fact.conversionValue != null) &&
-      spendDays.has(campaignDayKey(fact))
-    ) {
-      figures.daysWithConversions += 1;
+    // Counted separately: a day with conversions but no value (a lead export,
+    // say) completes cost per conversion but not ROAS or ACoS, so neither is
+    // ever taken over a value summed from part of the days.
+    if (spendDays.has(campaignDayKey(fact))) {
+      if (fact.conversions != null) figures.daysWithConversions += 1;
+      if (fact.conversions != null && fact.conversionValue != null) {
+        figures.daysWithConversionValue += 1;
+      }
     }
   }
   const list = [...byCampaign.values()]
@@ -217,6 +223,7 @@ export function totalsOf(campaigns: readonly CampaignFigures[]): AccountPerforma
     daysWithImpressions: 0,
     daysWithClicks: 0,
     daysWithConversions: 0,
+    daysWithConversionValue: 0,
     conversions: null,
     conversionValue: null,
     days: 0,
@@ -229,6 +236,7 @@ export function totalsOf(campaigns: readonly CampaignFigures[]): AccountPerforma
       daysWithImpressions: total.daysWithImpressions + c.daysWithImpressions,
       daysWithClicks: total.daysWithClicks + c.daysWithClicks,
       daysWithConversions: total.daysWithConversions + c.daysWithConversions,
+      daysWithConversionValue: total.daysWithConversionValue + c.daysWithConversionValue,
       conversions: add(total.conversions, c.conversions),
       conversionValue: add(total.conversionValue, c.conversionValue),
       // Campaign-days, so the impression and click day counts compare with it.

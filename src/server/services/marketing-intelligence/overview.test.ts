@@ -29,6 +29,7 @@ const account = (over: Partial<AccountPerformance> = {}): AccountPerformance => 
     daysWithImpressions: 30,
     daysWithClicks: 30,
     daysWithConversions: 30,
+    daysWithConversionValue: 30,
     conversions: 10,
     conversionValue: 1000,
     days: 30,
@@ -219,6 +220,7 @@ describe("ratios over the same days only", () => {
       daysWithImpressions: 10,
       daysWithClicks: 10,
       daysWithConversions: 10,
+      daysWithConversionValue: 10,
       conversions: 5,
       conversionValue: 400,
       days: 10,
@@ -229,7 +231,7 @@ describe("ratios over the same days only", () => {
       cpc: "partial",
       roas: 4,
     });
-    expect(campaignRatios({ ...c, daysWithConversions: 3 }).roas).toBe("partial");
+    expect(campaignRatios({ ...c, daysWithConversionValue: 3 }).roas).toBe("partial");
     expect(campaignRatios({ ...c, spend: null, clicks: 0 })).toMatchObject({
       cpc: null,
       roas: null,
@@ -414,6 +416,7 @@ describe("re-check fixes (2026-12-31)", () => {
     expect(c).toMatchObject({
       days: 1,
       daysWithConversions: 1,
+      daysWithConversionValue: 1,
       conversions: 2,
       conversionValue: 70,
     });
@@ -445,6 +448,45 @@ describe("re-check fixes (2026-12-31)", () => {
       ],
     );
     expect(summary.campaigns[0]!.daysWithConversions).toBe(0);
+  });
+
+  it("a day with conversions but no value does not count, so ROAS is never partial-summed", () => {
+    const day = (d: string, value: number | null) => ({
+      adCampaignId: "c1",
+      date: new Date(d),
+      conversionAction: "reported_total",
+      conversions: 3,
+      conversionValue: value,
+      run: confirmed,
+    });
+    const spend = (d: string) => ({
+      adCampaignId: "c1",
+      date: new Date(d),
+      spend: 10,
+      impressions: 100,
+      clicks: 5,
+      run: confirmed,
+    });
+    const summary = summariseCampaigns(
+      [campaign],
+      [spend("2026-12-01"), spend("2026-12-02")],
+      [day("2026-12-01", 90), day("2026-12-02", null)],
+    );
+    const c = summary.campaigns[0]!;
+    expect(c.daysWithConversions).toBe(2);
+    expect(c.daysWithConversionValue).toBe(1);
+    expect(campaignRatios(c).roas).toBe("partial");
+  });
+
+  it("a lead export (conversions, no value) keeps cost per conversion and withholds ROAS", () => {
+    const p = platformFigures(
+      account({
+        totals: { ...account().totals, conversionValue: null, daysWithConversionValue: 0 },
+      }),
+      30,
+    );
+    expect(p.costPerConversion).toMatchObject({ kind: "value" });
+    expect(p.roas).toMatchObject({ kind: "unavailable" });
   });
 
   it("coverage comes from the imports' date spans, so a paused weekend is covered", () => {

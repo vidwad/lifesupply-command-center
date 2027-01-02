@@ -29,7 +29,16 @@ import {
   type StoreSales,
 } from "@/server/services/marketing-intelligence/overview";
 import { PERIOD_PRESETS, resolvePeriod } from "@/server/services/marketing-intelligence/period";
+import {
+  classifyCampaign,
+  CLASSIFICATION_RULES,
+  type Classification,
+} from "@/server/services/marketing-intelligence/classify";
 import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
+import {
+  storeTargetsInForce,
+  targetsForCampaign,
+} from "@/server/services/marketing-intelligence/targets";
 import { listIntelligenceStores } from "@/server/services/product-intelligence";
 import {
   displayFigure,
@@ -185,6 +194,10 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           syncedAt: ordersSyncedAt,
           periodEnd,
         };
+  // Classifications (D-6) always judge the trailing 30 days ending yesterday,
+  // whatever period is shown, so a label means the same on every visit.
+  const classifications =
+    view === "campaigns" ? await classifyStoreCampaigns(storeId, now, period, accounts) : null;
   const platforms = accounts.map((account) => platformFigures(account, periodDays));
   const blended = storeBlended({ platforms, storeCurrency: STORE_CURRENCY, sales });
   const storeName = stores.find((s) => s.id === storeId)?.name ?? "Store";
@@ -294,7 +307,12 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       {view === "overview" ? (
         <Overview platforms={platforms} blended={blended} canImport={canImport} />
       ) : null}
-      {view === "campaigns" ? <Campaigns accounts={accounts} /> : null}
+      {view === "campaigns" ? (
+        <Campaigns
+          accounts={accounts}
+          classifications={classifications ?? { read: false, byCampaign: new Map() }}
+        />
+      ) : null}
       {view === "health" ? <Health rows={health} /> : null}
     </div>
   );
@@ -492,7 +510,58 @@ function Overview({
   );
 }
 
-function Campaigns({ accounts }: { accounts: Awaited<ReturnType<typeof storeAdPerformance>> }) {
+/**
+ * Each campaign's classification over the trailing 30 days, keyed by its id.
+ * Reads the window's figures (the shown ones when the period is that window)
+ * and the targets in force; a failed read leaves campaigns unclassified with
+ * the reason, never guessed.
+ */
+async function classifyStoreCampaigns(
+  storeId: string,
+  now: Date,
+  period: { from: string; to: string },
+  shown: Awaited<ReturnType<typeof storeAdPerformance>>,
+): Promise<{ read: boolean; byCampaign: Map<string, Classification> }> {
+  const window = resolvePeriod({ period: "30d" }, now);
+  const out = new Map<string, Classification>();
+  try {
+    const [accounts, targets] = await Promise.all([
+      window.from === period.from && window.to === period.to
+        ? Promise.resolve(shown)
+        : storeAdPerformance({ storeId, from: window.from, to: window.to }),
+      storeTargetsInForce({ storeId, from: window.from, to: window.to }),
+    ]);
+    for (const account of accounts) {
+      for (const campaign of account.campaigns) {
+        out.set(
+          campaign.adCampaignId,
+          classifyCampaign({
+            campaign,
+            windowDaysCovered: account.daysCovered,
+            rowsRejected: account.rowsRejected,
+            targets: targetsForCampaign(targets, {
+              adCampaignId: campaign.adCampaignId,
+              platform: account.platform,
+              currency: account.currency,
+            }),
+          }),
+        );
+      }
+    }
+    return { read: true, byCampaign: out };
+  } catch (error) {
+    console.warn("marketing-intelligence: campaign classification read failed", error);
+    return { read: false, byCampaign: out };
+  }
+}
+
+function Campaigns({
+  accounts,
+  classifications,
+}: {
+  accounts: Awaited<ReturnType<typeof storeAdPerformance>>;
+  classifications: { read: boolean; byCampaign: Map<string, Classification> };
+}) {
   if (accounts.length === 0) {
     return (
       <Card>
@@ -518,7 +587,9 @@ function Campaigns({ accounts }: { accounts: Awaited<ReturnType<typeof storeAdPe
               {account.conversionBasis.filter((b) => b !== "reported_total").length
                 ? `; actions also imported: ${account.conversionBasis.filter((b) => b !== "reported_total").join(", ")}`
                 : ""}
-              . ROAS is conversion value over spend, platform-reported.
+              . ROAS is conversion value over spend, platform-reported. The classification judges
+              each campaign over the trailing {CLASSIFICATION_RULES.windowDays} days whatever period
+              is shown; it recommends only and changes nothing in the ad account.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -541,6 +612,7 @@ function Campaigns({ accounts }: { accounts: Awaited<ReturnType<typeof storeAdPe
                       <TH className="text-right">Conv. value</TH>
                       <TH className="text-right">ROAS</TH>
                       <TH className="text-right">Days</TH>
+                      <TH>Classification (last {CLASSIFICATION_RULES.windowDays} days)</TH>
                     </TR>
                   </THead>
                   <TBody>
@@ -593,6 +665,19 @@ function Campaigns({ accounts }: { accounts: Awaited<ReturnType<typeof storeAdPe
                           </TD>
                           <TD className="text-right tabular-nums">{roas}</TD>
                           <TD className="text-right tabular-nums">{c.days}</TD>
+                          <TD className="min-w-48">
+                            <ClassificationCell
+                              value={
+                                classifications.byCampaign.get(c.adCampaignId) ?? {
+                                  kind: "not_classified",
+                                  label: "Not classified",
+                                  reason: classifications.read
+                                    ? `No activity in the last ${CLASSIFICATION_RULES.windowDays} days`
+                                    : `The last ${CLASSIFICATION_RULES.windowDays} days could not be read just now`,
+                                }
+                              }
+                            />
+                          </TD>
                         </TR>
                       );
                     })}
@@ -603,6 +688,32 @@ function Campaigns({ accounts }: { accounts: Awaited<ReturnType<typeof storeAdPe
           </CardContent>
         </Card>
       ))}
+    </div>
+  );
+}
+
+const CLASSIFICATION_TONE: Record<Classification["kind"], string> = {
+  wasted_spend: "bg-red-50 text-red-800 ring-red-200",
+  below_break_even: "bg-red-50 text-red-800 ring-red-200",
+  below_target: "bg-amber-50 text-amber-800 ring-amber-200",
+  on_track: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  scale_candidate: "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  insufficient_data: "bg-muted text-muted-foreground ring-border",
+  no_target: "bg-muted text-muted-foreground ring-border",
+  not_classified: "bg-muted text-muted-foreground ring-border",
+};
+
+function ClassificationCell({ value }: { value: Classification }) {
+  return (
+    <div>
+      <span
+        className={`inline-block rounded px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset ${CLASSIFICATION_TONE[value.kind]}`}
+      >
+        {value.label}
+      </span>
+      <span className="mt-0.5 block text-[11px] leading-snug text-muted-foreground">
+        {value.reason}
+      </span>
     </div>
   );
 }
