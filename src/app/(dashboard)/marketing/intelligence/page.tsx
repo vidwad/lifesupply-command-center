@@ -35,6 +35,12 @@ import {
   type Classification,
 } from "@/server/services/marketing-intelligence/classify";
 import { classifyStoreCampaigns } from "@/server/services/marketing-intelligence/classify-store";
+import {
+  budgetFigures,
+  budgetForPeriod,
+  budgetsInForce,
+  type BudgetRow,
+} from "@/server/services/marketing-intelligence/budget";
 import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
 import {
   buildWorklist,
@@ -45,6 +51,7 @@ import { listIntelligenceStores } from "@/server/services/product-intelligence";
 import {
   displayFigure,
   METRICS,
+  missing,
   type Figure,
   type MetricUnit,
 } from "@/server/services/product-intelligence/metrics";
@@ -215,6 +222,11 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       ? readFlash((await cookies()).get(WORKLIST_FLASH_COOKIE)?.value, one(params.m))
       : {};
   const canCreateTasks = user.permissions.includes(PERMISSIONS.TASKS_CREATE);
+  // Media budgets for the period (docs/49 §15); a failed read is said so.
+  const budgets: BudgetRow[] | null =
+    view === "overview"
+      ? await budgetsInForce({ storeId, from: period.from, to: period.to }).catch(() => null)
+      : [];
   const platforms = accounts.map((account) => platformFigures(account, periodDays));
   const blended = storeBlended({ platforms, storeCurrency: STORE_CURRENCY, sales });
   const storeName = stores.find((s) => s.id === storeId)?.name ?? "Store";
@@ -342,7 +354,13 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       </nav>
 
       {view === "overview" ? (
-        <Overview platforms={platforms} blended={blended} canImport={canImport} />
+        <Overview
+          platforms={platforms}
+          blended={blended}
+          canImport={canImport}
+          budgets={budgets}
+          period={period}
+        />
       ) : null}
       {view === "campaigns" ? (
         <Campaigns
@@ -482,15 +500,39 @@ function Worklist({
   );
 }
 
+/** The budget and spend-vs-budget tiles for one scope (docs/49 §15). */
+function budgetTiles(
+  budgets: BudgetRow[] | null,
+  target: { scope: "store" | "channel"; scopeRef: string | null; currency: string },
+  period: { from: string; to: string },
+  spend: Figure,
+): { budget: Figure; used: Figure } {
+  if (!budgets) {
+    const unread = missing("Budgets could not be read just now");
+    return { budget: unread, used: unread };
+  }
+  return budgetFigures(budgetForPeriod(budgets, target, period.from, period.to), spend);
+}
+
 function Overview({
   platforms,
   blended,
   canImport,
+  budgets,
+  period,
 }: {
   platforms: PlatformFigures[];
   blended: ReturnType<typeof storeBlended>;
   canImport: boolean;
+  budgets: BudgetRow[] | null;
+  period: { from: string; to: string };
 }) {
+  const storeBudget = budgetTiles(
+    budgets,
+    { scope: "store", scopeRef: null, currency: STORE_CURRENCY },
+    period,
+    blended.spend,
+  );
   return (
     <div className="space-y-4">
       {platforms.length === 0 ? (
@@ -553,76 +595,124 @@ function Overview({
         </CardContent>
       </Card>
 
-      {platforms.map((p) => (
-        <Card key={p.adAccountId}>
-          <CardHeader>
-            <CardTitle className="text-base">{p.label}</CardTitle>
-            <CardDescription>
-              In {p.currency}. Conversions and their value are this platform&apos;s own report under
-              its attribution; ROAS and ACoS here are platform-reported.
-              {p.firstDate ? ` Days held: ${p.firstDate} to ${p.lastDate}.` : ""}
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <FigureTile
-              label="Spend"
-              definition={METRICS.ad_spend.formula}
-              figure={p.spend}
-              unit="currency"
-              currency={p.currency}
-            />
-            <FigureTile
-              label="Reported conversion value"
-              definition={METRICS.attributed_sales.formula}
-              figure={p.conversionValue}
-              unit="currency"
-              currency={p.currency}
-            />
-            <FigureTile
-              label="ROAS (platform-reported)"
-              definition={METRICS.roas.formula}
-              figure={p.roas}
-              unit="multiple"
-              currency={p.currency}
-            />
-            <FigureTile
-              label="ACoS (platform-reported)"
-              definition={METRICS.acos.formula}
-              figure={p.acos}
-              unit="percent"
-              currency={p.currency}
-            />
-            <FigureTile
-              label="Reported conversions"
-              definition="Conversions the platform reports"
-              figure={p.conversions}
-              unit="count"
-              currency={p.currency}
-            />
-            <FigureTile
-              label="Cost per reported conversion"
-              definition={METRICS.cost_per_purchase.formula}
-              figure={p.costPerConversion}
-              unit="currency"
-              currency={p.currency}
-            />
-            <FigureTile
-              label={METRICS.ctr.label}
-              definition={METRICS.ctr.formula}
-              figure={p.ctr}
-              unit="percent"
-              currency={p.currency}
-            />
-            <FigureTile
-              label={METRICS.cpc.label}
-              definition={METRICS.cpc.formula}
-              figure={p.cpc}
-              unit="currency"
-              currency={p.currency}
-            />
-          </CardContent>
-        </Card>
-      ))}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Media budget</CardTitle>
+          <CardDescription>
+            The store-wide budget set on the targets page, pro rata by day for the period, against
+            spend from accounts in {STORE_CURRENCY}. Platform budgets are on each platform below.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <FigureTile
+            label="Budget for the period"
+            definition="Each budget's amount times the share of its days that fall in the period"
+            figure={storeBudget.budget}
+            unit="currency"
+            currency={STORE_CURRENCY}
+          />
+          <FigureTile
+            label="Spend vs budget"
+            definition="Spend ÷ budget for the same days"
+            figure={storeBudget.used}
+            unit="percent"
+            currency={STORE_CURRENCY}
+          />
+        </CardContent>
+      </Card>
+
+      {platforms.map((p) => {
+        const platformBudget = budgetTiles(
+          budgets,
+          { scope: "channel", scopeRef: p.platform, currency: p.currency },
+          period,
+          p.spend,
+        );
+        return (
+          <Card key={p.adAccountId}>
+            <CardHeader>
+              <CardTitle className="text-base">{p.label}</CardTitle>
+              <CardDescription>
+                In {p.currency}. Conversions and their value are this platform&apos;s own report
+                under its attribution; ROAS and ACoS here are platform-reported.
+                {p.firstDate ? ` Days held: ${p.firstDate} to ${p.lastDate}.` : ""}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <FigureTile
+                label="Spend"
+                definition={METRICS.ad_spend.formula}
+                figure={p.spend}
+                unit="currency"
+                currency={p.currency}
+              />
+              <FigureTile
+                label="Reported conversion value"
+                definition={METRICS.attributed_sales.formula}
+                figure={p.conversionValue}
+                unit="currency"
+                currency={p.currency}
+              />
+              <FigureTile
+                label="ROAS (platform-reported)"
+                definition={METRICS.roas.formula}
+                figure={p.roas}
+                unit="multiple"
+                currency={p.currency}
+              />
+              <FigureTile
+                label="ACoS (platform-reported)"
+                definition={METRICS.acos.formula}
+                figure={p.acos}
+                unit="percent"
+                currency={p.currency}
+              />
+              <FigureTile
+                label="Reported conversions"
+                definition="Conversions the platform reports"
+                figure={p.conversions}
+                unit="count"
+                currency={p.currency}
+              />
+              <FigureTile
+                label="Cost per reported conversion"
+                definition={METRICS.cost_per_purchase.formula}
+                figure={p.costPerConversion}
+                unit="currency"
+                currency={p.currency}
+              />
+              <FigureTile
+                label={METRICS.ctr.label}
+                definition={METRICS.ctr.formula}
+                figure={p.ctr}
+                unit="percent"
+                currency={p.currency}
+              />
+              <FigureTile
+                label={METRICS.cpc.label}
+                definition={METRICS.cpc.formula}
+                figure={p.cpc}
+                unit="currency"
+                currency={p.currency}
+              />
+              <FigureTile
+                label="Platform budget for the period"
+                definition="This platform's budget on the targets page, pro rata by day, in its currency"
+                figure={platformBudget.budget}
+                unit="currency"
+                currency={p.currency}
+              />
+              <FigureTile
+                label="Spend vs platform budget"
+                definition="This platform's spend ÷ its budget for the same days"
+                figure={platformBudget.used}
+                unit="percent"
+                currency={p.currency}
+              />
+            </CardContent>
+          </Card>
+        );
+      })}
 
       <Card>
         <CardHeader>

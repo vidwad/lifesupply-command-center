@@ -43,7 +43,9 @@ const button = "rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-prima
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 const shownValue = (t: { metric: string; value: number; currency: string | null }) =>
-  t.metric === "cpa" && t.currency ? formatCurrency(t.value, t.currency) : `${t.value}x`;
+  (t.metric === "cpa" || t.metric === "media_budget") && t.currency
+    ? formatCurrency(t.value, t.currency)
+    : `${t.value}x`;
 
 export default async function MarketingTargetsPage({ searchParams }: Props) {
   const user = await requirePermission(PERMISSIONS.MARKETING_MANAGE_TARGETS);
@@ -71,7 +73,7 @@ export default async function MarketingTargetsPage({ searchParams }: Props) {
     <div className="space-y-4">
       <PageHeader
         title="Marketing targets"
-        description={`The targets the campaign classifications judge against, over the trailing ${CLASSIFICATION_RULES.windowDays} days: a campaign's own target first, then its platform's, then the store's. A target counts when it is in force on the window's last day.`}
+        description={`The targets the campaign classifications judge against, over the trailing ${CLASSIFICATION_RULES.windowDays} days (a campaign's own target first, then its platform's, then the store's; a target counts when it is in force on the window's last day), and the media budgets the overview compares spend with, pro rata by day.`}
         breadcrumb="Marketing Intelligence"
         actions={
           canSeeScreen ? (
@@ -186,7 +188,9 @@ export default async function MarketingTargetsPage({ searchParams }: Props) {
               />
             </label>
             <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Currency (cost per acquisition only)</span>
+              <span className="text-muted-foreground">
+                Currency (cost per acquisition and budget)
+              </span>
               <input name="currency" maxLength={3} placeholder="CAD" className={input} />
             </label>
             <div className="grid grid-cols-2 gap-2">

@@ -390,3 +390,18 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
 - **Automation readiness (§5a):** this is the "recommend, a person approves and acts" step. The
   tasks and their outcomes are the record a later, owner-approved automation would be judged
   against. Nothing here changes an advertising account.
+
+## 15. MI-04e: media budgets (coded January 1, 2027)
+
+- **Set on the targets page** (`marketing.manage_targets`) as the measure "Media budget": an amount
+  in a currency over dates, for the whole store or one platform (not a campaign). It follows the
+  targets' rules: a new budget replaces an overlapped one only for its own dates, history is kept,
+  only in a currency the covered accounts report in, and a Super Admin's budget is changed only by a
+  Super Admin. Budgets are not read by the classifications.
+- **Shown on the overview:** a "Media budget" card with the store's budget for the period and spend
+  as a share of it, and the same two tiles on each platform card for its own budget.
+  `marketing-intelligence/budget.ts` counts each budget pro rata by day (a 31-day budget of 3,100 is
+  100 a day), only in its own currency, and `shareOfBudget` in the metric library divides.
+- **Withheld, never zero:** with no budget for the dates ("No media budget is set"), a budget
+  covering only part of the period (the days covered are named), spend imported for only part of
+  the period, or budgets that could not be read.

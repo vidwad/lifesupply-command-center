@@ -18,7 +18,15 @@ import { mayChangeWorkOf } from "@/server/services/super-admin";
 
 import { PLATFORM_LABEL } from "./overview";
 import { isIsoDay } from "./period";
+import { BUDGET_METRIC } from "./budget";
 import { TARGET_METRICS } from "./targets";
+
+/**
+ * Everything the targets page sets: the classification targets, and the
+ * media budget (docs/49 §15), which is compared with spend, not judged.
+ */
+export const SETTABLE_METRICS = { ...TARGET_METRICS, mediaBudget: BUDGET_METRIC } as const;
+const MONEY_METRICS: ReadonlySet<string> = new Set([TARGET_METRICS.cpa, BUDGET_METRIC]);
 
 export class TargetValidationError extends Error {
   constructor(message: string) {
@@ -38,10 +46,12 @@ export const TARGET_METRIC_LABEL: Record<string, string> = {
   [TARGET_METRICS.roas]: "Target ROAS",
   [TARGET_METRICS.breakEvenRoas]: "Break-even ROAS",
   [TARGET_METRICS.cpa]: "Target cost per acquisition",
+  [BUDGET_METRIC]: "Media budget",
 };
 
 const MAX_RATIO = 100;
 const MAX_CPA = 1_000_000;
+const MAX_BUDGET = 100_000_000;
 const MAX_PERIOD_DAYS = 1096;
 const DAY_MS = 86_400_000;
 
@@ -87,24 +97,33 @@ export function validateTargetInput(input: TargetInput): ValidTarget {
   if (scope === "campaign" && !scopeRef) {
     throw new TargetValidationError("Choose the campaign the target is for.");
   }
-  if (!Object.values(TARGET_METRICS).includes(input.metric as never)) {
+  if (!Object.values(SETTABLE_METRICS).includes(input.metric as never)) {
     throw new TargetValidationError(
-      "Choose a target ROAS, a break-even ROAS or a target cost per acquisition.",
+      "Choose a target ROAS, a break-even ROAS, a target cost per acquisition or a media budget.",
     );
+  }
+  const budget = input.metric === BUDGET_METRIC;
+  if (budget && scope === "campaign") {
+    throw new TargetValidationError("A media budget is for the whole store or one platform.");
   }
   const raw = input.value.trim().replace(/,/g, "");
   const value = /^\d+(\.\d{1,4})?$/.test(raw) ? Number(raw) : NaN;
-  const money = input.metric === TARGET_METRICS.cpa;
-  if (!Number.isFinite(value) || value <= 0 || value > (money ? MAX_CPA : MAX_RATIO)) {
+  const money = MONEY_METRICS.has(input.metric);
+  const max = budget ? MAX_BUDGET : money ? MAX_CPA : MAX_RATIO;
+  if (!Number.isFinite(value) || value <= 0 || value > max) {
     throw new TargetValidationError(
-      money
-        ? "The cost per acquisition must be a positive amount, with up to four decimals."
-        : `The ROAS must be a positive multiple up to ${MAX_RATIO}, with up to four decimals (3 means 3x).`,
+      budget
+        ? "The media budget must be a positive amount for the dates given, with up to four decimals."
+        : money
+          ? "The cost per acquisition must be a positive amount, with up to four decimals."
+          : `The ROAS must be a positive multiple up to ${MAX_RATIO}, with up to four decimals (3 means 3x).`,
     );
   }
   const currency = input.currency?.trim().toUpperCase() || null;
   if (money && (!currency || !/^[A-Z]{3}$/.test(currency))) {
-    throw new TargetValidationError("A cost per acquisition needs its currency (for example CAD).");
+    throw new TargetValidationError(
+      `${budget ? "A media budget" : "A cost per acquisition"} needs its currency (for example CAD).`,
+    );
   }
   if (!isIsoDay(input.periodStart) || !isIsoDay(input.periodEnd)) {
     throw new TargetValidationError("Give the first and last day the target applies, as dates.");
@@ -155,7 +174,7 @@ export async function targetScopeOptions(storeId: string): Promise<{
 /** The store's targets in force and its recent history, newest first. */
 export async function listStoreTargets(storeId: string, today: Date = new Date()) {
   const todayDay = day(today.toISOString().slice(0, 10));
-  const measures = { in: Object.values(TARGET_METRICS) };
+  const measures = { in: Object.values(SETTABLE_METRICS) };
   const [current, past] = await Promise.all([
     // In force now or planned: not replaced and not yet ended.
     prisma.marketingTarget.findMany({
@@ -426,7 +445,7 @@ export async function retireMarketingTarget(args: {
       periodEnd: true,
     },
   });
-  if (!row || !Object.values(TARGET_METRICS).includes(row.metric as never)) {
+  if (!row || !Object.values(SETTABLE_METRICS).includes(row.metric as never)) {
     throw new TargetValidationError("That target no longer exists.");
   }
   if (row.supersededAt) throw new TargetValidationError("That target no longer applies.");
