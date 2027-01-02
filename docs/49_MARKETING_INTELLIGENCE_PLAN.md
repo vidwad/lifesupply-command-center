@@ -327,3 +327,26 @@ classifications, the FX convention and the roles).
   sets targets yet (MI-04), so today a campaign with enough conversions reads "No target set".
 - The campaigns view shows the classification as its last column. Recommendation only: nothing in
   Marketing Intelligence changes an advertising account.
+
+## 12. MI-04b: the targets page (coded January 1, 2027)
+
+Owner instruction, January 1, 2027: build the targets page with its own permission.
+
+- **Permission:** `marketing.manage_targets`, held by Super Admin and Admin (D-9; docs/06
+  §4.6.1). The page needs it and nothing else: it shows targets and campaign names, no customer or
+  sales figures, so the Admin role reaches it without the rest of Marketing. It is in the sidebar as
+  "Marketing targets", and the Marketing Intelligence header links to it for those who hold it.
+- **Page:** `/marketing/intelligence/targets`. A target is a target ROAS, a break-even ROAS or a
+  target cost per acquisition, for the whole store, a platform or one campaign, over dates (at
+  most three years). A cost per acquisition needs its currency, and for a campaign the currency of
+  its account.
+- **History:** `marketing-intelligence/targets-admin.ts` writes only `marketing_targets` and the
+  audit log (`marketing.target_set`, `marketing.target_retired`). Setting a target supersedes the
+  same scope and measure's targets whose dates overlap, with a new version; retiring one
+  supersedes it with nothing. Rows are never deleted, and the page shows the history.
+- **Super Admin work:** a target a Super Admin set is replaced or retired only by a Super Admin.
+- **Production step (owner-authorised with the instruction):** after the merge, run
+  `pnpm auth:grant-marketing-targets` as a Render one-off job, first as a dry run, then with
+  `--apply --i-understand-this-writes-to-production`. It creates the permission row and grants it
+  to the Super Admin and Admin roles, and nothing else. Until it runs, nobody in production holds the
+  permission, so the page and its sidebar entry stay hidden.

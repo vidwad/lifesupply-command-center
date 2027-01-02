@@ -233,7 +233,14 @@ export const ROLE_PERMISSIONS: Record<RoleName, PermissionKey[]> = {
   // making a new supplier product visible, and starting unattended runs. It
   // does not reach store prices (pricing.writeback_bigcommerce), which stay
   // with the Super Admin.
-  Admin: [...PRODUCT_MANAGER_PERMISSIONS, PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE],
+  // Marketing Intelligence targets added on 2027-01-01 (owner instruction;
+  // docs/49 §5a D-9). It opens the targets page only, not the rest of
+  // Marketing, which needs marketing.view.
+  Admin: [
+    ...PRODUCT_MANAGER_PERMISSIONS,
+    PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE,
+    PERMISSIONS.MARKETING_MANAGE_TARGETS,
+  ],
 
   "Customer Service": [
     PERMISSIONS.DASHBOARD_VIEW,

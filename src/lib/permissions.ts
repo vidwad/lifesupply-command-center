@@ -68,6 +68,12 @@ export const PERMISSIONS = {
   MARKETING_APPROVE_CAMPAIGN: "marketing.approve_campaign",
   MARKETING_EXPORT_CONTACTS: "marketing.export_contacts",
   MARKETING_SYNC_MAILCHIMP: "marketing.sync_mailchimp",
+  /**
+   * Set the Marketing Intelligence targets (target ROAS, break-even ROAS,
+   * target cost per acquisition) the campaign classifications judge against
+   * (docs/49 §5a D-9, owner instruction 2027-01-01). Super Admin and Admin.
+   */
+  MARKETING_MANAGE_TARGETS: "marketing.manage_targets",
 
   // Analytics
   ANALYTICS_VIEW: "analytics.view",

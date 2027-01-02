@@ -127,6 +127,7 @@ const HEALTH_LABEL: Record<HealthState, string> = {
 export default async function MarketingIntelligencePage({ searchParams }: Props) {
   const user = await requirePermission(PERMISSIONS.MARKETING_VIEW);
   const canImport = user.permissions.includes(PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
+  const canManageTargets = user.permissions.includes(PERMISSIONS.MARKETING_MANAGE_TARGETS);
   const params = await searchParams;
   const now = new Date();
 
@@ -216,6 +217,14 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
                 className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
               >
                 Import ad data
+              </Link>
+            ) : null}
+            {canManageTargets ? (
+              <Link
+                href={`/marketing/intelligence/targets?store=${storeId}`}
+                className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
+              >
+                Targets
               </Link>
             ) : null}
             <Link

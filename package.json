@@ -29,6 +29,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "pricing:bootstrap": "tsx scripts/pricing/bootstrap-pricing-production.ts",
     "auth:create-admin-role": "tsx scripts/auth/create-admin-role.ts",
+    "auth:grant-marketing-targets": "tsx scripts/auth/grant-marketing-targets.ts",
     "fx:refresh": "tsx scripts/fx/refresh-usd-cad.ts",
     "sales:backfill:plan": "tsx scripts/sales-intelligence/plan-historical-backfill.ts",
     "customers:recompute": "tsx scripts/customers/recompute-lifetime-metrics.ts",
