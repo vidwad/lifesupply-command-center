@@ -43,6 +43,12 @@ import {
 } from "@/server/services/marketing-intelligence/budget";
 import { BRAND_CLASSES, brandSplit } from "@/server/services/marketing-intelligence/brand";
 import { storeItemPerformance } from "@/server/services/marketing-intelligence/items";
+import { storeTargetsInForce } from "@/server/services/marketing-intelligence/targets";
+import {
+  tierSummary,
+  TIER_VERDICT_LABEL,
+} from "@/server/services/marketing-intelligence/tier-summary";
+import { TIERS } from "@/server/services/marketing-intelligence/tiers";
 import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
 import {
   buildWorklist,
@@ -228,6 +234,30 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           },
         )
       : null;
+  // Tier targets in force at the period's end, for the "By tier" table. A
+  // failed read of targets or tiers withholds the table, never guessed.
+  const tierTargets =
+    view === "products" && productItems && !productItems.tooMany
+      ? await storeTargetsInForce({ storeId, from: period.from, to: period.to }).catch(
+          (error: unknown) => {
+            console.warn("marketing-intelligence: tier targets read failed", error);
+            return null;
+          },
+        )
+      : null;
+  const tierTable: TierTableData =
+    view !== "products" || !productItems || productItems.tooMany
+      ? null
+      : !productItems.tiersRead
+        ? { kind: "unread", what: "The approved tiers" }
+        : tierTargets == null
+          ? { kind: "unread", what: "The tier targets" }
+          : {
+              kind: "rows",
+              rows: tierSummary(productItems.items, tierTargets, productItems),
+              daysCovered: productItems.daysCovered,
+              periodDays: productItems.periodDays,
+            };
   // The worklist always judges the trailing 30 days, whatever period is shown.
   const worklist = view === "worklist" ? await readWorklist(storeId, now) : null;
   const worklistFlash =
@@ -392,7 +422,10 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
         />
       ) : null}
       {view === "products" ? (
-        <ProductItems data={productItems} storeId={storeId} canDecide={canManageTargets} />
+        <>
+          <TierTable data={tierTable} />
+          <ProductItems data={productItems} storeId={storeId} canDecide={canManageTargets} />
+        </>
       ) : null}
       {view === "worklist" && worklist ? (
         <Worklist
@@ -480,6 +513,80 @@ function BrandSplitCard({
             </TBody>
           </DataTable>
         )}
+      </CardContent>
+    </Card>
+  );
+}
+
+type TierTableData =
+  | null
+  | { kind: "unread"; what: string }
+  | {
+      kind: "rows";
+      rows: ReturnType<typeof tierSummary>;
+      daysCovered: number;
+      periodDays: number;
+    };
+
+function TierTable({ data }: { data: TierTableData }) {
+  if (!data) return null;
+  if (data.kind === "unread") {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">By tier</CardTitle>
+          <CardDescription>
+            {data.what} could not be read, so the tier view is withheld. Reload the page to try
+            again.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
+  const { rows, daysCovered, periodDays } = data;
+  if (rows.length === 0) return null;
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">By tier</CardTitle>
+        <CardDescription>
+          Matched advertised products grouped by their approved tier, per currency, against the
+          tier&apos;s target ROAS and break-even ROAS on the targets page. ROAS is
+          platform-reported; a verdict needs every day&apos;s conversion value, at least{" "}
+          {CLASSIFICATION_RULES.minConversions} conversions and product-item imports for every day
+          of the period ({daysCovered} of {periodDays} days imported). Recommendation only.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <DataTable>
+          <THead>
+            <TR>
+              <TH>Tier</TH>
+              <TH className="text-right">Products</TH>
+              <TH className="text-right">Spend</TH>
+              <TH className="text-right">ROAS</TH>
+              <TH className="text-right">Target / break-even</TH>
+              <TH>Verdict</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {rows.map((r) => (
+              <TR key={`${r.tier ?? "none"}|${r.currency}`}>
+                <TD>{r.tier ? TIERS[r.tier].label : "No approved tier"}</TD>
+                <TD className="text-right tabular-nums">{r.products}</TD>
+                <TD className="text-right tabular-nums">{formatCurrency(r.spend, r.currency)}</TD>
+                <TD className="text-right tabular-nums">
+                  {r.roas == null ? "Unknown" : `${r.roas.toFixed(2)}x`}
+                </TD>
+                <TD className="text-right text-xs tabular-nums">
+                  {r.targetRoas ? `${r.targetRoas}x` : "—"} /{" "}
+                  {r.breakEvenRoas ? `${r.breakEvenRoas}x` : "—"}
+                </TD>
+                <TD className="text-xs">{TIER_VERDICT_LABEL[r.verdict]}</TD>
+              </TR>
+            ))}
+          </TBody>
+        </DataTable>
       </CardContent>
     </Card>
   );

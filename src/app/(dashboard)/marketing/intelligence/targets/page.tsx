@@ -25,6 +25,7 @@ import {
   TARGET_SCOPES,
   targetScopeOptions,
 } from "@/server/services/marketing-intelligence/targets-admin";
+import { TIERS } from "@/server/services/marketing-intelligence/tiers";
 import { listIntelligenceStores } from "@/server/services/product-intelligence";
 import { isSuperAdmin } from "@/server/services/super-admin";
 
@@ -163,6 +164,17 @@ export default async function MarketingTargetsPage({ searchParams }: Props) {
                 {options.platforms.map((p) => (
                   <option key={p.key} value={p.key}>
                     {p.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="flex flex-col gap-1 text-sm">
+              <span className="text-muted-foreground">Tier (when for a tier)</span>
+              <select name="tier" defaultValue="" className={input}>
+                <option value="">—</option>
+                {Object.entries(TIERS).map(([key, t]) => (
+                  <option key={key} value={key}>
+                    {t.label}
                   </option>
                 ))}
               </select>

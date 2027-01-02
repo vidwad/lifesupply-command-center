@@ -123,6 +123,8 @@ export async function storeItemPerformance(input: {
   /** Days of the period inside a confirmed product-item import. */
   daysCovered: number;
   periodDays: number;
+  /** False when approved tiers could not be read: every product shows no tier. */
+  tiersRead: boolean;
 }> {
   const periodDays = daysInPeriod(input.from, input.to);
   const facts = await prisma.adItemDaily.findMany({
@@ -146,7 +148,7 @@ export async function storeItemPerformance(input: {
     take: MAX_ITEM_ROWS + 1,
   });
   if (facts.length > MAX_ITEM_ROWS) {
-    return { items: [], tooMany: true, daysCovered: 0, periodDays };
+    return { items: [], tooMany: true, daysCovered: 0, periodDays, tiersRead: false };
   }
   const spans = await prisma.marketingImportRun.findMany({
     where: {
@@ -222,6 +224,7 @@ export async function storeItemPerformance(input: {
       ),
     ),
   ];
+  let tiersRead = true;
   const [products, tiers] = await Promise.all([
     productIds.length
       ? prisma.product.findMany({
@@ -231,6 +234,7 @@ export async function storeItemPerformance(input: {
       : Promise.resolve([]),
     approvedTiers(productIds).catch((error: unknown) => {
       console.warn("marketing-intelligence: tiers could not be read for the Products view", error);
+      tiersRead = false;
       return new Map<string, Tier>();
     }),
   ]);
@@ -261,7 +265,7 @@ export async function storeItemPerformance(input: {
       };
     })
     .sort((a, b) => b.spend - a.spend);
-  return { items, tooMany: false, daysCovered, periodDays };
+  return { items, tooMany: false, daysCovered, periodDays, tiersRead };
 }
 
 /** Confirmed mappings (by platform and item) and rule candidates (by item). */
