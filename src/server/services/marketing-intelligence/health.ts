@@ -46,6 +46,23 @@ export function dailyState(
   return age > (staleDays + 1) * DAY_MS ? "stale" : "current";
 }
 
+/**
+ * When the store's last successful order sync started: its sales are held
+ * only up to then. One query, for callers that need nothing else here.
+ */
+export async function ordersHeldThrough(storeId: string): Promise<Date | null> {
+  const last = await prisma.integrationSyncLog.findFirst({
+    where: {
+      status: "success",
+      syncType: { in: ["orders.incremental", "orders.full"] },
+      integrationConnection: { storeId },
+    },
+    orderBy: { startedAt: "desc" },
+    select: { startedAt: true },
+  });
+  return last?.startedAt ?? null;
+}
+
 export async function storeDataHealth(
   storeId: string,
   now: Date = new Date(),
