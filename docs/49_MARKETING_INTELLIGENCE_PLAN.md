@@ -397,9 +397,14 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   in a currency over dates, for the whole store or one platform (not a campaign). It follows the
   targets' rules: a new budget replaces an overlapped one only for its own dates, history is kept,
   only in a currency the covered accounts report in, and a Super Admin's budget is changed only by a
-  Super Admin. Budgets are not read by the classifications.
+  Super Admin. A budget is a total over its dates, so when a new one replaces part of it, each kept
+  piece keeps only its days' share (3,100 for January replaced from the 16th keeps 1,500 for the
+  1st to the 15th). Budgets are not read by the classifications.
 - **Shown on the overview:** a "Media budget" card with the store's budget for the period and spend
-  as a share of it, and the same two tiles on each platform card for its own budget.
+  as a share of it, and the same two tiles on each platform card for its own budget. A platform
+  budget is compared with the spend of all that platform's accounts in its currency, added
+  together; the store budget with spend from accounts in the store's currency, noting any left
+  out; a budget set in another currency is named, never called unset.
   `marketing-intelligence/budget.ts` counts each budget pro rata by day (a 31-day budget of 3,100 is
   100 a day), only in its own currency, and `shareOfBudget` in the metric library divides.
 - **Withheld, never zero:** with no budget for the dates ("No media budget is set"), a budget

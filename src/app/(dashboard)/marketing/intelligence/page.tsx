@@ -52,6 +52,7 @@ import {
   displayFigure,
   METRICS,
   missing,
+  sumInOneCurrency,
   type Figure,
   type MetricUnit,
 } from "@/server/services/product-intelligence/metrics";
@@ -511,8 +512,33 @@ function budgetTiles(
     const unread = missing("Budgets could not be read just now");
     return { budget: unread, used: unread };
   }
-  return budgetFigures(budgetForPeriod(budgets, target, period.from, period.to), spend);
+  const found = budgetForPeriod(budgets, target, period.from, period.to);
+  if (found.daysCovered === 0) {
+    // A budget for this scope in another currency is named, never called unset.
+    const other = [
+      ...new Set(
+        budgets
+          .filter(
+            (b) =>
+              b.scope === target.scope &&
+              (b.scopeRef ?? null) === target.scopeRef &&
+              b.currency?.toUpperCase() !== target.currency.toUpperCase(),
+          )
+          .map((b) => b.currency?.toUpperCase()),
+      ),
+    ];
+    if (other.length) {
+      const elsewhere = missing(
+        `A budget is set in ${other.join(", ")}; spend here is compared in ${target.currency} only`,
+      );
+      return { budget: elsewhere, used: elsewhere };
+    }
+  }
+  return budgetFigures(found, spend);
 }
+
+const withNote = (figure: Figure, note: string): Figure =>
+  figure.kind === "value" ? { ...figure, notes: [...figure.notes, note] } : figure;
 
 function Overview({
   platforms,
@@ -527,12 +553,35 @@ function Overview({
   budgets: BudgetRow[] | null;
   period: { from: string; to: string };
 }) {
-  const storeBudget = budgetTiles(
+  const storeBudgetRaw = budgetTiles(
     budgets,
     { scope: "store", scopeRef: null, currency: STORE_CURRENCY },
     period,
     blended.spend,
   );
+  const storeBudget = blended.excludedCurrencies.length
+    ? {
+        ...storeBudgetRaw,
+        used: withNote(
+          storeBudgetRaw.used,
+          `Spend from accounts in ${blended.excludedCurrencies.join(", ")} is not included`,
+        ),
+      }
+    : storeBudgetRaw;
+  // A platform budget is compared with all of that platform's accounts in its
+  // currency, added together, not one account's spend.
+  const platformSpend = new Map<string, { spend: Figure; accounts: number }>();
+  for (const p of platforms) {
+    const key = `${p.platform}|${p.currency.toUpperCase()}`;
+    if (platformSpend.has(key)) continue;
+    const group = platforms.filter(
+      (q) => q.platform === p.platform && q.currency.toUpperCase() === p.currency.toUpperCase(),
+    );
+    platformSpend.set(key, {
+      spend: sumInOneCurrency(group.map((q) => ({ currency: q.currency, figure: q.spend }))).figure,
+      accounts: group.length,
+    });
+  }
   return (
     <div className="space-y-4">
       {platforms.length === 0 ? (
@@ -622,12 +671,23 @@ function Overview({
       </Card>
 
       {platforms.map((p) => {
-        const platformBudget = budgetTiles(
+        const combined = platformSpend.get(`${p.platform}|${p.currency.toUpperCase()}`)!;
+        const rawPlatformBudget = budgetTiles(
           budgets,
           { scope: "channel", scopeRef: p.platform, currency: p.currency },
           period,
-          p.spend,
+          combined.spend,
         );
+        const platformBudget =
+          combined.accounts > 1
+            ? {
+                ...rawPlatformBudget,
+                used: withNote(
+                  rawPlatformBudget.used,
+                  `Spend of all ${combined.accounts} accounts on this platform in ${p.currency}`,
+                ),
+              }
+            : rawPlatformBudget;
         return (
           <Card key={p.adAccountId}>
             <CardHeader>

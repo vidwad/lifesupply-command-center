@@ -219,6 +219,43 @@ describe("setMarketingTarget", () => {
     await expect(cpa("XYZ", "10")).rejects.toThrow(/report in CAD, USD/);
   });
 
+  it("a budget partly replaced keeps only its kept days' share, so totals stay true", async () => {
+    const { budgetForPeriod } = await import("./budget");
+    const budget = (value: string, periodStart: string, periodEnd: string) =>
+      setMarketingTarget({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        input: input({ metric: "media_budget", currency: "CAD", value, periodStart, periodEnd }),
+      });
+    const live = () =>
+      db.rows.filter((r) => r.supersededAt === null).map((r) => ({ ...r, value: Number(r.value) }));
+    const store = { scope: "store" as const, scopeRef: null, currency: "CAD" };
+
+    await budget("3100", "2027-01-01", "2027-01-31");
+    await budget("1600", "2027-01-16", "2027-01-31");
+    // 15 days of the old 3,100 (1,500) plus the new 1,600.
+    expect(budgetForPeriod(live(), store, "2027-01-01", "2027-01-31").amount).toBe(3100);
+
+    db.rows = [];
+    await budget("36500", "2027-01-01", "2027-12-31");
+    await budget("500", "2027-03-01", "2027-03-31");
+    // 334 kept days at 100 a day, plus the March budget of 500.
+    expect(budgetForPeriod(live(), store, "2027-01-01", "2027-12-31").amount).toBe(33400 + 500);
+    // A ROAS target keeps its value on the kept days.
+    db.rows = [];
+    await setMarketingTarget({ actorUserId: "amy", actorPermissions: ADMIN, input: input() });
+    await setMarketingTarget({
+      actorUserId: "amy",
+      actorPermissions: ADMIN,
+      input: input({ value: "5", periodStart: "2027-06-01" }),
+    });
+    expect(
+      live()
+        .map((r) => r.value)
+        .sort(),
+    ).toEqual([3.5, 5]);
+  });
+
   it("a save that loses a race at the same moment is asked to retry", async () => {
     db.raceOnce = true;
     await expect(

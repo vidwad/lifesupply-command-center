@@ -269,18 +269,19 @@ export async function setMarketingTarget(args: {
       );
     }
   } else if (t.currency) {
-    // A cost per acquisition applies only to accounts in its currency, so one
-    // in a currency none of the store's accounts reports in would never apply.
+    // A cost per acquisition or budget applies only to accounts in its
+    // currency, so one in a currency none of them reports in would never apply.
     const accounts = await prisma.adAccount.findMany({
       where: { storeId: t.storeId, ...(t.scope === "channel" ? { platform: t.scopeRef! } : {}) },
       select: { currency: true },
     });
     const currencies = [...new Set(accounts.map((a) => a.currency.toUpperCase()))];
+    const what = t.metric === BUDGET_METRIC ? "media budget" : "cost per acquisition";
     if (!currencies.includes(t.currency)) {
       throw new TargetValidationError(
         currencies.length
-          ? `The accounts this target covers report in ${currencies.join(", ")}; give the cost per acquisition in one of those.`
-          : "No advertising account is recorded for this yet, so a cost per acquisition would never apply.",
+          ? `The accounts this covers report in ${currencies.join(", ")}; give the ${what} in one of those.`
+          : `No advertising account is recorded for this yet, so a ${what} would never apply.`,
       );
     }
   }
@@ -354,12 +355,23 @@ export async function setMarketingTarget(args: {
               ? { periodStart: new Date(end.getTime() + DAY_MS), periodEnd: old.periodEnd }
               : null,
           ].filter((piece): piece is { periodStart: Date; periodEnd: Date } => piece != null);
+          const oldDays =
+            Math.round((old.periodEnd.getTime() - old.periodStart.getTime()) / DAY_MS) + 1;
           for (const piece of pieces) {
             version += 1;
+            // A rate (ROAS, cost per acquisition) holds on every kept day; a
+            // budget is a total over its dates, so a kept piece keeps only
+            // its days' share of it.
+            const pieceDays =
+              Math.round((piece.periodEnd.getTime() - piece.periodStart.getTime()) / DAY_MS) + 1;
+            const value =
+              t.metric === BUDGET_METRIC
+                ? Math.round(((Number(old.value) * pieceDays) / oldDays) * 10_000) / 10_000
+                : Number(old.value);
             await tx.marketingTarget.create({
               data: {
                 ...sameKey,
-                value: old.value,
+                value,
                 currency: old.currency,
                 comment: old.comment,
                 createdById: old.createdById,
@@ -371,7 +383,7 @@ export async function setMarketingTarget(args: {
             kept.push({
               from: piece.periodStart.toISOString().slice(0, 10),
               to: piece.periodEnd.toISOString().slice(0, 10),
-              value: Number(old.value),
+              value,
             });
           }
         }
