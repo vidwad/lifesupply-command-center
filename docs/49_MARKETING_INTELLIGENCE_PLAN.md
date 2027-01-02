@@ -554,3 +554,24 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   (pure). Recommendation only.
 - This is D-5's "targets by tier": the agency can work to tier targets without unit costs or
   per-product margins.
+
+## 22. MI-04j: marketing costs other than media (coded January 2, 2027)
+
+- **Marketing costs page** (`/marketing/intelligence/expenses`, `marketing.manage_targets`, linked
+  from the overview and the targets page): agency and management fees, creative and production,
+  tools and software, and other marketing, entered per store over the dates they cover (at most a
+  year per entry), with a note such as the invoice number. "Confirmed none for these dates" records
+  a zero (amount 0, currency `XXX`); no entry means unknown (§4). A confirmation of none cannot
+  overlap a cost for the same store, nor a cost a confirmation, so one of them is voided first; the
+  check and the write share a serializable transaction. An entry is voided, never deleted, and an
+  entry a Super Admin made is voided only by a Super Admin. Writes only `marketing_expenses` (the
+  table from MI-01, first used here) and the audit log; no migration.
+- **Overview, "All marketing costs":** other marketing costs for the period in the store's currency,
+  pro rata by day (an estimate when an entry runs past the period), all-in marketing (advertising
+  spend plus other costs) and the marketing cost ratio (all-in ÷ net sales). Other costs are
+  withheld, with the reason, until entries or confirmations cover every day of the period, when an
+  entry is in another currency (never converted here), or when an entry includes media passed
+  through by an agency (adding it to imported spend would count that media twice; the page asks for
+  the fee on its own). The ratio is withheld whenever TACoS is, for the same reason.
+  `marketing-intelligence/expenses.ts`.
+- Contribution after marketing still needs product costs and direct selling costs (D-2, D-3).

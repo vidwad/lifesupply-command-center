@@ -42,6 +42,12 @@ import {
   type BudgetRow,
 } from "@/server/services/marketing-intelligence/budget";
 import { BRAND_CLASSES, brandSplit } from "@/server/services/marketing-intelligence/brand";
+import {
+  allInMarketing,
+  expensesInPeriod,
+  otherMarketingFigure,
+  type ExpenseRow,
+} from "@/server/services/marketing-intelligence/expenses";
 import { storeItemPerformance } from "@/server/services/marketing-intelligence/items";
 import { storeTargetsInForce } from "@/server/services/marketing-intelligence/targets";
 import {
@@ -270,6 +276,16 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
     view === "overview"
       ? await budgetsInForce({ storeId, from: period.from, to: period.to }).catch(() => null)
       : [];
+  // Other marketing costs for the period (docs/49 §22); a failed read is said so.
+  const expenses: ExpenseRow[] | null =
+    view === "overview"
+      ? await expensesInPeriod({ storeId, from: period.from, to: period.to }).catch(
+          (error: unknown) => {
+            console.warn("marketing-intelligence: marketing costs read failed", error);
+            return null;
+          },
+        )
+      : [];
   const platforms = accounts.map((account) => platformFigures(account, periodDays));
   const blended = storeBlended({ platforms, storeCurrency: STORE_CURRENCY, sales });
   const storeName = stores.find((s) => s.id === storeId)?.name ?? "Store";
@@ -296,6 +312,14 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
                 className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
               >
                 Targets
+              </Link>
+            ) : null}
+            {canManageTargets ? (
+              <Link
+                href={`/marketing/intelligence/expenses?store=${storeId}`}
+                className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
+              >
+                Marketing costs
               </Link>
             ) : null}
             {canManageTargets ? (
@@ -412,6 +436,9 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           blended={blended}
           canImport={canImport}
           budgets={budgets}
+          expenses={expenses}
+          canManageTargets={canManageTargets}
+          storeId={storeId}
           period={period}
         />
       ) : null}
@@ -918,6 +945,9 @@ function Overview({
   blended,
   canImport,
   budgets,
+  expenses,
+  canManageTargets,
+  storeId,
   period,
 }: {
   accounts: Awaited<ReturnType<typeof storeAdPerformance>>;
@@ -926,8 +956,21 @@ function Overview({
   blended: ReturnType<typeof storeBlended>;
   canImport: boolean;
   budgets: BudgetRow[] | null;
+  expenses: ExpenseRow[] | null;
+  canManageTargets: boolean;
+  storeId: string;
   period: { from: string; to: string };
 }) {
+  const otherMarketing: Figure =
+    expenses == null
+      ? missing("Marketing costs could not be read just now")
+      : otherMarketingFigure(expenses, { ...period, currency: STORE_CURRENCY });
+  const allIn = allInMarketing({
+    mediaSpend: blended.spend,
+    otherMarketing,
+    netSales: blended.sales,
+    tacos: blended.tacos,
+  });
   const storeBudgetRaw = budgetTiles(
     budgets,
     { scope: "store", scopeRef: null, currency: STORE_CURRENCY },
@@ -1014,6 +1057,51 @@ function Overview({
             definition={STORE_RATIO_LABELS.mer.definition}
             figure={blended.mer}
             unit="multiple"
+            currency={STORE_CURRENCY}
+          />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">All marketing costs</CardTitle>
+          <CardDescription>
+            Costs other than advertising spend (agency fees, creative, tools) in {STORE_CURRENCY},
+            entered on the marketing costs page and counted pro rata by day, added to the spend
+            above. Withheld until every day of the period has an entry or a confirmation of none.
+            {canManageTargets ? (
+              <>
+                {" "}
+                <Link
+                  href={`/marketing/intelligence/expenses?store=${storeId}`}
+                  className="underline"
+                >
+                  Enter marketing costs
+                </Link>
+              </>
+            ) : null}
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <FigureTile
+            label="Other marketing costs"
+            definition="Agency, creative, tools and other marketing costs for the period, pro rata by day"
+            figure={otherMarketing}
+            unit="currency"
+            currency={STORE_CURRENCY}
+          />
+          <FigureTile
+            label="All-in marketing"
+            definition="Advertising spend plus other marketing costs for the same days"
+            figure={allIn.total}
+            unit="currency"
+            currency={STORE_CURRENCY}
+          />
+          <FigureTile
+            label={METRICS.marketing_cost_ratio.label}
+            definition="All-in marketing ÷ net sales for the same days"
+            figure={allIn.ratio}
+            unit="percent"
             currency={STORE_CURRENCY}
           />
         </CardContent>
