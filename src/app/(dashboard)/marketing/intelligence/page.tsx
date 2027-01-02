@@ -8,6 +8,7 @@
  * each platform's own claim and are never added to sales or to each other.
  * Reads only.
  */
+import { cookies } from "next/headers";
 import Link from "next/link";
 
 import { DataTable, TBody, TD, TH, THead, TR } from "@/components/data/DataTable";
@@ -35,6 +36,11 @@ import {
 } from "@/server/services/marketing-intelligence/classify";
 import { classifyStoreCampaigns } from "@/server/services/marketing-intelligence/classify-store";
 import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
+import {
+  buildWorklist,
+  openWorklistTasks,
+  type WorklistItem,
+} from "@/server/services/marketing-intelligence/worklist";
 import { listIntelligenceStores } from "@/server/services/product-intelligence";
 import {
   displayFigure,
@@ -44,12 +50,17 @@ import {
 } from "@/server/services/product-intelligence/metrics";
 import { getNetSales } from "@/server/services/sales-intelligence/net-sales";
 
+import { readFlash } from "./import/flash";
+import { createWorklistTaskAction } from "./worklist-actions";
+import { WORKLIST_FLASH_COOKIE } from "./worklist-flash";
+
 export const metadata = { title: "Marketing Intelligence" };
 export const dynamic = "force-dynamic";
 
 const VIEWS = {
   overview: "Overview",
   campaigns: "Channels & Campaigns",
+  worklist: "Worklist",
   health: "Data Health",
 } as const;
 type View = keyof typeof VIEWS;
@@ -164,7 +175,7 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
   const periodStart = new Date(period.from + "T00:00:00Z");
   const periodEnd = new Date(Date.parse(period.to + "T00:00:00Z") + 86_400_000);
   const [accounts, health, salesRead] = await Promise.all([
-    view === "health"
+    view === "health" || view === "worklist"
       ? Promise.resolve([])
       : storeAdPerformance({ storeId, from: period.from, to: period.to }),
     view === "health" || view === "overview" ? storeDataHealth(storeId, now) : Promise.resolve([]),
@@ -196,6 +207,13 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
   // whatever period is shown, so a label means the same on every visit.
   const classifications =
     view === "campaigns" ? await classifyStoreCampaigns(storeId, now, period, accounts) : null;
+  // The worklist always judges the trailing 30 days, whatever period is shown.
+  const worklist = view === "worklist" ? await readWorklist(storeId, now) : null;
+  const worklistFlash =
+    view === "worklist"
+      ? readFlash((await cookies()).get(WORKLIST_FLASH_COOKIE)?.value, one(params.m))
+      : {};
+  const canCreateTasks = user.permissions.includes(PERMISSIONS.TASKS_CREATE);
   const platforms = accounts.map((account) => platformFigures(account, periodDays));
   const blended = storeBlended({ platforms, storeCurrency: STORE_CURRENCY, sales });
   const storeName = stores.find((s) => s.id === storeId)?.name ?? "Store";
@@ -331,7 +349,134 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           classifications={classifications ?? { read: false, byCampaign: new Map() }}
         />
       ) : null}
+      {view === "worklist" && worklist ? (
+        <Worklist
+          storeId={storeId}
+          data={worklist}
+          flash={worklistFlash}
+          canCreateTasks={canCreateTasks}
+        />
+      ) : null}
       {view === "health" ? <Health rows={health} /> : null}
+    </div>
+  );
+}
+
+async function readWorklist(storeId: string, now: Date) {
+  const window = resolvePeriod({ period: "30d" }, now);
+  try {
+    const accounts = await storeAdPerformance({ storeId, from: window.from, to: window.to });
+    const { read, byCampaign } = await classifyStoreCampaigns(storeId, now, window, accounts);
+    const items = buildWorklist(accounts, byCampaign);
+    const tasks = await openWorklistTasks(items.map((i) => i.key));
+    return { window, read, accounts: accounts.length, items, tasks };
+  } catch (error) {
+    console.warn("marketing-intelligence: worklist read failed", error);
+    return { window, read: false, accounts: 0, items: [] as WorklistItem[], tasks: new Map() };
+  }
+}
+
+function Worklist({
+  storeId,
+  data,
+  flash,
+  canCreateTasks,
+}: {
+  storeId: string;
+  data: Awaited<ReturnType<typeof readWorklist>>;
+  flash: { ok?: string; error?: string };
+  canCreateTasks: boolean;
+}) {
+  return (
+    <div className="space-y-3">
+      {flash.error ? (
+        <p
+          role="alert"
+          className="rounded-md border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive"
+        >
+          {flash.error}
+        </p>
+      ) : null}
+      {flash.ok ? (
+        <p role="status" className="rounded-md border bg-muted/40 p-3 text-sm">
+          {flash.ok}
+        </p>
+      ) : null}
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">Campaigns to look at</CardTitle>
+          <CardDescription>
+            From the classifications over {data.window.from} to {data.window.to}, whatever period is
+            chosen above: wasted spend and below break-even first, then below target, then scale
+            candidates, each by spend. Suggestions only; nothing here changes an ad account. A task
+            records who will look and when.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          {!data.read ? (
+            <p className="text-sm text-muted-foreground">
+              The last 30 days could not be read just now. Try again shortly.
+            </p>
+          ) : data.accounts === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No advertising account is recorded for this store, so there is nothing to judge yet.
+            </p>
+          ) : data.items.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No campaign calls for attention on the last 30 days. Campaigns with too little data,
+              no target, or incomplete imports are not judged; the campaigns view says which.
+            </p>
+          ) : (
+            <ul className="divide-y">
+              {data.items.map((item) => {
+                const task = data.tasks.get(item.key);
+                return (
+                  <li
+                    key={item.key}
+                    className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-medium">
+                        <span
+                          className={`mr-2 inline-block rounded px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset ${CLASSIFICATION_TONE[item.classification.kind]}`}
+                        >
+                          {item.classification.label}
+                        </span>
+                        {item.campaignName}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {item.accountLabel} • spend{" "}
+                        {item.spend == null ? "unknown" : formatCurrency(item.spend, item.currency)}{" "}
+                        • {item.classification.reason}
+                      </p>
+                      <p className="mt-1 text-sm">{item.nextStep}</p>
+                    </div>
+                    <div className="shrink-0">
+                      {task ? (
+                        <Link href={`/tasks/${task.id}`} className="text-sm underline">
+                          Task open
+                        </Link>
+                      ) : canCreateTasks ? (
+                        <form action={createWorklistTaskAction}>
+                          <input type="hidden" name="storeId" value={storeId} />
+                          <input type="hidden" name="key" value={item.key} />
+                          <button
+                            type="submit"
+                            className="rounded-md border px-2 py-1 text-xs"
+                            aria-label={`Create a task for ${item.campaignName}`}
+                          >
+                            Create task
+                          </button>
+                        </form>
+                      ) : null}
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

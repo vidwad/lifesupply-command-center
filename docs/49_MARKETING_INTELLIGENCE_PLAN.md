@@ -372,3 +372,21 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
 - **Safety:** cells go through the shared CSV writer, which neutralises formula injection (a
   campaign name from a platform is untrusted text); each export writes a
   `marketing.campaigns_exported` audit row with the store, dates and row count. Reads only.
+
+## 14. MI-04d: the worklist (coded January 1, 2027)
+
+- **Where:** a "Worklist" view on the Marketing Intelligence screen, for `marketing.view`.
+- **What:** the campaigns whose classification over the trailing 30 days calls for a person to look
+  (§11): wasted spend and below break-even first (high priority), then below target, then scale
+  candidates (medium), each by spend; each with its reason and a suggested next step. Campaigns
+  not judged (too little data, no target, incomplete imports) are left out and the campaigns view
+  says why. `marketing-intelligence/worklist.ts` builds it.
+- **Tasks:** a person holding `tasks.create` turns an item into a Command Center task, assigned to
+  themselves, through the tasks service (audited as `task.create`), with source
+  `marketing_classification` and the campaign and finding as its source id. The action works the
+  item out again from the current figures, refuses one that no longer calls for attention, and
+  refuses a second task while one is open for the same campaign and finding; the worklist links to
+  the open task instead.
+- **Automation readiness (§5a):** this is the "recommend, a person approves and acts" step. The
+  tasks and their outcomes are the record a later, owner-approved automation would be judged
+  against. Nothing here changes an advertising account.
