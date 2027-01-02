@@ -970,6 +970,7 @@ function Overview({
     otherMarketing,
     netSales: blended.sales,
     tacos: blended.tacos,
+    excludedCurrencies: blended.excludedCurrencies,
   });
   const storeBudgetRaw = budgetTiles(
     budgets,
@@ -1068,7 +1069,8 @@ function Overview({
           <CardDescription>
             Costs other than advertising spend (agency fees, creative, tools) in {STORE_CURRENCY},
             entered on the marketing costs page and counted pro rata by day, added to the spend
-            above. Withheld until every day of the period has an entry or a confirmation of none.
+            above. Withheld until every day of the period is confirmed complete, so a missing
+            invoice never reads as a lower cost.
             {canManageTargets ? (
               <>
                 {" "}

@@ -1,7 +1,7 @@
 /**
  * Marketing costs other than media (MI-04j, docs/49 §22): agency fees,
  * creative, tools and other marketing, per store over dates, and "confirmed
- * none" for dates with no such cost. The overview adds them to imported media
+ * complete" for dates whose costs are all in. The overview adds them to imported media
  * spend for all-in marketing and the marketing cost ratio. Entries are voided,
  * never deleted.
  *
@@ -38,7 +38,7 @@ const button = "rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-prima
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 const shownAmount = (e: { category: string; amount: number; currency: string }) =>
-  e.category === "none" ? "None" : formatCurrency(e.amount, e.currency);
+  e.category === "complete" ? "—" : formatCurrency(e.amount, e.currency);
 
 export default async function MarketingExpensesPage({ searchParams }: Props) {
   const user = await requirePermission(PERMISSIONS.MARKETING_MANAGE_TARGETS);
@@ -65,7 +65,7 @@ export default async function MarketingExpensesPage({ searchParams }: Props) {
     <div className="space-y-4">
       <PageHeader
         title="Marketing costs"
-        description="Marketing costs other than advertising spend: agency and management fees, creative, tools and other marketing. The overview adds them to imported media spend for all-in marketing and the marketing cost ratio, pro rata by day. Until every day of a period has an entry or a confirmation of none, those figures are withheld, never shown as zero."
+        description="Marketing costs other than advertising spend: agency and management fees, creative, tools and other marketing. The overview adds them to imported media spend for all-in marketing and the marketing cost ratio, pro rata by day. Until every day of a period is confirmed complete, those figures are withheld, never shown as a number."
         breadcrumb="Marketing Intelligence"
         actions={
           <div className="flex flex-wrap gap-2">
@@ -121,13 +121,15 @@ export default async function MarketingExpensesPage({ searchParams }: Props) {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Enter a cost, or confirm none</CardTitle>
+          <CardTitle className="text-base">Enter a cost, or confirm dates complete</CardTitle>
           <CardDescription>
             Enter each invoice or cost over the dates it covers (usually a month). Enter an
             agency&apos;s fee without the media it passes through: media spend comes from the ad
             imports. Tick &quot;includes media&quot; only if the amount cannot be split; the all-in
-            figures are then withheld rather than counting media twice. For dates with no such cost,
-            choose &quot;Confirmed none&quot;: that records a zero, where no entry means unknown.
+            figures are then withheld rather than counting media twice. Once every cost for some
+            dates is in, add &quot;Confirmed complete&quot; for those dates (with no amount): only
+            then do the overview&apos;s figures count them, so a missing invoice never reads as a
+            lower cost. Confirmed complete with no costs entered records a zero.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -144,7 +146,7 @@ export default async function MarketingExpensesPage({ searchParams }: Props) {
               </select>
             </label>
             <label className="flex flex-col gap-1 text-sm">
-              <span className="text-muted-foreground">Amount (empty for confirmed none)</span>
+              <span className="text-muted-foreground">Amount (empty for confirmed complete)</span>
               <input name="amount" inputMode="decimal" placeholder="2500" className={input} />
             </label>
             <label className="flex flex-col gap-1 text-sm">

@@ -65,8 +65,8 @@ export async function recordExpenseAction(form: FormData): Promise<void> {
     });
     outcome = {
       ok:
-        text(form, "category") === "none"
-          ? "Recorded: no other marketing costs for those dates."
+        text(form, "category") === "complete"
+          ? "Recorded: the costs entered for those dates are all there were."
           : "Cost recorded. It counts pro rata by day for the dates it covers.",
     };
   } catch (error) {

@@ -1,17 +1,18 @@
 /**
  * Marketing costs other than media (MI-04j, docs/49 §22): agency fees,
  * creative, tools and other marketing, entered by hand per store over dates,
- * and a person's explicit "confirmed none" for dates with no such cost.
- * Writes only `marketing_expenses` and the audit log; calls no platform,
- * store or model. An entry is voided, never deleted.
+ * and a person's explicit "confirmed complete" for dates: the costs entered
+ * for those dates, possibly none, are all there were. Writes only
+ * `marketing_expenses` and the audit log; calls no platform, store or model.
+ * An entry is voided, never deleted.
  *
  * For a period, entries count pro rata by day (a month's agency fee of 3,100
- * over 31 days is 100 a day). The total is withheld, never shown as zero,
- * unless entries (or a "confirmed none") cover every day of the period: "none
- * entered" is unknown, "confirmed none" is a zero (docs/49 §4). Amounts are
- * added only in one currency, and an entry that includes media passed through
- * by an agency withholds the total, since adding it to imported spend would
- * count that media twice.
+ * over 31 days is 100 a day). The total is withheld, never shown as a number,
+ * unless "confirmed complete" covers every day of the period: an entered cost
+ * alone does not say that nothing else was spent, and no entry is unknown,
+ * not zero (docs/49 §4). Amounts are added only in one currency, and an entry
+ * that includes media passed through by an agency withholds the total, since
+ * adding it to imported spend would count that media twice.
  *
  * Permission (`marketing.manage_targets`) is checked by the caller. An entry
  * a Super Admin made is voided only by a Super Admin.
@@ -36,14 +37,15 @@ export const EXPENSE_CATEGORIES = {
   creative: "Creative and production",
   tools: "Tools and software",
   other: "Other marketing",
-  none: "Confirmed none for these dates",
+  complete: "Confirmed complete for these dates (no other costs)",
 } as const;
 export type ExpenseCategory = keyof typeof EXPENSE_CATEGORIES;
 
-/** The ISO 4217 code for "no currency", kept on a "confirmed none" entry. */
+/** The ISO 4217 code for "no currency", kept on a "confirmed complete" entry. */
 export const NO_CURRENCY = "XXX";
 
 const MAX_AMOUNT = 100_000_000;
+const MAX_PERIOD_ROWS = 1000;
 const MAX_PERIOD_DAYS = 366;
 const DAY_MS = 86_400_000;
 const day = (iso: string) => new Date(iso + "T00:00:00Z");
@@ -81,28 +83,31 @@ export type ValidExpense = {
 export function validateExpenseInput(input: ExpenseInput): ValidExpense {
   if (!Object.hasOwn(EXPENSE_CATEGORIES, input.category)) {
     throw new ExpenseValidationError(
-      "Choose agency fees, creative, tools, other marketing, or confirmed none.",
+      "Choose agency fees, creative, tools, other marketing, or confirmed complete.",
     );
   }
   const category = input.category as ExpenseCategory;
-  const none = category === "none";
-  const raw = input.amount.trim().replace(/,/g, "");
+  const none = category === "complete";
+  const typed = input.amount.trim();
+  // A comma only as a thousands separator ("2,500.00"); "2,50" is refused,
+  // never read as 250.
+  const raw = /^\d{1,3}(,\d{3})+(\.\d{1,4})?$/.test(typed) ? typed.replace(/,/g, "") : typed;
   let amount: number;
   if (none) {
     if (raw && !/^0+(\.0+)?$/.test(raw)) {
       throw new ExpenseValidationError(
-        "A confirmation of no costs carries no amount; leave it empty or 0.",
+        "A confirmation carries no amount; enter each cost on its own and leave this empty.",
       );
     }
     if (input.includesMedia) {
-      throw new ExpenseValidationError("A confirmation of no costs includes no media.");
+      throw new ExpenseValidationError("A confirmation includes no media.");
     }
     amount = 0;
   } else {
     amount = /^\d+(\.\d{1,4})?$/.test(raw) ? Number(raw) : NaN;
     if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_AMOUNT) {
       throw new ExpenseValidationError(
-        "The amount must be positive, with up to four decimals. To record that there were no costs, choose confirmed none.",
+        "The amount must be positive, with a point for decimals (up to four) and commas only between thousands. To record that there were no costs, choose confirmed complete.",
       );
     }
   }
@@ -133,10 +138,9 @@ export function validateExpenseInput(input: ExpenseInput): ValidExpense {
 }
 
 /**
- * Records an entry. A "confirmed none" cannot overlap a cost for the same
- * store, nor a cost a "confirmed none": one of them would be wrong, so the
- * person voids it first. The check and the write share one serializable
- * transaction, so two entries saved at once cannot both slip past it.
+ * Records an entry. The same entry twice (kind, amount, currency and dates)
+ * is refused, so one invoice is not counted twice; the check and the write
+ * share one serializable transaction, so two saves at once cannot both pass.
  */
 export async function recordMarketingExpense(args: {
   actorUserId: string;
@@ -147,27 +151,27 @@ export async function recordMarketingExpense(args: {
   if (!store) throw new ExpenseValidationError("That store no longer exists.");
   const start = day(e.periodStart);
   const end = day(e.periodEnd);
-  const none = e.category === "none";
 
   const id = await prisma
     .$transaction(
       async (tx) => {
-        const clash = await tx.marketingExpense.findFirst({
+        const same = await tx.marketingExpense.findFirst({
           where: {
             storeId: e.storeId,
             voidedAt: null,
-            periodStart: { lte: end },
-            periodEnd: { gte: start },
-            category: none ? { not: "none" } : "none",
+            category: e.category,
+            amount: e.amount,
+            currency: e.currency,
+            periodStart: start,
+            periodEnd: end,
           },
-          select: { periodStart: true, periodEnd: true },
+          select: { id: true },
         });
-        if (clash) {
-          const dates = `${clash.periodStart.toISOString().slice(0, 10)} to ${clash.periodEnd.toISOString().slice(0, 10)}`;
+        if (same) {
           throw new ExpenseValidationError(
-            none
-              ? `A cost is entered for ${dates}, which these dates overlap. Void it first if it was a mistake.`
-              : `No costs were confirmed for ${dates}, which these dates overlap. Void that confirmation first.`,
+            e.category === "complete"
+              ? "These dates are already confirmed complete."
+              : "The same cost is already entered for these dates. If there really were two, enter them as one total with a note.",
           );
         }
         const created = await tx.marketingExpense.create({
@@ -224,6 +228,8 @@ export async function voidMarketingExpense(args: {
       currency: true,
       periodStart: true,
       periodEnd: true,
+      includesMedia: true,
+      note: true,
       createdById: true,
       voidedAt: true,
     },
@@ -250,6 +256,8 @@ export async function voidMarketingExpense(args: {
       category: row.category,
       amount: Number(row.amount),
       currency: row.currency,
+      includesMedia: row.includesMedia,
+      note: row.note,
       periodStart: row.periodStart.toISOString().slice(0, 10),
       periodEnd: row.periodEnd.toISOString().slice(0, 10),
     },
@@ -333,8 +341,12 @@ export async function expensesInPeriod(input: {
       periodEnd: true,
     },
     orderBy: { periodStart: "asc" },
-    take: 1000,
+    take: MAX_PERIOD_ROWS + 1,
   });
+  // A total over a cut-off list would be short, so more than this is a failed read.
+  if (rows.length > MAX_PERIOD_ROWS) {
+    throw new Error(`More than ${MAX_PERIOD_ROWS} marketing cost entries overlap the period`);
+  }
   return rows.map((r) => ({ ...r, amount: Number(r.amount) }));
 }
 
@@ -342,8 +354,9 @@ export const OTHER_MARKETING_NOTE = "Entered by hand on the marketing costs page
 
 /**
  * Pure: other marketing costs for the period in one currency, pro rata by
- * day. Unavailable, with the reason, unless entries cover every day of the
- * period, all in that currency, none including media.
+ * day. Unavailable, with the reason, unless "confirmed complete" covers every
+ * day of the period and the entries are all in that currency, none including
+ * media.
  */
 export function otherMarketingFigure(
   rows: readonly ExpenseRow[],
@@ -353,6 +366,7 @@ export function otherMarketingFigure(
   const end = day(period.to).getTime();
   const periodDays = Math.round((end - start) / DAY_MS) + 1;
   const covered = new Set<number>();
+  let costs = 0;
   let amount = 0;
   let prorated = false;
   const otherCurrencies = new Set<string>();
@@ -363,8 +377,11 @@ export function otherMarketingFigure(
     const a = Math.max(start, rowStart);
     const b = Math.min(end, rowEnd);
     if (b < a) continue;
-    for (let t = a; t <= b; t += DAY_MS) covered.add(t);
-    if (row.category === "none") continue;
+    if (row.category === "complete") {
+      for (let t = a; t <= b; t += DAY_MS) covered.add(t);
+      continue;
+    }
+    costs += 1;
     if (row.currency.toUpperCase() !== period.currency.toUpperCase()) {
       otherCurrencies.add(row.currency.toUpperCase());
       continue;
@@ -376,11 +393,15 @@ export function otherMarketingFigure(
     amount += (row.amount * overlap) / rowDays;
   }
   if (covered.size === 0) {
-    return notConnected("No other marketing costs are entered for these dates");
+    return costs === 0
+      ? notConnected("No other marketing costs are entered for these dates")
+      : missing(
+          "Costs are entered, but no one has confirmed they are all the costs for these dates",
+        );
   }
   if (covered.size < periodDays) {
     return missing(
-      `Other marketing costs are entered for ${covered.size} of the period's ${periodDays} days; confirm none for days with no cost`,
+      `Costs are confirmed complete for ${covered.size} of the period's ${periodDays} days`,
     );
   }
   if (otherCurrencies.size) {
@@ -401,16 +422,33 @@ export function otherMarketingFigure(
 
 /**
  * Pure: all-in marketing (media spend plus other costs) and its ratio to net
- * sales. The ratio follows the same rules as TACoS: when TACoS is withheld
- * (spend or sales not whole for the period), so is this, for the same reason.
+ * sales. The total needs spend for every day of the period, since other
+ * costs cover every day; the ratio follows the same rules as TACoS: when
+ * TACoS is withheld (spend or sales not whole for the period), so is this,
+ * for the same reason. `excludedCurrencies` names ad accounts left out of
+ * the spend because they report in another currency.
  */
 export function allInMarketing(input: {
   mediaSpend: Figure;
   otherMarketing: Figure;
   netSales: Figure;
   tacos: Figure;
+  excludedCurrencies?: readonly string[];
 }): { total: Figure; ratio: Figure } {
-  const total = sumOf([input.mediaSpend, input.otherMarketing]);
+  const summed =
+    input.mediaSpend.kind === "value" && input.mediaSpend.coverage < 1
+      ? missing(
+          "Advertising spend covers only part of the period; choose a period its imports cover",
+        )
+      : sumOf([input.mediaSpend, input.otherMarketing]);
+  const excluded = input.excludedCurrencies ?? [];
+  const total: Figure =
+    summed.kind === "value" && excluded.length
+      ? {
+          ...summed,
+          notes: [...summed.notes, `Spend from accounts in ${excluded.join(", ")} is not included`],
+        }
+      : summed;
   const ratio =
     input.tacos.kind === "unavailable"
       ? input.tacos

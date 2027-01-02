@@ -35,6 +35,7 @@ const matches = (row: Row, where: Record<string, unknown>): boolean =>
       if (c.gte && !((v as Date) >= c.gte)) return false;
       return true;
     }
+    if (cond instanceof Date) return v instanceof Date && v.getTime() === cond.getTime();
     return v === cond;
   });
 
@@ -143,6 +144,9 @@ describe("validateExpenseInput", () => {
       amount: 3100,
       currency: "CAD",
     });
+    expect(validateExpenseInput(input({ amount: "2,500.50" })).amount).toBe(2500.5);
+    expect(() => validateExpenseInput(input({ amount: "2,50" }))).toThrow(/commas only between/);
+    expect(() => validateExpenseInput(input({ amount: "1,2,3" }))).toThrow(/positive/);
     expect(() => validateExpenseInput(input({ category: "media" }))).toThrow(/Choose agency/);
     expect(() => validateExpenseInput(input({ amount: "0" }))).toThrow(/positive/);
     expect(() => validateExpenseInput(input({ amount: "-5" }))).toThrow(/positive/);
@@ -153,24 +157,30 @@ describe("validateExpenseInput", () => {
     );
   });
 
-  it("a confirmation of none carries no amount, no currency and no media", () => {
+  it("a confirmation carries no amount, no currency and no media", () => {
     expect(
-      validateExpenseInput(input({ category: "none", amount: "", currency: null })),
+      validateExpenseInput(input({ category: "complete", amount: "", currency: null })),
     ).toMatchObject({ amount: 0, currency: "XXX", includesMedia: false });
-    expect(() => validateExpenseInput(input({ category: "none", amount: "10" }))).toThrow(
+    expect(() => validateExpenseInput(input({ category: "complete", amount: "10" }))).toThrow(
       /no amount/,
     );
     expect(() =>
-      validateExpenseInput(input({ category: "none", amount: "", includesMedia: true })),
+      validateExpenseInput(input({ category: "complete", amount: "", includesMedia: true })),
     ).toThrow(/no media/);
   });
 });
 
+const complete = (over: Partial<ExpenseRow> = {}) =>
+  row({ category: "complete", amount: 0, currency: "XXX", ...over });
+
 describe("otherMarketingFigure", () => {
-  it("counts entries pro rata by day; a whole-period entry is actual", () => {
-    const f = otherMarketingFigure([row(), row({ category: "tools", amount: 100 })], DEC);
+  it("counts entries pro rata by day once the dates are confirmed complete", () => {
+    const f = otherMarketingFigure(
+      [row(), row({ category: "tools", amount: 100 }), complete()],
+      DEC,
+    );
     expect(f).toMatchObject({ kind: "value", value: 3200, basis: "actual" });
-    const half = otherMarketingFigure([row()], {
+    const half = otherMarketingFigure([row(), complete()], {
       from: "2026-12-01",
       to: "2026-12-10",
       currency: "CAD",
@@ -178,24 +188,31 @@ describe("otherMarketingFigure", () => {
     expect(half).toMatchObject({ kind: "value", value: 1000, basis: "estimate" });
   });
 
-  it("none entered is unknown; confirmed none is a zero", () => {
+  it("an entered cost alone is not the total; nothing entered is unknown; complete alone is a zero", () => {
+    expect(otherMarketingFigure([row()], DEC)).toMatchObject({
+      kind: "unavailable",
+      reason: "missing",
+      note: expect.stringMatching(/no one has confirmed/),
+    });
     expect(otherMarketingFigure([], DEC)).toMatchObject({
       kind: "unavailable",
       reason: "not_connected",
     });
-    const none = row({ category: "none", amount: 0, currency: "XXX" });
-    expect(otherMarketingFigure([none], DEC)).toMatchObject({ kind: "value", value: 0 });
+    expect(otherMarketingFigure([complete()], DEC)).toMatchObject({ kind: "value", value: 0 });
   });
 
-  it("is withheld over days with no entry, other currencies, or media inside an entry", () => {
-    const part = otherMarketingFigure([row({ periodEnd: new Date("2026-12-15T00:00:00Z") })], DEC);
+  it("is withheld over days not confirmed, other currencies, or media inside an entry", () => {
+    const part = otherMarketingFigure(
+      [row(), complete({ periodEnd: new Date("2026-12-15T00:00:00Z") })],
+      DEC,
+    );
     expect(part).toMatchObject({ kind: "unavailable", reason: "missing" });
     expect(part.kind === "unavailable" && part.note).toMatch(/15 of the period's 31 days/);
-    expect(otherMarketingFigure([row({ currency: "USD" })], DEC)).toMatchObject({
+    expect(otherMarketingFigure([row({ currency: "USD" }), complete()], DEC)).toMatchObject({
       kind: "unavailable",
       note: expect.stringMatching(/USD/),
     });
-    expect(otherMarketingFigure([row({ includesMedia: true })], DEC)).toMatchObject({
+    expect(otherMarketingFigure([row({ includesMedia: true }), complete()], DEC)).toMatchObject({
       kind: "unavailable",
       note: expect.stringMatching(/count that media twice/),
     });
@@ -209,9 +226,24 @@ describe("allInMarketing", () => {
       otherMarketing: actual(500),
       netSales: actual(10_000),
       tacos: actual(0.1),
+      excludedCurrencies: ["USD"],
     });
     expect(r.total).toMatchObject({ kind: "value", value: 1500 });
+    expect(r.total.kind === "value" && r.total.notes).toContain(
+      "Spend from accounts in USD is not included",
+    );
     expect(r.ratio).toMatchObject({ kind: "value", value: 0.15 });
+  });
+
+  it("never adds a whole period of other costs to part of a period's spend", () => {
+    const r = allInMarketing({
+      mediaSpend: actual(400, ["12 of 31 days imported"], 12 / 31),
+      otherMarketing: actual(3100),
+      netSales: actual(10_000),
+      tacos: missing("Google Ads has spend for only part of the period"),
+    });
+    expect(r.total).toMatchObject({ kind: "unavailable", reason: "missing" });
+    expect(r.total.kind === "unavailable" && r.total.note).toMatch(/only part of the period/);
   });
 
   it("withholds the ratio whenever TACoS is withheld, or other costs are unknown", () => {
@@ -226,12 +258,12 @@ describe("allInMarketing", () => {
     ).toBe(blocked);
     const r = allInMarketing({
       mediaSpend: actual(1000),
-      otherMarketing: missing("entered for 15 of 31 days"),
+      otherMarketing: missing("confirmed for 15 of 31 days"),
       netSales: actual(10_000),
       tacos: actual(0.1),
     });
     expect(r.total).toMatchObject({ kind: "unavailable" });
-    expect(r.ratio).toMatchObject({ kind: "unavailable", note: "entered for 15 of 31 days" });
+    expect(r.ratio).toMatchObject({ kind: "unavailable", note: "confirmed for 15 of 31 days" });
   });
 });
 
@@ -246,32 +278,25 @@ describe("recording and voiding", () => {
     ).toHaveLength(1);
   });
 
-  it("refuses a confirmation of none over a cost, and a cost over a confirmation", async () => {
+  it("a confirmation may cover dates with costs; the same entry twice is refused", async () => {
     await recordMarketingExpense({ actorUserId: "amy", input: input() });
-    await expect(
-      recordMarketingExpense({
-        actorUserId: "amy",
-        input: input({ category: "none", amount: "", periodStart: "2026-12-20" }),
-      }),
-    ).rejects.toThrow(/A cost is entered for 2026-12-01 to 2026-12-31/);
+    await recordMarketingExpense({ actorUserId: "amy", input: input({ category: "tools" }) });
     await recordMarketingExpense({
       actorUserId: "amy",
-      input: input({
-        category: "none",
-        amount: "",
-        periodStart: "2027-01-01",
-        periodEnd: "2027-01-31",
-      }),
+      input: input({ category: "complete", amount: "", currency: null }),
     });
+    await expect(recordMarketingExpense({ actorUserId: "amy", input: input() })).rejects.toThrow(
+      /already entered/,
+    );
     await expect(
       recordMarketingExpense({
         actorUserId: "amy",
-        input: input({ periodStart: "2027-01-15", periodEnd: "2027-01-15" }),
+        input: input({ category: "complete", amount: "", currency: null }),
       }),
-    ).rejects.toThrow(/No costs were confirmed/);
-    // Two costs may overlap: an agency fee and a tool in the same month.
-    await recordMarketingExpense({ actorUserId: "amy", input: input({ category: "tools" }) });
-    expect(db.rows.filter((r) => r.voidedAt == null)).toHaveLength(3);
+    ).rejects.toThrow(/already confirmed complete/);
+    // A different amount on the same dates is a different cost.
+    await recordMarketingExpense({ actorUserId: "amy", input: input({ amount: "200" }) });
+    expect(db.rows).toHaveLength(4);
   });
 
   it("a void keeps the row; only a Super Admin voids a Super Admin's entry", async () => {
@@ -282,7 +307,7 @@ describe("recording and voiding", () => {
     await expect(
       voidMarketingExpense({ actorUserId: "amy", actorPermissions: ADMIN, id: mine }),
     ).rejects.toThrow(/already void/);
-
+    // Once void, the same cost may be entered again.
     const vids = await recordMarketingExpense({ actorUserId: "vid", input: input() });
     await expect(
       voidMarketingExpense({ actorUserId: "amy", actorPermissions: ADMIN, id: vids }),
