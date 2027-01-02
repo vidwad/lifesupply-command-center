@@ -480,3 +480,26 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
 - **Where tiers show:** the approved tier under each product on Product Intelligence. Targets by
   tier, and tiers in the campaign classifications once figures are at product grain (MI-03), come
   next.
+
+## 19. MI-03a: product-item imports and the Products view (coded January 2, 2027)
+
+- **Import:** a Google Ads or Microsoft Advertising report with an Item ID column (Shopping and
+  Performance Max "products" reports; also "Product item ID", "Merchant product ID" or "Offer ID")
+  is read as product-item grain: spend, impressions, clicks, conversions and value by campaign, day
+  and item. It goes through the same preview, confirmation, supersede and reversal as a campaign
+  report, with the same refusals (another account's file, another currency, decimal commas,
+  ambiguous dates). A row with no item id is rejected; the same item twice for a campaign and day,
+  or items split by conversion action, refuses the file.
+- **Never double counted:** item figures are a breakdown of campaign figures, so they are kept only
+  in `ad_item_daily` and never added to campaign spend or reported conversions. The campaign report
+  stays the source of campaign and store totals.
+- **Matching to products** (`marketing-intelligence/items.ts`, reads only): a confirmed mapping in
+  `ad_item_mappings` wins; otherwise the item id equals one product's or variant's SKU (ignoring
+  case); otherwise it is the store's BigCommerce product id, or "product id-variant id". Two or more
+  candidate products make it ambiguous, and none makes it unmatched; both are shown as such, never
+  guessed. A review queue for confirming mappings comes next.
+- **Products view:** on the Marketing Intelligence screen, the period's advertised items by spend
+  (up to 200 shown), each with its product and approved tier when matched, platform, spend,
+  platform-reported conversion value and ROAS (withheld as "partial days" unless every item-day
+  reports conversions and value), and the share of item spend matched to a product. A period
+  holding more than 100,000 item rows asks for a shorter period.

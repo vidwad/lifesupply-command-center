@@ -27,7 +27,7 @@ import {
   type AdReportRow,
   type SlashDateOrder,
 } from "./ad-report";
-import { campaignDayKey, conversionKey, currentFacts, pendingExpired } from "./facts";
+import { campaignDayKey, conversionKey, currentFacts, itemDayKey, pendingExpired } from "./facts";
 
 export const AD_PLATFORMS = {
   google_ads: "Google Ads",
@@ -41,7 +41,7 @@ const INSERT_CHUNK = 1000;
 
 export type ImportPreview = {
   platform: AdPlatformKey;
-  grain: "campaign_daily" | "conversion_daily";
+  grain: "campaign_daily" | "conversion_daily" | "item_daily";
   headerLine: number;
   rowsRead: number;
   rowsRejected: number;
@@ -260,6 +260,7 @@ export async function stageAdImport(input: {
       OR: [
         { daily: { some: { importRun: { status: "confirmed" } } } },
         { conversions: { some: { importRun: { status: "confirmed" } } } },
+        { items: { some: { importRun: { status: "confirmed" } } } },
       ],
     },
     select: { externalId: true, adAccount: { select: { externalId: true } } },
@@ -327,7 +328,7 @@ export async function stageAdImport(input: {
         data: {
           storeId: account.storeId,
           adAccountId: account.id,
-          source: `${account.platform}_campaign_csv`,
+          source: `${account.platform}_${parsed.grain === "item_daily" ? "item" : "campaign"}_csv`,
           fileName: input.fileName.slice(0, 200),
           checksum,
           grain: parsed.grain,
@@ -345,6 +346,26 @@ export async function stageAdImport(input: {
       });
       for (let i = 0; i < parsed.rows.length; i += INSERT_CHUNK) {
         const chunk = parsed.rows.slice(i, i + INSERT_CHUNK);
+        // Item figures are a breakdown of campaign figures the campaign
+        // report already holds: they go only to their own table, so the
+        // same spend or conversion never counts twice.
+        if (parsed.grain === "item_daily") {
+          await tx.adItemDaily.createMany({
+            data: chunk.map((r) => ({
+              importRunId: run.id,
+              adAccountId: account.id,
+              adCampaignId: campaignId.get(r.campaignId)!,
+              date: day(r.date),
+              itemId: r.itemId!,
+              spend: r.spend ?? 0,
+              impressions: r.impressions,
+              clicks: r.clicks,
+              conversions: r.conversions,
+              conversionValue: r.conversionValue,
+            })),
+          });
+          continue;
+        }
         if (parsed.grain === "campaign_daily") {
           await tx.adCampaignDaily.createMany({
             data: chunk.map((r) => ({
@@ -403,7 +424,7 @@ export async function stageAdImport(input: {
 /** What the file would replace among the figures that count today. */
 async function supersededBy(
   adAccountId: string,
-  grain: "campaign_daily" | "conversion_daily",
+  grain: "campaign_daily" | "conversion_daily" | "item_daily",
   rows: readonly AdReportRow[],
   known: ReadonlyArray<{ id: string; externalId: string }>,
   dateFrom: string,
@@ -418,6 +439,40 @@ async function supersededBy(
     importRun: { status: "confirmed" },
   };
   const run = { select: { id: true, status: true, confirmedAt: true } } as const;
+  if (grain === "item_daily") {
+    const held = currentFacts(
+      (
+        await prisma.adItemDaily.findMany({
+          where,
+          select: { adCampaignId: true, date: true, itemId: true, spend: true, importRun: run },
+        })
+      ).map((f) => ({ ...f, run: f.importRun })),
+      itemDayKey,
+    );
+    const heldByKey = new Map(held.map((f) => [itemDayKey(f), num(f.spend)]));
+    let keys = 0;
+    let spendBefore = 0;
+    let spendAfter = 0;
+    const inFile = new Set<string>();
+    for (const row of rows) {
+      const id = idOf.get(row.campaignId);
+      if (!id || !row.itemId) continue;
+      const key = itemDayKey({ adCampaignId: id, date: row.date, itemId: row.itemId });
+      inFile.add(key);
+      const before = heldByKey.get(key);
+      if (before == null) continue;
+      keys += 1;
+      spendBefore += before;
+      spendAfter += row.spend ?? 0;
+    }
+    const heldNotInFile = [...heldByKey.keys()].filter((key) => !inFile.has(key)).length;
+    return {
+      keys,
+      spendBefore: round4(spendBefore),
+      spendAfter: round4(spendAfter),
+      heldNotInFile,
+    };
+  }
   if (grain === "campaign_daily") {
     const held = currentFacts(
       (

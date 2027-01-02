@@ -44,6 +44,12 @@ export const conversionKey = (fact: {
   conversionAction: string;
 }): string => `${campaignDayKey(fact)}|${fact.conversionAction}`;
 
+export const itemDayKey = (fact: {
+  adCampaignId: string;
+  date: Date | string;
+  itemId: string;
+}): string => `${campaignDayKey(fact)}|${fact.itemId}`;
+
 /** How long a staged import waits for confirmation before it cannot be confirmed. */
 export const PENDING_IMPORT_HOURS = 24;
 

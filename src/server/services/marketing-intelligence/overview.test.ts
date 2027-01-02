@@ -330,6 +330,7 @@ describe("the import page", () => {
       campaignName: "A",
       campaignType: null,
       campaignStatus: null,
+      itemId: null,
       accountId: null,
       currency: null,
     };

@@ -119,7 +119,9 @@ export default async function ImportAdDataPage({ searchParams }: Props) {
               <dd>
                 {preview.grain === "campaign_daily"
                   ? "Spend by campaign and day"
-                  : "Conversions by action (no spend)"}
+                  : preview.grain === "item_daily"
+                    ? "Spend and conversions by product item (kept apart from campaign totals)"
+                    : "Conversions by action (no spend)"}
               </dd>
               <dt className="text-muted-foreground">Spend</dt>
               <dd className="tabular-nums">
@@ -162,8 +164,8 @@ export default async function ImportAdDataPage({ searchParams }: Props) {
               <dd>
                 {preview.supersedes.keys === 0
                   ? "Nothing already held"
-                  : `${preview.supersedes.keys} campaign-days already held${
-                      preview.grain === "campaign_daily"
+                  : `${preview.supersedes.keys} ${preview.grain === "item_daily" ? "item-days" : "campaign-days"} already held${
+                      preview.grain !== "conversion_daily"
                         ? ` (spend ${formatCurrency(preview.supersedes.spendBefore, preview.currency)} becomes ${formatCurrency(preview.supersedes.spendAfter, preview.currency)})`
                         : ""
                     }`}
