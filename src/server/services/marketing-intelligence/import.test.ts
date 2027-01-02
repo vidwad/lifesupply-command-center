@@ -696,6 +696,7 @@ describe("boundaries", () => {
             "productTier",
             "adItemDaily",
             "adItemMapping",
+            "marketingExpense",
           ],
           `${file}: ${model}`,
         ).toContain(model);

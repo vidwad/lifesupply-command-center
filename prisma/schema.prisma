@@ -3904,7 +3904,8 @@ model MarketingExpense {
   storeId          String
   periodStart      DateTime  @db.Date
   periodEnd        DateTime  @db.Date
-  /// agency, creative, tools or other.
+  /// agency, creative, tools or other; "complete" (amount 0, currency XXX) is a
+  /// person's confirmation that the costs entered for the dates are all there were.
   category         String
   amount           Decimal   @db.Decimal(14, 4)
   currency         String

@@ -90,6 +90,12 @@ export default async function MarketingTargetsPage({ searchParams }: Props) {
             >
               Product tiers
             </Link>
+            <Link
+              href={`/marketing/intelligence/expenses?store=${storeId}`}
+              className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
+            >
+              Marketing costs
+            </Link>
             {canSeeScreen ? (
               <Link
                 href="/marketing/intelligence?view=campaigns"

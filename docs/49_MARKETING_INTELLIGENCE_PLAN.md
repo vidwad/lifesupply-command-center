@@ -554,3 +554,31 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   (pure). Recommendation only.
 - This is D-5's "targets by tier": the agency can work to tier targets without unit costs or
   per-product margins.
+
+## 22. MI-04j: marketing costs other than media (coded January 2, 2027)
+
+- **Marketing costs page** (`/marketing/intelligence/expenses`, `marketing.manage_targets`, linked
+  from the overview and the targets page): agency and management fees, creative and production,
+  tools and software, and other marketing, entered per store over the dates they cover (at most a
+  year per entry), with a note such as the invoice number. Amounts take a point for decimals and
+  commas only between thousands ("2,50" is refused, never read as 250). The same entry twice (kind,
+  amount, currency and dates) is refused, so one invoice is not counted twice. An entry is voided,
+  never deleted, and an entry a Super Admin made is voided only by a Super Admin. Writes only
+  `marketing_expenses` (the table from MI-01, first used here) and the audit log; no migration.
+- **"Confirmed complete"** (amount empty, stored as 0 in currency `XXX`) says the costs entered for
+  those dates, possibly none, are all there were. Decided under the delegation (§5a): an entered
+  cost on its own does not say nothing else was spent, so other costs count only over days a person
+  has confirmed complete; with nothing entered and the days confirmed, they are a zero; with nothing
+  entered and nothing confirmed, they are unknown (§4). A missing invoice therefore never reads as a
+  lower cost.
+- **Overview, "All marketing costs":** other marketing costs for the period in the store's currency,
+  pro rata by day (an estimate when an entry runs past the period), all-in marketing (advertising
+  spend plus other costs) and the marketing cost ratio (all-in ÷ net sales). Other costs are
+  withheld, with the reason, until every day of the period is confirmed complete, when an entry is
+  in another currency (never converted here), or when an entry includes media passed through by an
+  agency (adding it to imported spend would count that media twice; the page asks for the fee on
+  its own). All-in is withheld when advertising spend covers only part of the period (other costs
+  cover all of it), and notes ad accounts in another currency left out of the spend. The ratio is
+  withheld whenever TACoS is, for the same reason. More than 1,000 entries overlapping one period is
+  treated as a failed read rather than a short total. `marketing-intelligence/expenses.ts`.
+- Contribution after marketing still needs product costs and direct selling costs (D-2, D-3).
