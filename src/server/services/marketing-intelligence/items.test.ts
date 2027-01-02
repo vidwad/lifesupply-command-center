@@ -55,30 +55,50 @@ describe("parsing a product-item report", () => {
 
 describe("matchItem", () => {
   it("a confirmed mapping wins over any rule", () => {
-    expect(
-      matchItem("sku-1", new Map([["sku-1", "p9"]]), [{ productId: "p1", method: "sku" }]),
-    ).toEqual({ kind: "matched", method: "mapping", productId: "p9" });
+    expect(matchItem("p9", [{ productId: "p1", method: "sku" }])).toEqual({
+      kind: "matched",
+      method: "mapping",
+      productId: "p9",
+    });
   });
 
-  it("one candidate product matches; several are ambiguous; none is unmatched", () => {
-    expect(matchItem("sku-1", new Map(), [{ productId: "p1", method: "sku" }])).toEqual({
+  it("one checked product matches; several are ambiguous; none is unmatched", () => {
+    expect(matchItem(undefined, [{ productId: "p1", method: "sku" }])).toEqual({
       kind: "matched",
       method: "sku",
       productId: "p1",
     });
-    // A product and its own variant both matching is still one product.
     expect(
-      matchItem("sku-1", new Map(), [
+      matchItem(undefined, [
         { productId: "p1", method: "sku" },
         { productId: "p1", method: "sku" },
       ]),
     ).toMatchObject({ kind: "matched", productId: "p1" });
     expect(
-      matchItem("sku-1", new Map(), [
+      matchItem(undefined, [
         { productId: "p1", method: "sku" },
         { productId: "p2", method: "sku" },
       ]),
     ).toEqual({ kind: "ambiguous", candidates: 2 });
-    expect(matchItem("x", new Map(), [])).toEqual({ kind: "unmatched" });
+    expect(matchItem(undefined, [])).toEqual({ kind: "unmatched" });
+  });
+
+  it("a bare product id is only a suggestion; a checked variant matches; SKU outranks an id", () => {
+    expect(matchItem(undefined, [{ productId: "p1", method: "product_id" }])).toEqual({
+      kind: "suggested",
+      method: "product_id",
+      productId: "p1",
+    });
+    expect(matchItem(undefined, [{ productId: "p1", method: "variant_id" }])).toEqual({
+      kind: "matched",
+      method: "variant_id",
+      productId: "p1",
+    });
+    expect(
+      matchItem(undefined, [
+        { productId: "p1", method: "sku" },
+        { productId: "p2", method: "product_id" },
+      ]),
+    ).toMatchObject({ kind: "matched", productId: "p1" });
   });
 });

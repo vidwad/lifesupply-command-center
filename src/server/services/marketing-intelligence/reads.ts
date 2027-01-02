@@ -309,7 +309,7 @@ export async function storeAdPerformance(input: {
         },
       }),
       prisma.marketingImportRun.findFirst({
-        where: { adAccountId: account.id, status: "confirmed" },
+        where: { adAccountId: account.id, status: "confirmed", grain: "campaign_daily" },
         orderBy: { confirmedAt: "desc" },
         select: { confirmedAt: true },
       }),

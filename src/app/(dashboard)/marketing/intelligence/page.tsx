@@ -221,7 +221,12 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
     view === "campaigns" ? await classifyStoreCampaigns(storeId, now, period, accounts) : null;
   const productItems =
     view === "products"
-      ? await storeItemPerformance({ storeId, from: period.from, to: period.to }).catch(() => null)
+      ? await storeItemPerformance({ storeId, from: period.from, to: period.to }).catch(
+          (error: unknown) => {
+            console.warn("marketing-intelligence: product-item read failed", error);
+            return null;
+          },
+        )
       : null;
   // The worklist always judges the trailing 30 days, whatever period is shown.
   const worklist = view === "worklist" ? await readWorklist(storeId, now) : null;
@@ -479,10 +484,9 @@ function BrandSplitCard({
 }
 
 const ITEM_MATCH_LABEL: Record<string, string> = {
-  mapping: "mapped",
+  mapping: "by a confirmed mapping",
   sku: "by SKU",
-  product_id: "by product id",
-  variant_id: "by product and variant id",
+  variant_id: "by product and variant id (checked)",
 };
 const ITEMS_SHOWN = 200;
 
@@ -519,8 +523,10 @@ function ProductItems({ data }: { data: Awaited<ReturnType<typeof storeItemPerfo
         <CardDescription>
           Shopping and Performance Max figures by product item, from product-item imports. They are
           a breakdown of campaign spend, never added to it. Each item is matched to a product by a
-          confirmed mapping, its SKU, or the store&apos;s product id; an unmatched or ambiguous item
-          is shown as such. ROAS is platform-reported.
+          confirmed mapping, its SKU, or the store&apos;s product and variant ids (checked); an
+          unmatched or ambiguous item is shown as such, and a bare product id is only a suggestion.
+          ROAS is platform-reported. Product-item imports cover {data.daysCovered} of the
+          period&apos;s {data.periodDays} days.
           {[...spendByCurrency].map(([currency, s]) =>
             s.total > 0
               ? ` ${Math.round((s.matched / s.total) * 100)}% of ${currency} item spend is matched to a product.`
@@ -550,15 +556,27 @@ function ProductItems({ data }: { data: Awaited<ReturnType<typeof storeItemPerfo
               <TBody>
                 {data.items.slice(0, ITEMS_SHOWN).map((item) => {
                   const roasText =
-                    item.conversionValue == null || item.daysWithValue < item.days
-                      ? "Partial days"
-                      : item.spend > 0
-                        ? `${(item.conversionValue / item.spend).toFixed(2)}x`
-                        : "N/A";
+                    item.conversionValue == null
+                      ? "Unknown"
+                      : item.daysWithValue < item.days
+                        ? "Partial days"
+                        : item.spend > 0
+                          ? `${(item.conversionValue / item.spend).toFixed(2)}x`
+                          : "N/A";
                   return (
                     <TR key={`${item.platform}|${item.currency}|${item.itemId}`}>
                       <TD className="[overflow-wrap:anywhere]">
-                        {item.product ? (
+                        {item.product && item.match.kind === "suggested" ? (
+                          <>
+                            <span className="font-medium">Item {item.itemId}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              Suggested (by product id, not confirmed):{" "}
+                              <Link href={`/products/${item.product.id}`} className="underline">
+                                {item.product.name}
+                              </Link>
+                            </span>
+                          </>
+                        ) : item.product ? (
                           <>
                             <Link
                               href={`/products/${item.product.id}`}
@@ -567,6 +585,7 @@ function ProductItems({ data }: { data: Awaited<ReturnType<typeof storeItemPerfo
                               {item.product.name}
                             </Link>
                             <span className="block text-xs text-muted-foreground">
+                              {item.product.removed ? "Removed from the store · " : ""}
                               {item.product.tier ? `Tier ${item.product.tier} · ` : ""}
                               item {item.itemId}, matched{" "}
                               {item.match.kind === "matched"

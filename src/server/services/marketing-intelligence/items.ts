@@ -5,25 +5,32 @@
  * are a breakdown of the campaign figures, kept in their own table and never
  * added to campaign spend. Here they are summed per item for a period (the
  * latest confirmed import per campaign, day and item counts) and each item is
- * matched to a store product by a fixed rule, or left unmatched, never
- * guessed:
+ * matched to a store product, in this order:
  *
- * - a confirmed mapping in `ad_item_mappings` wins;
- * - else the item id equals one product's or variant's SKU (ignoring case);
- * - else it is the store's product id, or "product id-variant id", as a
- *   BigCommerce feed writes them;
- * - two or more candidates make it ambiguous, shown as such.
+ * 1. a confirmed mapping in `ad_item_mappings` for the item on that platform;
+ * 2. the item id equals a product's or variant's SKU (ignoring case), retired
+ *    products included, so a retired SKU never falls through to rule 3;
+ * 3. "product id-variant id" where that variant belongs to that BigCommerce
+ *    product (checked).
+ *
+ * Two or more products under rules 2 and 3 make the item ambiguous. An item id
+ * that is only a BigCommerce product id (or a product-variant pair that does
+ * not check out) is a suggestion, shown as such and not counted as matched.
+ * Anything else is unmatched. Nothing is guessed silently.
  */
 import { prisma } from "@/server/db/client";
 
 import { currentFacts, itemDayKey } from "./facts";
+import { daysInPeriod } from "./overview";
+import { daysCoveredBySpans } from "./reads";
 import { approvedTiers, type Tier } from "./tiers";
 
 /** Item rows read at most for one period; beyond it a shorter period is asked for. */
 export const MAX_ITEM_ROWS = 100_000;
 
 export type ItemMatch =
-  | { kind: "matched"; method: "mapping" | "sku" | "product_id" | "variant_id"; productId: string }
+  | { kind: "matched"; method: "mapping" | "sku" | "variant_id"; productId: string }
+  | { kind: "suggested"; method: "product_id"; productId: string }
   | { kind: "ambiguous"; candidates: number }
   | { kind: "unmatched" };
 
@@ -40,26 +47,48 @@ export type ItemPerformance = {
   days: number;
   daysWithValue: number;
   match: ItemMatch;
-  product: { id: string; name: string; sku: string | null; tier: Tier | null } | null;
+  product: {
+    id: string;
+    name: string;
+    sku: string | null;
+    tier: Tier | null;
+    /** The store no longer lists it. */
+    removed: boolean;
+  } | null;
 };
 
-type Candidate = { productId: string; method: "sku" | "product_id" | "variant_id" };
+export type Candidate = { productId: string; method: "sku" | "variant_id" | "product_id" };
 
-/** Pure: the match for one item from its candidates and any confirmed mapping. */
-export function matchItem(
-  itemId: string,
-  mapped: ReadonlyMap<string, string>,
-  candidates: readonly Candidate[],
-): ItemMatch {
-  const viaMapping = mapped.get(itemId);
-  if (viaMapping) return { kind: "matched", method: "mapping", productId: viaMapping };
-  const products = [...new Set(candidates.map((c) => c.productId))];
+/** Pure: the match for one item from any confirmed mapping and its candidates. */
+export function matchItem(mapped: string | undefined, candidates: readonly Candidate[]): ItemMatch {
+  if (mapped) return { kind: "matched", method: "mapping", productId: mapped };
+  const checked = candidates.filter((c) => c.method !== "product_id");
+  const products = [...new Set(checked.map((c) => c.productId))];
   if (products.length === 1) {
-    return { kind: "matched", method: candidates[0]!.method, productId: products[0]! };
+    return {
+      kind: "matched",
+      method: checked[0]!.method as "sku" | "variant_id",
+      productId: products[0]!,
+    };
   }
-  return products.length > 1
-    ? { kind: "ambiguous", candidates: products.length }
+  if (products.length > 1) return { kind: "ambiguous", candidates: products.length };
+  const suggested = [
+    ...new Set(candidates.filter((c) => c.method === "product_id").map((c) => c.productId)),
+  ];
+  if (suggested.length === 1) {
+    return { kind: "suggested", method: "product_id", productId: suggested[0]! };
+  }
+  return suggested.length > 1
+    ? { kind: "ambiguous", candidates: suggested.length }
     : { kind: "unmatched" };
+}
+
+/** No query carries more ids than this; longer lists are split. */
+const IN_CHUNK = 5000;
+function chunks<T>(list: readonly T[]): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += IN_CHUNK) out.push(list.slice(i, i + IN_CHUNK));
+  return out;
 }
 
 const num = (v: unknown): number | null => (v == null ? null : Number(v));
@@ -69,7 +98,14 @@ export async function storeItemPerformance(input: {
   storeId: string;
   from: string;
   to: string;
-}): Promise<{ items: ItemPerformance[]; tooMany: boolean }> {
+}): Promise<{
+  items: ItemPerformance[];
+  tooMany: boolean;
+  /** Days of the period inside a confirmed product-item import. */
+  daysCovered: number;
+  periodDays: number;
+}> {
+  const periodDays = daysInPeriod(input.from, input.to);
   const facts = await prisma.adItemDaily.findMany({
     where: {
       adAccount: { storeId: input.storeId },
@@ -90,7 +126,24 @@ export async function storeItemPerformance(input: {
     },
     take: MAX_ITEM_ROWS + 1,
   });
-  if (facts.length > MAX_ITEM_ROWS) return { items: [], tooMany: true };
+  if (facts.length > MAX_ITEM_ROWS) {
+    return { items: [], tooMany: true, daysCovered: 0, periodDays };
+  }
+  const spans = await prisma.marketingImportRun.findMany({
+    where: {
+      storeId: input.storeId,
+      status: "confirmed",
+      grain: "item_daily",
+      dateFrom: { lte: new Date(input.to + "T00:00:00Z") },
+      dateTo: { gte: new Date(input.from + "T00:00:00Z") },
+    },
+    select: { dateFrom: true, dateTo: true },
+  });
+  const daysCovered = daysCoveredBySpans(
+    spans.map((r) => ({ from: r.dateFrom, to: r.dateTo })),
+    input.from,
+    input.to,
+  );
   const current = currentFacts(
     facts.map((f) => ({ ...f, run: f.importRun })),
     itemDayKey,
@@ -123,39 +176,62 @@ export async function storeItemPerformance(input: {
 
   const itemIds = [...new Set([...byItem.values()].map((i) => i.itemId))];
   const { mapped, candidates } = await itemCandidates(input.storeId, itemIds);
-  const matches = new Map(
-    itemIds.map((id) => [id, matchItem(id, mapped, candidates.get(id) ?? [])]),
-  );
+  const matchKey = (platform: string, itemId: string) => `${platform}|${itemId}`;
+  const matches = new Map<string, ItemMatch>();
+  for (const item of byItem.values()) {
+    const key = matchKey(item.platform, item.itemId);
+    matches.set(key, matchItem(mapped.get(key), candidates.get(item.itemId) ?? []));
+  }
   const productIds = [
-    ...new Set([...matches.values()].flatMap((m) => (m.kind === "matched" ? [m.productId] : []))),
+    ...new Set(
+      [...matches.values()].flatMap((m) =>
+        m.kind === "matched" || m.kind === "suggested" ? [m.productId] : [],
+      ),
+    ),
   ];
   const [products, tiers] = await Promise.all([
     productIds.length
       ? prisma.product.findMany({
-          where: { id: { in: productIds } },
-          select: { id: true, name: true, sku: true },
+          where: { id: { in: productIds }, storeId: input.storeId },
+          select: { id: true, name: true, sku: true, deletedAt: true },
         })
       : Promise.resolve([]),
-    approvedTiers(productIds).catch(() => new Map<string, Tier>()),
+    approvedTiers(productIds).catch((error: unknown) => {
+      console.warn("marketing-intelligence: tiers could not be read for the Products view", error);
+      return new Map<string, Tier>();
+    }),
   ]);
   const productById = new Map(products.map((p) => [p.id, p]));
 
   const items = [...byItem.values()]
-    .map((item) => {
-      const match = matches.get(item.itemId) ?? { kind: "unmatched" as const };
-      const product = match.kind === "matched" ? productById.get(match.productId) : undefined;
+    .map((item): ItemPerformance => {
+      const match = matches.get(matchKey(item.platform, item.itemId)) ?? {
+        kind: "unmatched" as const,
+      };
+      const product =
+        match.kind === "matched" || match.kind === "suggested"
+          ? productById.get(match.productId)
+          : undefined;
       return {
         ...item,
         spend: Math.round(item.spend * 100) / 100,
         match,
-        product: product ? { ...product, tier: tiers.get(product.id) ?? null } : null,
+        product: product
+          ? {
+              id: product.id,
+              name: product.name,
+              sku: product.sku,
+              tier: tiers.get(product.id) ?? null,
+              removed: product.deletedAt != null,
+            }
+          : null,
       };
     })
     .sort((a, b) => b.spend - a.spend);
-  return { items, tooMany: false };
+  return { items, tooMany: false, daysCovered, periodDays };
 }
 
-/** Confirmed mappings and rule candidates for the store's advertised items. */
+/** Confirmed mappings (by platform and item) and rule candidates (by item). */
 async function itemCandidates(
   storeId: string,
   itemIds: readonly string[],
@@ -165,58 +241,75 @@ async function itemCandidates(
   if (itemIds.length === 0) return { mapped, candidates };
   const push = (itemId: string, c: Candidate) =>
     candidates.set(itemId, [...(candidates.get(itemId) ?? []), c]);
+  const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
 
-  const mappings = await prisma.adItemMapping.findMany({
-    where: { storeId, itemId: { in: [...itemIds] }, status: "mapped", effectiveTo: null },
-    select: { itemId: true, productId: true },
-  });
-  for (const m of mappings) if (m.productId) mapped.set(m.itemId, m.productId);
-
-  const lower = new Map(itemIds.map((id) => [id.toLowerCase(), id]));
-  const [bySku, variantsBySku] = await Promise.all([
-    prisma.product.findMany({
-      where: { storeId, deletedAt: null, sku: { in: [...itemIds], mode: "insensitive" } },
-      select: { id: true, sku: true },
-    }),
-    prisma.productVariant.findMany({
+  for (const ids of chunks(itemIds)) {
+    const mappings = await prisma.adItemMapping.findMany({
       where: {
-        product: { storeId, deletedAt: null },
-        sku: { in: [...itemIds], mode: "insensitive" },
+        storeId,
+        itemId: { in: ids },
+        status: "mapped",
+        effectiveTo: null,
+        effectiveFrom: { lte: today },
       },
-      select: { productId: true, sku: true },
-    }),
-  ]);
-  for (const p of bySku) {
-    const id = p.sku ? lower.get(p.sku.toLowerCase()) : undefined;
-    if (id) push(id, { productId: p.id, method: "sku" });
-  }
-  for (const v of variantsBySku) {
-    const id = lower.get(v.sku.toLowerCase());
-    if (id) push(id, { productId: v.productId, method: "sku" });
+      select: { platform: true, itemId: true, productId: true },
+      orderBy: { effectiveFrom: "asc" },
+    });
+    // The latest effective mapping for an item on a platform wins.
+    for (const m of mappings) {
+      if (m.productId) mapped.set(`${m.platform}|${m.itemId}`, m.productId);
+    }
   }
 
-  // BigCommerce feeds write the product id, or "product id-variant id".
-  const productIdOf = new Map<string, string>();
-  const variantIdOf = new Map<string, string>();
-  for (const id of itemIds) {
-    const m = id.match(/^(\d+)(?:[-_](\d+))?$/);
-    if (!m) continue;
-    productIdOf.set(id, m[1]!);
-    if (m[2]) variantIdOf.set(id, m[2]);
+  // SKUs, retired products included, so a SKU match always blocks the id rule.
+  const lower = new Map(itemIds.map((id) => [id.toLowerCase(), id]));
+  for (const ids of chunks(itemIds)) {
+    const [bySku, variantsBySku] = await Promise.all([
+      prisma.product.findMany({
+        where: { storeId, sku: { in: ids, mode: "insensitive" } },
+        select: { id: true, sku: true },
+      }),
+      prisma.productVariant.findMany({
+        where: { product: { storeId }, sku: { in: ids, mode: "insensitive" } },
+        select: { productId: true, sku: true },
+      }),
+    ]);
+    // The database ignores case; this exact lower-case comparison keeps only
+    // true matches.
+    for (const p of bySku) {
+      const id = p.sku ? lower.get(p.sku.toLowerCase()) : undefined;
+      if (id) push(id, { productId: p.id, method: "sku" });
+    }
+    for (const v of variantsBySku) {
+      const id = lower.get(v.sku.toLowerCase());
+      if (id) push(id, { productId: v.productId, method: "sku" });
+    }
   }
-  const sourceIds = [...new Set(productIdOf.values())];
-  if (sourceIds.length) {
+
+  // BigCommerce feeds write "product id-variant id" (checked against the
+  // product's own variants) or the product id alone (a suggestion only).
+  const parts = new Map<string, { product: string; variant: string | null }>();
+  for (const id of itemIds) {
+    if (candidates.has(id)) continue;
+    const m = id.match(/^(\d+)(?:[-_](\d+))?$/);
+    if (m) parts.set(id, { product: m[1]!, variant: m[2] ?? null });
+  }
+  const sourceIds = [...new Set([...parts.values()].map((p) => p.product))];
+  for (const ids of chunks(sourceIds)) {
     const bySource = await prisma.product.findMany({
-      where: { storeId, deletedAt: null, sourceSystem: "bigcommerce", sourceId: { in: sourceIds } },
-      select: { id: true, sourceId: true },
+      where: { storeId, sourceSystem: "bigcommerce", sourceId: { in: ids } },
+      select: { id: true, sourceId: true, variants: { select: { sourceId: true } } },
     });
-    const productBySource = new Map(bySource.map((p) => [p.sourceId!, p.id]));
-    for (const [itemId, sourceId] of productIdOf) {
-      const productId = productBySource.get(sourceId);
-      // Only when no SKU matched: a SKU is the stronger evidence.
-      if (productId && !candidates.has(itemId)) {
-        push(itemId, { productId, method: variantIdOf.has(itemId) ? "variant_id" : "product_id" });
-      }
+    const productBySource = new Map(bySource.map((p) => [p.sourceId!, p]));
+    for (const [itemId, part] of parts) {
+      const product = productBySource.get(part.product);
+      if (!product) continue;
+      const variantChecks =
+        part.variant != null && product.variants.some((v) => v.sourceId === part.variant);
+      push(itemId, {
+        productId: product.id,
+        method: variantChecks ? "variant_id" : "product_id",
+      });
     }
   }
   return { mapped, candidates };

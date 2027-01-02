@@ -493,13 +493,21 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
 - **Never double counted:** item figures are a breakdown of campaign figures, so they are kept only
   in `ad_item_daily` and never added to campaign spend or reported conversions. The campaign report
   stays the source of campaign and store totals.
-- **Matching to products** (`marketing-intelligence/items.ts`, reads only): a confirmed mapping in
-  `ad_item_mappings` wins; otherwise the item id equals one product's or variant's SKU (ignoring
-  case); otherwise it is the store's BigCommerce product id, or "product id-variant id". Two or more
-  candidate products make it ambiguous, and none makes it unmatched; both are shown as such, never
-  guessed. A review queue for confirming mappings comes next.
+- **Matching to products** (`marketing-intelligence/items.ts`, reads only), in this order: a
+  confirmed mapping in `ad_item_mappings` for the item on that platform; else the item id equals a
+  product's or variant's SKU (ignoring case), retired products included so a retired SKU never falls
+  through; else "product id-variant id" where that variant belongs to that BigCommerce product
+  (checked against the product's own variants). Two or more products at the SKU or checked-variant
+  step make it ambiguous. An item id that is only a product id, or a pair that does not check out,
+  is shown as a suggestion and not counted as matched; anything else is unmatched. A review queue
+  for confirming mappings comes next.
 - **Products view:** on the Marketing Intelligence screen, the period's advertised items by spend
   (up to 200 shown), each with its product and approved tier when matched, platform, spend,
   platform-reported conversion value and ROAS (withheld as "partial days" unless every item-day
   reports conversions and value), and the share of item spend matched to a product. A period
-  holding more than 100,000 item rows asks for a shorter period.
+  holding more than 100,000 item rows asks for a shorter period. The view says how many of the period's days the
+  product-item imports cover, marks products the store no longer lists, and shows ROAS as
+  "Unknown" when the imports hold no conversion value.
+- **Data Health:** an account's freshness and the dates it holds come from its campaign reports
+  only; conversion and product-item imports are listed apart, so an item import never makes
+  campaign spend look current. The import page names each run's kind.

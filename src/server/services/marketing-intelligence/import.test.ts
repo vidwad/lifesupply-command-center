@@ -734,6 +734,35 @@ describe("product-item reports (MI-03a)", () => {
     });
   });
 
+  it("confirming an item import leaves campaign totals and covered days unchanged", async () => {
+    const acct = await account();
+    const campaign = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: acct,
+      fileName: "campaign.csv",
+      bytes: REPORT("10.00"),
+    });
+    if (!campaign.ok) throw new Error(campaign.error);
+    await confirmAdImport({ actorUserId: "u1", runId: campaign.runId });
+    const read = () =>
+      storeAdPerformance({ storeId: "store1", from: "2026-11-01", to: "2026-11-30" });
+    const before = await read();
+
+    const items = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: acct,
+      fileName: "items.csv",
+      bytes: ITEMS(),
+    });
+    if (!items.ok) throw new Error(items.error);
+    await confirmAdImport({ actorUserId: "u1", runId: items.runId });
+    const after = await read();
+
+    expect(after[0]!.totals).toEqual(before[0]!.totals);
+    expect(after[0]!.daysCovered).toBe(before[0]!.daysCovered);
+    expect(after[0]!.totals.spend).toBe(15);
+  });
+
   it("a later item file supersedes the same item-days in the preview", async () => {
     const acct = await account();
     const first = await stageAdImport({

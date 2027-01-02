@@ -296,7 +296,12 @@ export default async function ImportAdDataPage({ searchParams }: Props) {
                         {r.fileName}
                       </Link>
                       <span className="text-muted-foreground">
-                        {day(r.dateFrom)} to {day(r.dateTo)} • {r.rowsStored} rows
+                        {r.grain === "item_daily"
+                          ? "Product items"
+                          : r.grain === "conversion_daily"
+                            ? "Conversions"
+                            : "Campaigns"}{" "}
+                        • {day(r.dateFrom)} to {day(r.dateTo)} • {r.rowsStored} rows
                         {r.rowsRejected ? `, ${r.rowsRejected} rejected` : ""}
                         {r.reverseReason ? ` • reversed: ${r.reverseReason}` : ""}
                       </span>
