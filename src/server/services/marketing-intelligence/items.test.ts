@@ -54,6 +54,13 @@ describe("parsing a product-item report", () => {
 });
 
 describe("matchItem", () => {
+  it("an item a person recorded as not a store product is dismissed, unless mapped", () => {
+    expect(matchItem(undefined, [{ productId: "p1", method: "sku" }], true)).toEqual({
+      kind: "dismissed",
+    });
+    expect(matchItem("p2", [], true)).toMatchObject({ kind: "matched", productId: "p2" });
+  });
+
   it("a confirmed mapping wins over any rule", () => {
     expect(matchItem("p9", [{ productId: "p1", method: "sku" }])).toEqual({
       kind: "matched",
@@ -79,7 +86,7 @@ describe("matchItem", () => {
         { productId: "p1", method: "sku" },
         { productId: "p2", method: "sku" },
       ]),
-    ).toEqual({ kind: "ambiguous", candidates: 2 });
+    ).toEqual({ kind: "ambiguous", candidates: 2, productIds: ["p1", "p2"] });
     expect(matchItem(undefined, [])).toEqual({ kind: "unmatched" });
   });
 

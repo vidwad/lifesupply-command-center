@@ -499,8 +499,8 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   same SKU, and retired products included so a retired SKU never falls through; else "product id-variant id" where that variant belongs to that BigCommerce product
   (checked against the product's own variants). Two or more products at the SKU or checked-variant
   step make it ambiguous. An item id that is only a product id, or a pair that does not check out,
-  is shown as a suggestion and not counted as matched; anything else is unmatched. A review queue
-  for confirming mappings comes next.
+  is shown as a suggestion and not counted as matched; anything else is unmatched. Decisions people
+  confirm are in §20.
 - **Products view:** on the Marketing Intelligence screen, the period's advertised items by spend
   (up to 200 shown), each with its product and approved tier when matched, platform, spend,
   platform-reported conversion value and ROAS (withheld as "partial days" unless every item-day
@@ -511,3 +511,20 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
 - **Data Health:** an account's freshness and the dates it holds come from its campaign reports
   only; conversion and product-item imports are listed apart, so an item import never makes
   campaign spend look current. The import page names each run's kind.
+
+## 20. MI-03b: placing advertised items (coded January 2, 2027)
+
+- **Page:** "Advertised items" (`/marketing/intelligence/item-mappings`, `marketing.manage_targets`,
+  linked from the Products view) lists the items advertised in the last 90 days that no rule places
+  with certainty (suggested by product id only, several products matching, or none), most spend
+  first, up to 100. For each a person maps it to one of the candidate products, to the one live
+  product with a SKU they type, or records that it is not a store product.
+- **Decisions:** `marketing-intelligence/item-mappings.ts` writes only `ad_item_mappings` and the
+  audit log (`marketing.item_mapped`, `marketing.item_not_a_product`,
+  `marketing.item_mapping_cleared`). Only a live product of the same store can be chosen. A
+  decision is effective-dated: a new one ends the item's current row and starts another (a second
+  decision the same day replaces that day's row), and clearing one ends it so the automatic rules
+  apply again; nothing is deleted. A Super Admin's decision is changed or cleared only by a Super
+  Admin. Each write runs in a serializable transaction.
+- **Effect:** a confirmed mapping outranks every rule in §19; an item recorded as not a store
+  product shows as such and leaves the queue.
