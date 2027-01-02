@@ -111,10 +111,7 @@ export function classifyCampaign(input: {
     return make("not_classified", "Clicks are not reported for every day with spend");
   }
   if (c.conversions == null || c.daysWithConversions < c.days) {
-    return make(
-      "not_classified",
-      "Conversions and their value are not reported for every day with spend",
-    );
+    return make("not_classified", "Conversions are not reported for every day with spend");
   }
 
   if (c.conversions === 0) {
@@ -141,8 +138,11 @@ export function classifyCampaign(input: {
       `${c.conversions} conversions in ${R.windowDays} days; ROAS is judged from ${R.minConversions}`,
     );
   }
-  if (c.conversionValue == null) {
-    return make("not_classified", "The imports hold no conversion value");
+  if (c.conversionValue == null || c.daysWithConversionValue < c.days) {
+    return make(
+      "not_classified",
+      "Conversion value is not reported for every day with spend, so ROAS cannot be judged",
+    );
   }
 
   const roas = c.conversionValue / c.spend;

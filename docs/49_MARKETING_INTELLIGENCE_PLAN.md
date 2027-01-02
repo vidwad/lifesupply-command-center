@@ -316,6 +316,11 @@ classifications, the FX convention and the roles).
   day still counts as covered), and clicks, conversions and their value reported for every day
   with spend; anything less is "not classified" with the reason. ROAS is the platform-reported
   figure, labelled so. A target counts when it is in force on the window's last day.
+  Conversions alone complete cost per conversion and wasted spend; ROAS and ACoS also need the
+  conversion value on every spend day, so an export without values (leads) is still classified
+  for wasted spend and insufficient data. Rejected rows count for every confirmed import
+  overlapping the window: to classify again, reverse the import that had rejects and import a
+  corrected file.
 - `marketing-intelligence/targets.ts` reads the targets in force from `marketing_targets`
   (`roas`, `break_even_roas`, `cpa`): the campaign's own, else its platform's, else the store's,
   newest version first; a cost-per-acquisition target only in the account's currency. No page

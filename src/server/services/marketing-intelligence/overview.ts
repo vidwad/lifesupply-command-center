@@ -131,6 +131,11 @@ export function platformFigures(account: AccountPerformance, periodDays: number)
     held && t.conversions != null && !conversionsFull
       ? partOf(t.daysWithConversions, t.days, "Conversions")
       : null;
+  const valueGap =
+    conversionGap ??
+    (held && t.conversionValue != null && t.daysWithConversionValue !== t.days
+      ? partOf(t.daysWithConversionValue, t.days, "Conversion value")
+      : null);
 
   return {
     adAccountId: account.adAccountId,
@@ -147,8 +152,8 @@ export function platformFigures(account: AccountPerformance, periodDays: number)
     cpc,
     conversions,
     conversionValue,
-    roas: conversionGap ?? roas(spend, conversionValue),
-    acos: conversionGap ?? acos(spend, conversionValue),
+    roas: valueGap ?? roas(spend, conversionValue),
+    acos: valueGap ?? acos(spend, conversionValue),
     costPerConversion: conversionGap ?? costPerAttributedPurchase(spend, conversions),
   };
 }
@@ -291,7 +296,7 @@ export function campaignRatios(c: CampaignFigures): {
 } {
   const clicksFull = c.days > 0 && c.daysWithClicks === c.days;
   const impressionsFull = c.days > 0 && c.daysWithImpressions === c.days;
-  const conversionsFull = c.days > 0 && c.daysWithConversions === c.days;
+  const valueFull = c.days > 0 && c.daysWithConversionValue === c.days;
   const ctr =
     c.clicks == null || c.impressions == null
       ? null
@@ -311,7 +316,7 @@ export function campaignRatios(c: CampaignFigures): {
   const roas =
     c.spend == null || c.conversionValue == null
       ? null
-      : !conversionsFull
+      : !valueFull
         ? "partial"
         : c.spend > 0
           ? c.conversionValue / c.spend

@@ -17,6 +17,7 @@ const campaign = (over: Partial<CampaignFigures> = {}): CampaignFigures => ({
   daysWithImpressions: 30,
   daysWithClicks: 30,
   daysWithConversions: 30,
+  daysWithConversionValue: 30,
   conversions: 20,
   conversionValue: 2000,
   days: 30,
@@ -41,6 +42,15 @@ describe("classifyCampaign (D-6)", () => {
     expect(classify({ daysWithClicks: 29 }).kind).toBe("not_classified");
     expect(classify({ conversions: null }).kind).toBe("not_classified");
     expect(classify({ daysWithConversions: 20 }).kind).toBe("not_classified");
+    expect(classify({ daysWithConversionValue: 20 })).toMatchObject({
+      kind: "not_classified",
+      reason: expect.stringMatching(/Conversion value is not reported/),
+    });
+    // A lead export (conversions, no value) still shows wasted spend.
+    expect(
+      classify({ conversions: 0, conversionValue: null, daysWithConversionValue: 0, clicks: 40 })
+        .kind,
+    ).toBe("wasted_spend");
   });
 
   it("rejected rows in the window's imports leave every campaign unclassified", () => {
