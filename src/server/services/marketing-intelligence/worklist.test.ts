@@ -148,6 +148,8 @@ describe("the create-task action", () => {
     expect(action).toContain("requirePermission(PERMISSIONS.TASKS_CREATE)");
     expect(action).toContain("PERMISSIONS.MARKETING_VIEW");
     expect(action).toContain("buildWorklist(accounts, byCampaign).find((i) => i.key === key)");
+    // A failed read is said so, never taken for "no longer calls for attention".
+    expect(action).toContain("The figures could not be read just now");
     expect(action).toContain("openWorklistTasks([item.key])");
   });
 

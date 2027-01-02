@@ -51,6 +51,7 @@ import {
 import { getNetSales } from "@/server/services/sales-intelligence/net-sales";
 
 import { readFlash } from "./import/flash";
+import { PendingSubmitButton } from "./pending-button";
 import { createWorklistTaskAction } from "./worklist-actions";
 import { WORKLIST_FLASH_COOKIE } from "./worklist-flash";
 
@@ -436,7 +437,7 @@ function Worklist({
                     className="flex flex-col gap-2 py-3 sm:flex-row sm:items-start"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-medium">
+                      <p className="text-sm font-medium [overflow-wrap:anywhere]">
                         <span
                           className={`mr-2 inline-block rounded px-1.5 py-0.5 text-xs font-medium ring-1 ring-inset ${CLASSIFICATION_TONE[item.classification.kind]}`}
                         >
@@ -444,7 +445,7 @@ function Worklist({
                         </span>
                         {item.campaignName}
                       </p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
+                      <p className="mt-0.5 text-xs text-muted-foreground [overflow-wrap:anywhere]">
                         {item.accountLabel} • spend{" "}
                         {item.spend == null ? "unknown" : formatCurrency(item.spend, item.currency)}{" "}
                         • {item.classification.reason}
@@ -460,13 +461,13 @@ function Worklist({
                         <form action={createWorklistTaskAction}>
                           <input type="hidden" name="storeId" value={storeId} />
                           <input type="hidden" name="key" value={item.key} />
-                          <button
-                            type="submit"
+                          <PendingSubmitButton
+                            pendingLabel="Creating…"
                             className="rounded-md border px-2 py-1 text-xs"
-                            aria-label={`Create a task for ${item.campaignName}`}
+                            ariaLabel={`Create a task for ${item.campaignName}`}
                           >
                             Create task
-                          </button>
+                          </PendingSubmitButton>
                         </form>
                       ) : null}
                     </div>

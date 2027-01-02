@@ -57,13 +57,21 @@ export async function createWorklistTaskAction(form: FormData): Promise<void> {
   }
   const now = new Date();
   const window = resolvePeriod({ period: "30d" }, now);
-  const accounts = await storeAdPerformance({
-    storeId: store.id,
-    from: window.from,
-    to: window.to,
-  });
-  const { byCampaign } = await classifyStoreCampaigns(store.id, now, window, accounts);
-  const item = buildWorklist(accounts, byCampaign).find((i) => i.key === key);
+  let found: ReturnType<typeof buildWorklist>[number] | undefined;
+  try {
+    const accounts = await storeAdPerformance({
+      storeId: store.id,
+      from: window.from,
+      to: window.to,
+    });
+    const { read, byCampaign } = await classifyStoreCampaigns(store.id, now, window, accounts);
+    if (!read) throw new Error("classification read failed");
+    found = buildWorklist(accounts, byCampaign).find((i) => i.key === key);
+  } catch (error) {
+    console.warn("marketing-intelligence: worklist task read failed", error);
+    return back(store.id, { error: "The figures could not be read just now. Try again shortly." });
+  }
+  const item = found;
   if (!item) {
     return back(store.id, {
       error: "That campaign no longer calls for attention on the current figures.",
@@ -80,7 +88,9 @@ export async function createWorklistTaskAction(form: FormData): Promise<void> {
       `Over ${window.from} to ${window.to}: ${item.classification.reason}. Spend ${spend}.`,
       `Suggested next step: ${item.nextStep}`,
       "Raised from the Marketing Intelligence worklist. It changes nothing in the ad account; any change there is made by a person.",
-    ].join("\n"),
+    ]
+      .join("\n")
+      .slice(0, 2000),
     priority: item.priority,
     createdById: user.id,
     sourceType: WORKLIST_TASK_SOURCE,
