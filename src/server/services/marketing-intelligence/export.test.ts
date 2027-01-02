@@ -49,7 +49,7 @@ const account = (campaigns: CampaignFigures[]): AccountPerformance => ({
 const csvOf = (campaigns: CampaignFigures[], labels = new Map<string, Classification>()) =>
   toCsv({
     headers: CAMPAIGN_EXPORT_COLUMNS,
-    rows: campaignExportRows([account(campaigns)], labels),
+    rows: campaignExportRows([account(campaigns)], { read: true, byCampaign: labels }),
   })
     .trim()
     .split("\r\n");
@@ -77,6 +77,8 @@ describe("campaigns export", () => {
     expect(cell(lines, 1, "Spend")).toBe("100");
     expect(cell(lines, 1, "ROAS (platform-reported)")).toBe("4");
     expect(cell(lines, 1, "CTR")).toBe("0.05");
+    expect(cell(lines, 1, "Days imported")).toBe("10");
+    expect(cell(lines, 1, "Days with impressions")).toBe("10");
     expect(cell(lines, 1, "Classification (last 30 days)")).toBe("On track");
     expect(cell(lines, 1, "Currency")).toBe("CAD");
   });
@@ -91,6 +93,12 @@ describe("campaigns export", () => {
     expect(cell(lines, 1, "Clicks")).toBe("");
     expect(cell(lines, 2, "CPC")).toBe("partial");
     expect(cell(lines, 1, "Classification (last 30 days)")).toBe("Not classified");
+    expect(cell(lines, 1, "Classification reason")).toBe("No activity in the last 30 days");
+  });
+
+  it("a very low CTR is not rounded to zero", () => {
+    const lines = csvOf([campaign({ impressions: 250_000, clicks: 10 })]);
+    expect(cell(lines, 1, "CTR")).toBe("0.00004");
   });
 
   it("a campaign name from the platform cannot run as a formula", () => {
@@ -106,6 +114,8 @@ describe("campaigns export", () => {
     expect(route).toContain("requirePermission(PERMISSIONS.ANALYTICS_EXPORT)");
     expect(route).toContain("PERMISSIONS.MARKETING_VIEW");
     expect(route).toContain('action: "marketing.campaigns_exported"');
+    // A named store that does not exist is not found, never another store.
+    expect(route).toContain('"That store was not found."');
     expect(route).not.toMatch(/prisma\.\w+\.(create|update|upsert|delete)/);
   });
 });

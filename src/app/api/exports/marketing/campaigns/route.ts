@@ -28,8 +28,10 @@ export async function GET(req: Request) {
   }
   const { searchParams } = new URL(req.url);
   const stores = await listIntelligenceStores();
-  const store = stores.find((s) => s.id === searchParams.get("store")) ?? stores[0];
-  if (!store) return new Response("No store is set up yet.", { status: 404 });
+  const requested = searchParams.get("store");
+  // A named store must exist: a stale link never downloads another store's campaigns.
+  const store = requested ? stores.find((s) => s.id === requested) : stores[0];
+  if (!store) return new Response("That store was not found.", { status: 404 });
   const now = new Date();
   const period = resolvePeriod(
     {
@@ -45,7 +47,7 @@ export async function GET(req: Request) {
     to: period.to,
   });
   const classifications = await classifyStoreCampaigns(store.id, now, period, accounts);
-  const rows = campaignExportRows(accounts, classifications.byCampaign);
+  const rows = campaignExportRows(accounts, classifications);
   const csv = toCsv({ headers: CAMPAIGN_EXPORT_COLUMNS, rows });
 
   await writeAudit({
@@ -60,5 +62,9 @@ export async function GET(req: Request) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/(^-|-$)/g, "");
-  return csvResponse(`marketing-campaigns-${slug}-${period.from}-to-${period.to}.csv`, csv);
+  const incomplete = period.incomplete ? "-incomplete" : "";
+  return csvResponse(
+    `marketing-campaigns-${slug}-${period.from}-to-${period.to}${incomplete}.csv`,
+    csv,
+  );
 }

@@ -357,7 +357,7 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   which would otherwise see a new grant for a role with members and refuse. Until it runs, nobody in production holds the
   permission, so the page and its sidebar entry stay hidden.
 
-## 13. MI-04c: the campaigns export (coded January 2, 2027)
+## 13. MI-04c: the campaigns export (coded January 1, 2027)
 
 - **Where:** "Export CSV" on the campaigns view, `/api/exports/marketing/campaigns`, for the store
   and period shown. It needs `marketing.view` and `analytics.export`: the marketing roles export

@@ -17,6 +17,8 @@ export type CampaignExportRow = {
   account: AccountPerformance;
   campaign: CampaignFigures;
   classification: Classification | null;
+  /** Whether the trailing-30-day read succeeded. */
+  classificationRead: boolean;
 };
 
 const round = (n: number, places: number) => Number(n.toFixed(places));
@@ -25,13 +27,14 @@ const ratio = (v: number | "partial" | null, places: number): CsvCell =>
 
 export function campaignExportRows(
   accounts: readonly AccountPerformance[],
-  classifications: ReadonlyMap<string, Classification>,
+  classifications: { read: boolean; byCampaign: ReadonlyMap<string, Classification> },
 ): CampaignExportRow[] {
   return accounts.flatMap((account) =>
     account.campaigns.map((campaign) => ({
       account,
       campaign,
-      classification: classifications.get(campaign.adCampaignId) ?? null,
+      classification: classifications.byCampaign.get(campaign.adCampaignId) ?? null,
+      classificationRead: classifications.read,
     })),
   );
 }
@@ -61,7 +64,8 @@ export const CAMPAIGN_EXPORT_COLUMNS: {
   },
   { key: "impressions", label: "Impressions", get: (r) => r.campaign.impressions },
   { key: "clicks", label: "Clicks", get: (r) => r.campaign.clicks },
-  { key: "ctr", label: "CTR", get: (r) => ratio(campaignRatios(r.campaign).ctr, 4) },
+  // A fraction to six places, so a very low CTR is never rounded to a zero.
+  { key: "ctr", label: "CTR", get: (r) => ratio(campaignRatios(r.campaign).ctr, 6) },
   { key: "cpc", label: "CPC", get: (r) => ratio(campaignRatios(r.campaign).cpc, 2) },
   {
     key: "conversions",
@@ -78,7 +82,12 @@ export const CAMPAIGN_EXPORT_COLUMNS: {
     label: "ROAS (platform-reported)",
     get: (r) => ratio(campaignRatios(r.campaign).roas, 2),
   },
-  { key: "days", label: "Days with spend", get: (r) => r.campaign.days },
+  { key: "days", label: "Days imported", get: (r) => r.campaign.days },
+  {
+    key: "daysImpressions",
+    label: "Days with impressions",
+    get: (r) => r.campaign.daysWithImpressions,
+  },
   { key: "daysClicks", label: "Days with clicks", get: (r) => r.campaign.daysWithClicks },
   {
     key: "daysConversions",
@@ -99,6 +108,9 @@ export const CAMPAIGN_EXPORT_COLUMNS: {
     key: "classificationReason",
     label: "Classification reason",
     get: (r) =>
-      r.classification?.reason ?? "No activity in the last 30 days, or it could not be read",
+      r.classification?.reason ??
+      (r.classificationRead
+        ? "No activity in the last 30 days"
+        : "The last 30 days could not be read just now"),
   },
 ];
