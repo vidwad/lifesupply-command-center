@@ -366,6 +366,7 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       {view === "overview" ? (
         <Overview
           accounts={accounts}
+          periodDays={periodDays}
           platforms={platforms}
           blended={blended}
           canImport={canImport}
@@ -408,10 +409,12 @@ async function readWorklist(storeId: string, now: Date) {
 
 function BrandSplitCard({
   accounts,
+  periodDays,
 }: {
   accounts: Awaited<ReturnType<typeof storeAdPerformance>>;
+  periodDays: number;
 }) {
-  const rows = brandSplit(accounts, STORE_CURRENCY);
+  const rows = brandSplit(accounts, STORE_CURRENCY, periodDays);
   const unknown = rows.find((r) => r.brandClass === "unknown");
   return (
     <Card>
@@ -614,6 +617,7 @@ const withNote = (figure: Figure, note: string): Figure =>
 
 function Overview({
   accounts,
+  periodDays,
   platforms,
   blended,
   canImport,
@@ -621,6 +625,7 @@ function Overview({
   period,
 }: {
   accounts: Awaited<ReturnType<typeof storeAdPerformance>>;
+  periodDays: number;
   platforms: PlatformFigures[];
   blended: ReturnType<typeof storeBlended>;
   canImport: boolean;
@@ -718,7 +723,7 @@ function Overview({
         </CardContent>
       </Card>
 
-      {accounts.length ? <BrandSplitCard accounts={accounts} /> : null}
+      {accounts.length ? <BrandSplitCard accounts={accounts} periodDays={periodDays} /> : null}
 
       <Card>
         <CardHeader>

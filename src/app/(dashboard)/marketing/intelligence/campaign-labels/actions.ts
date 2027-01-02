@@ -25,10 +25,14 @@ const BASE = "/marketing/intelligence/campaign-labels";
 export async function saveCampaignLabelsAction(form: FormData): Promise<void> {
   const user = await requirePermission(PERMISSIONS.MARKETING_MANAGE_TARGETS);
   const storeId = String(form.get("storeId") ?? "");
-  const labels: { adCampaignId: string; brandClass: string }[] = [];
+  // Each row sends the label chosen and the label the page showed (`was`),
+  // so only rows the person changed count, and a stale page is caught.
+  const labels: { adCampaignId: string; brandClass: string; was: string }[] = [];
   for (const [key, value] of form.entries()) {
     if (key.startsWith("label:") && typeof value === "string") {
-      labels.push({ adCampaignId: key.slice("label:".length), brandClass: value });
+      const id = key.slice("label:".length);
+      const was = form.get(`was:${id}`);
+      labels.push({ adCampaignId: id, brandClass: value, was: typeof was === "string" ? was : "" });
     }
   }
   let outcome: { ok?: string; error?: string };

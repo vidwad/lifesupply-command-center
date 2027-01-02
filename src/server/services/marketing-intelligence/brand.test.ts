@@ -9,23 +9,43 @@ const db = vi.hoisted(() => ({
   audits: [] as unknown[],
 }));
 
-vi.mock("@/server/db/client", () => ({
-  prisma: {
-    adCampaign: {
-      findMany: async ({
-        where,
-      }: {
-        where: { id: { in: string[] }; adAccount: { storeId: string } };
-      }) =>
-        db.campaigns.filter(
-          (c) => where.id.in.includes(c.id) && c.storeId === where.adAccount.storeId,
-        ),
-      update: async ({ where, data }: { where: { id: string }; data: { brandClass: string } }) => {
-        db.updates.push({ id: where.id, brandClass: data.brandClass });
-      },
+vi.mock("@/server/db/client", () => {
+  const adCampaign = {
+    findMany: async ({
+      where,
+    }: {
+      where: { id: { in: string[] }; adAccount: { storeId: string } };
+    }) =>
+      db.campaigns.filter(
+        (c) => where.id.in.includes(c.id) && c.storeId === where.adAccount.storeId,
+      ),
+    updateMany: async ({
+      where,
+      data,
+    }: {
+      where: { id: { in: string[] }; adAccount: { storeId: string }; brandClass: { in: string[] } };
+      data: { brandClass: string };
+    }) => {
+      const hit = db.campaigns.filter(
+        (c) =>
+          where.id.in.includes(c.id) &&
+          c.storeId === where.adAccount.storeId &&
+          where.brandClass.in.includes(c.brandClass),
+      );
+      for (const c of hit) {
+        c.brandClass = data.brandClass;
+        db.updates.push({ id: c.id, brandClass: data.brandClass });
+      }
+      return { count: hit.length };
     },
-  },
-}));
+  };
+  return {
+    prisma: {
+      adCampaign,
+      $transaction: async (fn: (tx: unknown) => unknown) => fn({ adCampaign }),
+    },
+  };
+});
 vi.mock("@/server/audit", () => ({
   writeAudit: async (row: unknown) => {
     db.audits.push(row);
@@ -46,12 +66,20 @@ beforeEach(() => {
 });
 
 describe("suggestBrandClass", () => {
-  it("reads the store's name as brand and 'non-brand' or 'generic' as non-brand", () => {
+  it("suggests only from an explicit word, whatever the separators", () => {
     expect(suggestBrandClass("LifeSupply - Brand - Exact")).toBe("brand");
-    expect(suggestBrandClass("Wellmart Search")).toBe("brand");
+    expect(suggestBrandClass("LS_Brand_Exact")).toBe("brand");
     expect(suggestBrandClass("Gloves | Non-Brand")).toBe("non_brand");
-    expect(suggestBrandClass("LifeSupply NonBrand Generic")).toBe("non_brand");
-    expect(suggestBrandClass("Nitrile gloves - shopping")).toBeNull();
+    expect(suggestBrandClass("LifeSupply_NB_Gloves")).toBe("non_brand");
+    expect(suggestBrandClass("NB-Catheters")).toBe("non_brand");
+    expect(suggestBrandClass("Search - Generic")).toBe("non_brand");
+  });
+
+  it("suggests nothing for a store-name prefix, brand awareness, competitors or Brandon", () => {
+    expect(suggestBrandClass("LifeSupply - Gloves - Shopping")).toBeNull();
+    expect(suggestBrandClass("Brand Awareness - Video")).toBeNull();
+    expect(suggestBrandClass("Competitor - Wellmart")).toBeNull();
+    expect(suggestBrandClass("Brandon clinic supplies")).toBeNull();
   });
 });
 
@@ -61,8 +89,8 @@ describe("setCampaignBrandClasses", () => {
       actorUserId: "amy",
       storeId: "s1",
       labels: [
-        { adCampaignId: "c1", brandClass: "non_brand" },
-        { adCampaignId: "c2", brandClass: "brand" },
+        { adCampaignId: "c1", brandClass: "non_brand", was: "unknown" },
+        { adCampaignId: "c2", brandClass: "brand", was: "brand" },
       ],
     });
     expect(changed).toBe(1);
@@ -75,19 +103,43 @@ describe("setCampaignBrandClasses", () => {
     ]);
   });
 
+  it("a stale page never undoes another person's label", async () => {
+    // Someone else labelled c1 brand after this page showed it as unknown.
+    db.campaigns[0]!.brandClass = "brand";
+    await expect(
+      setCampaignBrandClasses({
+        actorUserId: "amy",
+        storeId: "s1",
+        labels: [
+          { adCampaignId: "c1", brandClass: "non_brand", was: "unknown" },
+          { adCampaignId: "c2", brandClass: "mixed", was: "brand" },
+        ],
+      }),
+    ).rejects.toThrow(/Someone changed/);
+    expect(db.updates).toEqual([]);
+    // A row the person left as shown is not sent as a change at all.
+    expect(
+      await setCampaignBrandClasses({
+        actorUserId: "amy",
+        storeId: "s1",
+        labels: [{ adCampaignId: "c1", brandClass: "unknown", was: "unknown" }],
+      }),
+    ).toBe(0);
+  });
+
   it("refuses another store's campaign or an unknown label, writing nothing", async () => {
     await expect(
       setCampaignBrandClasses({
         actorUserId: "amy",
         storeId: "s1",
-        labels: [{ adCampaignId: "other", brandClass: "brand" }],
+        labels: [{ adCampaignId: "other", brandClass: "brand", was: "unknown" }],
       }),
     ).rejects.toThrow(/not this store's/);
     await expect(
       setCampaignBrandClasses({
         actorUserId: "amy",
         storeId: "s1",
-        labels: [{ adCampaignId: "c1", brandClass: "competitor" }],
+        labels: [{ adCampaignId: "c1", brandClass: "competitor", was: "unknown" }],
       }),
     ).rejects.toThrow(/brand, non-brand, mixed or unknown/);
     expect(db.updates).toEqual([]);
@@ -114,8 +166,12 @@ describe("brandSplit", () => {
     days: 10,
     ...over,
   });
-  const account = (currency: string, campaigns: CampaignFigures[]) =>
-    ({ currency, campaigns }) as unknown as AccountPerformance;
+  const account = (
+    currency: string,
+    campaigns: CampaignFigures[],
+    daysCovered = 10,
+    rowsRejected = 0,
+  ) => ({ currency, campaigns, daysCovered, rowsRejected }) as unknown as AccountPerformance;
 
   it("spend and platform ROAS by label, in one currency, in a fixed order", () => {
     const rows = brandSplit(
@@ -128,10 +184,23 @@ describe("brandSplit", () => {
         account("USD", [campaign({ spend: 9999 })]),
       ],
       "CAD",
+      10,
     );
     expect(rows.map((r) => r.brandClass)).toEqual(["brand", "non_brand", "unknown"]);
     expect(rows[0]).toMatchObject({ campaigns: 1, spend: { value: 100 }, roas: { value: 8 } });
     expect(rows[1]).toMatchObject({ spend: { value: 300 }, roas: { value: 2 } });
+  });
+
+  it("carries the imports' coverage and rejected-rows warning, as the platform tiles do", () => {
+    const rows = brandSplit([account("CAD", [campaign({})], 6, 2)], "CAD", 10);
+    expect(rows[0]!.spend).toMatchObject({
+      kind: "value",
+      coverage: 0.6,
+      notes: expect.arrayContaining([
+        expect.stringMatching(/60%/),
+        expect.stringMatching(/rejected 2 rows/),
+      ]),
+    });
   });
 
   it("withholds ROAS for a label when any campaign lacks full value days, and unknown spend", () => {
@@ -144,6 +213,7 @@ describe("brandSplit", () => {
         ]),
       ],
       "CAD",
+      10,
     );
     expect(rows[0]!.spend).toMatchObject({ kind: "value", value: 200 });
     expect(rows[0]!.roas).toMatchObject({ kind: "unavailable" });

@@ -23,13 +23,29 @@ export const BRAND_CLASSES = {
 } as const;
 export type BrandClass = keyof typeof BRAND_CLASSES;
 
-const BRAND_WORDS = /life\s*supply|wellmart|balkowitsch|\bbrand(ed)?\b/i;
-const NON_BRAND_WORDS = /non[\s_-]*brand|generic|\bnb\b|prospect/i;
+/** A name's words: split on spaces, underscores, dashes, bars, slashes and dots. */
+const words = (name: string) =>
+  name
+    .toLowerCase()
+    .split(/[\s_\-|/.:,()[\]]+/)
+    .filter(Boolean);
 
-/** Pure: a suggested class from the campaign's name, or null when the name says nothing. */
+const NON_BRAND_TOKENS = new Set(["nonbrand", "nb", "generic", "prospecting", "prospect"]);
+
+/**
+ * Pure: a suggested class from the campaign's name, or null when the name
+ * says nothing clear. Only an explicit word counts: "non-brand", "NB" or
+ * "generic" suggests non-brand; "brand" or "branded" suggests brand, unless
+ * it is "brand awareness" (reach, not bidding on the store's name). A name
+ * that merely starts with the store's name suggests nothing, because many
+ * accounts prefix every campaign that way.
+ */
 export function suggestBrandClass(name: string): BrandClass | null {
-  if (NON_BRAND_WORDS.test(name)) return "non_brand";
-  if (BRAND_WORDS.test(name)) return "brand";
+  const w = words(name);
+  const joined = ` ${w.join(" ")} `;
+  if (w.some((t) => NON_BRAND_TOKENS.has(t)) || / non brand /.test(joined)) return "non_brand";
+  if (/ brand awareness /.test(joined) || w.includes("competitor")) return null;
+  if (w.includes("brand") || w.includes("branded")) return "brand";
   return null;
 }
 
@@ -52,9 +68,10 @@ export async function listCampaignLabels(storeId: string) {
       adAccount: { select: { platform: true, name: true, externalId: true } },
     },
     orderBy: [{ brandClass: "desc" }, { name: "asc" }],
-    take: 1000,
+    take: LABEL_PAGE_SIZE + 1,
   });
-  return campaigns.map((c) => ({
+  const truncated = campaigns.length > LABEL_PAGE_SIZE;
+  const rows = campaigns.slice(0, LABEL_PAGE_SIZE).map((c) => ({
     id: c.id,
     name: c.name,
     externalId: c.externalId,
@@ -65,25 +82,35 @@ export async function listCampaignLabels(storeId: string) {
     platform: c.adAccount.platform,
     account: c.adAccount.name ?? c.adAccount.externalId,
   }));
+  return { campaigns: rows, truncated };
 }
 
+/** The most campaigns the labelling page lists at once. */
+export const LABEL_PAGE_SIZE = 1000;
+
 /**
- * Records a person's labels for a store's campaigns. Only campaigns of that
- * store, only the four classes; a campaign already carrying the label is left
- * alone. Returns how many changed.
+ * Records a person's labels for a store's campaigns. Each label carries the
+ * class the person's page showed (`was`); if the campaign has changed since,
+ * someone else labelled it meanwhile and the save is refused, so a stale page
+ * can never undo another person's label. Only campaigns of that store, only
+ * the four classes; all changes are written together or not at all. Returns
+ * how many changed.
  */
 export async function setCampaignBrandClasses(args: {
   actorUserId: string;
   storeId: string;
-  labels: readonly { adCampaignId: string; brandClass: string }[];
+  labels: readonly { adCampaignId: string; brandClass: string; was: string }[];
 }): Promise<number> {
-  for (const l of args.labels) {
+  // The last value for a campaign wins if a form repeats it.
+  const byId = new Map(args.labels.map((l) => [l.adCampaignId, l]));
+  const labels = [...byId.values()].filter((l) => l.brandClass !== l.was);
+  for (const l of labels) {
     if (!Object.hasOwn(BRAND_CLASSES, l.brandClass)) {
       throw new BrandLabelError("Choose brand, non-brand, mixed or unknown for each campaign.");
     }
   }
-  const ids = [...new Set(args.labels.map((l) => l.adCampaignId))];
-  if (ids.length === 0) return 0;
+  if (labels.length === 0) return 0;
+  const ids = labels.map((l) => l.adCampaignId);
   const current = await prisma.adCampaign.findMany({
     where: { id: { in: ids }, adAccount: { storeId: args.storeId } },
     select: { id: true, brandClass: true },
@@ -92,29 +119,47 @@ export async function setCampaignBrandClasses(args: {
     throw new BrandLabelError("Some of these campaigns are not this store's.");
   }
   const before = new Map(current.map((c) => [c.id, c.brandClass]));
-  const changes = args.labels.filter((l) => before.get(l.adCampaignId) !== l.brandClass);
-  for (const change of changes) {
-    await prisma.adCampaign.update({
-      where: { id: change.adCampaignId },
-      data: { brandClass: change.brandClass },
-    });
+  const stale = labels.filter((l) => before.get(l.adCampaignId) !== l.was);
+  if (stale.length) {
+    throw new BrandLabelError(
+      "Someone changed some of these labels since the page was opened. Nothing was saved; look again and retry.",
+    );
   }
-  if (changes.length) {
-    await writeAudit({
-      actorUserId: args.actorUserId,
-      action: "marketing.campaigns_labelled",
-      entityType: "Store",
-      entityId: args.storeId,
-      afterData: {
-        changes: changes.map((c) => ({
-          adCampaignId: c.adCampaignId,
-          from: before.get(c.adCampaignId),
-          to: c.brandClass,
-        })),
-      },
-    });
+  const byClass = new Map<string, string[]>();
+  for (const l of labels) {
+    byClass.set(l.brandClass, [...(byClass.get(l.brandClass) ?? []), l.adCampaignId]);
   }
-  return changes.length;
+  await prisma.$transaction(async (tx) => {
+    for (const [brandClass, group] of byClass) {
+      const updated = await tx.adCampaign.updateMany({
+        where: {
+          id: { in: group },
+          adAccount: { storeId: args.storeId },
+          brandClass: { in: group.map((id) => before.get(id)!) },
+        },
+        data: { brandClass },
+      });
+      if (updated.count !== group.length) {
+        throw new BrandLabelError(
+          "Someone changed some of these labels a moment ago. Nothing was saved; look again and retry.",
+        );
+      }
+    }
+  });
+  await writeAudit({
+    actorUserId: args.actorUserId,
+    action: "marketing.campaigns_labelled",
+    entityType: "Store",
+    entityId: args.storeId,
+    afterData: {
+      changes: labels.map((c) => ({
+        adCampaignId: c.adCampaignId,
+        from: before.get(c.adCampaignId),
+        to: c.brandClass,
+      })),
+    },
+  });
+  return labels.length;
 }
 
 export type BrandSplitRow = {
@@ -132,7 +177,21 @@ export type BrandSplitRow = {
 export function brandSplit(
   accounts: readonly AccountPerformance[],
   currency: string,
+  periodDays: number,
 ): BrandSplitRow[] {
+  // Coverage and warnings as the platform tiles show them: the least covered
+  // account in the currency sets the coverage for every row.
+  const inCurrency = accounts.filter((a) => a.currency.toUpperCase() === currency.toUpperCase());
+  const coverage = inCurrency.length
+    ? Math.min(...inCurrency.map((a) => Math.min(1, a.daysCovered / Math.max(1, periodDays))))
+    : 1;
+  const rejected = inCurrency.reduce((n, a) => n + a.rowsRejected, 0);
+  const notes = [
+    ...(coverage < 1 ? [`Imports cover ${Math.round(coverage * 100)}% of the period's days`] : []),
+    ...(rejected > 0
+      ? [`The imports rejected ${rejected} rows; spend may be short (Data Health)`]
+      : []),
+  ];
   const groups = new Map<
     BrandClass,
     { campaigns: number; spend: number; value: number; complete: boolean; spendKnown: boolean }
@@ -166,13 +225,18 @@ export function brandSplit(
     .map((cls) => {
       const g = groups.get(cls)!;
       const spend = g.spendKnown
-        ? actual(Math.round(g.spend * 100) / 100)
+        ? actual(Math.round(g.spend * 100) / 100, notes, coverage)
         : missing("Some campaigns here have no imported spend");
-      const roas =
-        !g.spendKnown || !g.complete
+      const roas = !g.spendKnown
+        ? missing("Some campaigns here have no imported spend")
+        : !g.complete
           ? missing("Conversion value is not reported for every day of every campaign here")
           : g.spend > 0
-            ? actual(Math.round((g.value / g.spend) * 100) / 100, ["Platform-reported"])
+            ? actual(
+                Math.round((g.value / g.spend) * 100) / 100,
+                ["Platform-reported", ...notes],
+                coverage,
+              )
             : missing("No spend");
       return { brandClass: cls, campaigns: g.campaigns, spend, roas };
     });

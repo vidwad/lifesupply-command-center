@@ -437,13 +437,19 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   non-brand shows what advertising actually finds.
 - **Labels:** "Campaign labels" (`/marketing/intelligence/campaign-labels`, `marketing.manage_targets`,
   linked from the targets page and the screen's header) marks each campaign brand, non-brand,
-  mixed or unknown. A suggestion from the campaign's name is shown beside each (the store's name
-  suggests brand; "non-brand" or "generic" suggests non-brand) and is never applied without a
-  person saving. `marketing-intelligence/brand.ts` writes only the campaigns' brand class and a
-  `marketing.campaigns_labelled` audit row listing each change; another store's campaign or an
-  unknown label is refused.
+  mixed or unknown. A suggestion from the campaign's name is shown beside each and never applied
+  without a person saving: only an explicit word counts ("brand" suggests brand, except "brand
+  awareness"; "non-brand", "NB", "generic" or "prospecting" suggests non-brand), whatever the
+  separators, and a name that merely starts with the store's name suggests nothing.
+  `marketing-intelligence/brand.ts` writes only the campaigns' brand class, all changes together or
+  none, and a `marketing.campaigns_labelled` audit row listing each change. Only rows the person
+  changed are sent; each carries the label the page showed, and if a campaign changed since (someone
+  else labelled it), the save is refused rather than undoing their label. Another store's campaign
+  or an unknown label is refused. The page lists up to 1,000 campaigns, unlabelled first, and says
+  when there are more. Later imports never change a label.
 - **Overview:** a "Brand and non-brand" table for accounts in the store's currency: campaigns,
   spend and platform-reported ROAS per label, with unlabelled campaigns counted. A label's ROAS is
   withheld unless every campaign in it reports conversions and their value for every day it
-  spent; unknown spend is never a zero.
+  spent; unknown spend is never a zero. Figures carry the imports' coverage and rejected-rows
+  warning, as the platform tiles do.
 - Nothing here reaches an advertising account.

@@ -13,7 +13,11 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission } from "@/server/permissions";
-import { BRAND_CLASSES, listCampaignLabels } from "@/server/services/marketing-intelligence/brand";
+import {
+  BRAND_CLASSES,
+  LABEL_PAGE_SIZE,
+  listCampaignLabels,
+} from "@/server/services/marketing-intelligence/brand";
 import { PLATFORM_LABEL } from "@/server/services/marketing-intelligence/overview";
 import { listIntelligenceStores } from "@/server/services/product-intelligence";
 
@@ -39,7 +43,7 @@ export default async function CampaignLabelsPage({ searchParams }: Props) {
   if (!storeId) {
     return <PageHeader title="Campaign labels" description="No store is set up yet." />;
   }
-  const campaigns = await listCampaignLabels(storeId);
+  const { campaigns, truncated } = await listCampaignLabels(storeId);
   const canSeeScreen = user.permissions.includes(PERMISSIONS.MARKETING_VIEW);
 
   return (
@@ -104,9 +108,9 @@ export default async function CampaignLabelsPage({ searchParams }: Props) {
         <CardHeader>
           <CardTitle className="text-base">Campaigns</CardTitle>
           <CardDescription>
-            The suggestion reads the campaign&apos;s name only (the store&apos;s name suggests
-            brand; &quot;non-brand&quot; or &quot;generic&quot; suggests non-brand). It is never
-            applied on its own: choose and save.
+            The suggestion reads the campaign&apos;s name only: &quot;brand&quot; suggests brand;
+            &quot;non-brand&quot;, &quot;NB&quot; or &quot;generic&quot; suggests non-brand. It is
+            never applied on its own: choose and save. Only rows you change are saved.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -143,6 +147,7 @@ export default async function CampaignLabelsPage({ searchParams }: Props) {
                         <label className="sr-only" htmlFor={`label-${c.id}`}>
                           Label for {c.name}
                         </label>
+                        <input type="hidden" name={`was:${c.id}`} value={c.brandClass} />
                         <select
                           id={`label-${c.id}`}
                           name={`label:${c.id}`}
@@ -160,6 +165,11 @@ export default async function CampaignLabelsPage({ searchParams }: Props) {
                   ))}
                 </TBody>
               </DataTable>
+              {truncated ? (
+                <p className="text-xs text-muted-foreground">
+                  Showing the first {LABEL_PAGE_SIZE.toLocaleString()} campaigns, unlabelled first.
+                </p>
+              ) : null}
               <PendingSubmitButton
                 pendingLabel="Saving…"
                 className="rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground"
