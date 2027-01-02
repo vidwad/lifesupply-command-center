@@ -453,3 +453,22 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   spent; unknown spend is never a zero. Figures carry the imports' coverage and rejected-rows
   warning, as the platform tiles do.
 - Nothing here reaches an advertising account.
+
+## 18. MI-04h: product tiers A to E, with approval (coded January 2, 2027)
+
+- **Owner approval:** "yes, build product tiers with the new table" (January 2, 2027), which
+  covers the additive migration `20270109120000_product_tiers`: one table, `product_tiers`, two
+  indexes and a foreign key to products.
+- **The tiers:** A · Lead (advertise most), B · Core, C · Support, D · Long tail (advertise only
+  where clearly profitable), E · Do not advertise. The meanings are on the page.
+- **Approval:** on "Product tiers" (`/marketing/intelligence/tiers`, `marketing.manage_targets`,
+  linked from the targets page) a person proposes a tier for a product, with an optional reason;
+  another person approves or rejects it (a rejection needs a reason). Nobody decides their own
+  proposal except a Super Admin, and a Super Admin's proposal is decided only by a Super Admin
+  (owner decisions, January 1, 2027). A new proposal supersedes an open one; approving supersedes
+  the product's earlier approved tier. Rows are never deleted, each step is audited
+  (`marketing.tier_proposed`, `_approved`, `_rejected`), and each write runs in a serializable
+  transaction. `marketing-intelligence/tiers.ts` writes only `product_tiers` and the audit log.
+- **Where tiers show:** the approved tier under each product on Product Intelligence. Targets by
+  tier, and tiers in the campaign classifications once figures are at product grain (MI-03), come
+  next.

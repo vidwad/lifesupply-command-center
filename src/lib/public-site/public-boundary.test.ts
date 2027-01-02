@@ -86,6 +86,8 @@ const COMMAND_CENTER_MIGRATIONS_SINCE_WEBSITE_STAGES = new Set([
   "20270107120000_exchange_rates",
   // Marketing Intelligence data foundation (MI-01, docs/49 §4, 2026-12-31).
   "20270108120000_marketing_intelligence_foundation",
+  // Product tiers A to E with approval (MI-04h, docs/49 §18, 2027-01-02).
+  "20270109120000_product_tiers",
   // Product Studio publishing to BigCommerce (product owner, 2026-10-22).
   "20261022120000_product_studio_publish",
   // Product Studio batches from the products list (product owner, 2026-10-26).

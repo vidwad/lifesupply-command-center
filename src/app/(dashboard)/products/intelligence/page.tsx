@@ -7,6 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatCurrency } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { requirePermission, userHasPermission } from "@/server/permissions";
+import { approvedTiers, TIERS, type Tier } from "@/server/services/marketing-intelligence/tiers";
 import {
   breakEvenRoasFloorOf,
   CLASSIFICATION_KEYS,
@@ -129,6 +130,10 @@ export default async function ProductIntelligencePage({
   const data = await getProductIntelligence(store.id, period.key);
   const { summary, quality } = data;
   const rows = filter ? data.rows.filter((row) => row.classifications.includes(filter)) : data.rows;
+  // Approved product tiers (docs/49 §18); a failed read shows none, never a guess.
+  const tiers = await approvedTiers(rows.slice(0, SHOWN).map((row) => row.productId)).catch(
+    () => new Map<string, Tier>(),
+  );
   const href = (next: {
     store?: string;
     period?: string;
@@ -324,6 +329,7 @@ export default async function ProductIntelligencePage({
                   <Row
                     key={row.productId}
                     row={row}
+                    tier={tiers.get(row.productId) ?? null}
                     maySeeCost={maySeeCost}
                     maySeeStudio={maySeeStudio}
                   />
@@ -410,10 +416,12 @@ function Row({
   row,
   maySeeCost,
   maySeeStudio,
+  tier,
 }: {
   row: ProductRow;
   maySeeCost: boolean;
   maySeeStudio: boolean;
+  tier: Tier | null;
 }) {
   const classifications = maySeeCost
     ? row.classifications
@@ -432,6 +440,9 @@ function Row({
           {row.sku && row.categoryName ? " · " : ""}
           {row.categoryName}
         </span>
+        {tier ? (
+          <span className="block text-[11px] text-muted-foreground">Tier {TIERS[tier].label}</span>
+        ) : null}
       </td>
       <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(row.revenue)}</td>
       <td className="px-3 py-2 text-right tabular-nums">{row.units.toLocaleString()}</td>
