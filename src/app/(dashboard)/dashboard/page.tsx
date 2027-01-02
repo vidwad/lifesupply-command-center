@@ -19,6 +19,7 @@ import { ChartCard } from "@/components/data/ChartCard";
 import { ExceptionList } from "@/components/data/ExceptionList";
 import { KpiCard } from "@/components/data/KpiCard";
 import { OperationsSummary } from "@/components/data/OperationsSummary";
+import { PaidMediaSummary } from "@/components/data/PaidMediaSummary";
 import { ProductLeaderboard } from "@/components/data/ProductLeaderboard";
 import { TaskList } from "@/components/data/TaskList";
 import { RevenueTrendChart } from "@/components/charts/RevenueTrendChart";
@@ -29,6 +30,7 @@ import { PageHeader } from "@/components/shell/PageHeader";
 import { formatCurrency, formatPercent } from "@/lib/format";
 import { PERMISSIONS } from "@/lib/permissions";
 import { getDashboardData } from "@/server/services/dashboard";
+import { getMarketingSummary } from "@/server/services/marketing-intelligence/dashboard-summary";
 import { requirePermission, userHasPermission } from "@/server/permissions";
 import { mayReadSharedBriefing } from "@/server/services/ai/output-access";
 
@@ -54,6 +56,12 @@ export default async function DashboardPage() {
   // Per-product margins are pricing figures: the low-margin board is shown
   // only to pricing.view (owner decision, 2026-12-29).
   const maySeeCost = userHasPermission(user, PERMISSIONS.PRICING_VIEW);
+  // Paid media (docs/49 §16) for Marketing Intelligence readers; shared and
+  // cached, and a failed read leaves the card out rather than the page.
+  const paidMedia = userHasPermission(user, PERMISSIONS.MARKETING_VIEW)
+    ? await getMarketingSummary().catch(() => null)
+    : null;
+  const row4Columns = 2 + (maySeeCost ? 1 : 0) + (paidMedia ? 1 : 0);
   // A briefing generated before PR #397 may name low-margin products; it is
   // shown only to pricing.view holders (output-access.ts).
   const briefing =
@@ -250,9 +258,11 @@ export default async function DashboardPage() {
         {/* Row 4: products and campaigns */}
         <section
           className={
-            maySeeCost
-              ? "grid grid-cols-1 gap-4 lg:grid-cols-3"
-              : "grid grid-cols-1 gap-4 lg:grid-cols-2"
+            row4Columns === 4
+              ? "grid grid-cols-1 gap-4 lg:grid-cols-2 xl:grid-cols-4"
+              : row4Columns === 3
+                ? "grid grid-cols-1 gap-4 lg:grid-cols-3"
+                : "grid grid-cols-1 gap-4 lg:grid-cols-2"
           }
         >
           <ProductLeaderboard
@@ -271,6 +281,7 @@ export default async function DashboardPage() {
             />
           ) : null}
           <CampaignSummary campaigns={data.campaigns} />
+          {paidMedia ? <PaidMediaSummary summary={paidMedia} /> : null}
         </section>
 
         {/* The accounting view: period figures, kept apart from store activity */}
