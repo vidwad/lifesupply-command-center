@@ -202,6 +202,11 @@ function ratio(a: Figure, b: Figure, zeroNote: string, negativeNote = "Below zer
   return derive(val(a) / val(b), [a, b]);
 }
 
+/** Spend as a share of a media budget for the same days (docs/49 §15). */
+export function shareOfBudget(spend: Figure, budget: Figure): Figure {
+  return ratio(spend, budget, "A budget of zero");
+}
+
 /** ACoS: spend over attributed sales. Spend with no attributed sales has no ACoS. */
 export function acos(spend: Figure, attributedSales: Figure): Figure {
   const lacking = firstUnavailable([spend, attributedSales]);
