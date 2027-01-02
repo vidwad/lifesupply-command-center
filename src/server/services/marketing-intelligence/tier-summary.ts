@@ -7,8 +7,10 @@
  * break-even ROAS in force (set on the targets page, scope "Product tier").
  * The same rules as the campaign classifications (§11) apply: ROAS only when
  * every item in the group reports conversions and their value for every day,
- * and a verdict only from ten conversions. Suggested, ambiguous, unmatched
- * and "not a store product" items are left out. Recommendation only.
+ * a verdict only from ten conversions, and none unless product-item imports
+ * cover every day of the period. Verdicts compare the unrounded ROAS.
+ * Suggested, ambiguous, unmatched and "not a store product" items are left
+ * out. Recommendation only.
  */
 import { CLASSIFICATION_RULES } from "./classify";
 import type { ItemPerformance } from "./items";
@@ -22,7 +24,9 @@ export type TierVerdict =
   | "above_target"
   | "insufficient_data"
   | "no_target"
-  | "roas_unknown";
+  | "roas_unknown"
+  | "no_spend"
+  | "partly_imported";
 
 export const TIER_VERDICT_LABEL: Record<TierVerdict, string> = {
   below_break_even: "Below break-even",
@@ -32,13 +36,16 @@ export const TIER_VERDICT_LABEL: Record<TierVerdict, string> = {
   insufficient_data: "Insufficient data",
   no_target: "No target set",
   roas_unknown: "ROAS not known for every day",
+  no_spend: "No spend",
+  partly_imported: "Period not fully imported",
 };
 
 export type TierRow = {
   /** A to E, or null for matched products with no approved tier. */
   tier: Tier | null;
   currency: string;
-  items: number;
+  /** Distinct store products (one product may be advertised as several items). */
+  products: number;
   spend: number;
   conversions: number | null;
   conversionValue: number | null;
@@ -58,11 +65,13 @@ const pickTarget = (rows: readonly TargetRow[], tier: Tier, metric: string): num
 export function tierSummary(
   items: readonly ItemPerformance[],
   targets: readonly TargetRow[],
+  coverage: { daysCovered: number; periodDays: number },
 ): TierRow[] {
+  const fullyImported = coverage.periodDays > 0 && coverage.daysCovered >= coverage.periodDays;
   type Group = {
     tier: Tier | null;
     currency: string;
-    items: number;
+    products: Set<string>;
     spend: number;
     conversions: number | null;
     value: number;
@@ -76,13 +85,13 @@ export function tierSummary(
     const g = groups.get(key) ?? {
       tier,
       currency: item.currency,
-      items: 0,
+      products: new Set<string>(),
       spend: 0,
       conversions: null,
       value: 0,
       complete: true,
     };
-    g.items += 1;
+    g.products.add(item.product.id);
     g.spend += item.spend;
     if (item.conversions != null) g.conversions = (g.conversions ?? 0) + item.conversions;
     if (item.conversionValue == null || item.daysWithValue < item.days) g.complete = false;
@@ -93,29 +102,31 @@ export function tierSummary(
   return [...groups.values()]
     .sort((a, b) => order(a.tier) - order(b.tier) || a.currency.localeCompare(b.currency))
     .map((g) => {
-      const roas = g.complete && g.spend > 0 ? Math.round((g.value / g.spend) * 100) / 100 : null;
+      const exact = g.complete && g.spend > 0 ? g.value / g.spend : null;
       const targetRoas = g.tier ? pickTarget(targets, g.tier, TARGET_METRICS.roas) : null;
       const breakEvenRoas = g.tier
         ? pickTarget(targets, g.tier, TARGET_METRICS.breakEvenRoas)
         : null;
       let verdict: TierVerdict;
-      if (roas == null) verdict = "roas_unknown";
+      if (g.spend <= 0) verdict = "no_spend";
+      else if (exact == null) verdict = "roas_unknown";
+      else if (!fullyImported) verdict = "partly_imported";
       else if ((g.conversions ?? 0) < CLASSIFICATION_RULES.minConversions) {
         verdict = "insufficient_data";
-      } else if (breakEvenRoas != null && roas < breakEvenRoas) verdict = "below_break_even";
+      } else if (breakEvenRoas != null && exact < breakEvenRoas) verdict = "below_break_even";
       else if (targetRoas == null) verdict = "no_target";
-      else if (roas / targetRoas >= 1 + CLASSIFICATION_RULES.scaleAboveTarget - 1e-9) {
+      else if (exact / targetRoas >= 1 + CLASSIFICATION_RULES.scaleAboveTarget - 1e-9) {
         verdict = "above_target";
-      } else if (roas < targetRoas) verdict = "below_target";
+      } else if (exact < targetRoas) verdict = "below_target";
       else verdict = "on_target";
       return {
         tier: g.tier,
         currency: g.currency,
-        items: g.items,
+        products: g.products.size,
         spend: Math.round(g.spend * 100) / 100,
         conversions: g.conversions == null ? null : Math.round(g.conversions * 100) / 100,
         conversionValue: g.complete ? Math.round(g.value * 100) / 100 : null,
-        roas,
+        roas: exact == null ? null : Math.round(exact * 100) / 100,
         targetRoas,
         breakEvenRoas,
         verdict,

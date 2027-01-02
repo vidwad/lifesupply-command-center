@@ -3874,7 +3874,7 @@ model AdItemMapping {
 model MarketingTarget {
   id           String    @id @default(cuid())
   storeId      String
-  /// store, channel or campaign.
+  /// store, channel, campaign or tier.
   scope        String
   /// The channel (google_ads) or campaign id the scope names; null for store.
   scopeRef     String?

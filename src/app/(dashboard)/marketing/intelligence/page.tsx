@@ -234,19 +234,30 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           },
         )
       : null;
-  // Tier targets in force at the period's end, for the "By tier" table.
-  const tierRows =
+  // Tier targets in force at the period's end, for the "By tier" table. A
+  // failed read of targets or tiers withholds the table, never guessed.
+  const tierTargets =
     view === "products" && productItems && !productItems.tooMany
-      ? tierSummary(
-          productItems.items,
-          await storeTargetsInForce({ storeId, from: period.from, to: period.to }).catch(
-            (error: unknown) => {
-              console.warn("marketing-intelligence: tier targets read failed", error);
-              return [];
-            },
-          ),
+      ? await storeTargetsInForce({ storeId, from: period.from, to: period.to }).catch(
+          (error: unknown) => {
+            console.warn("marketing-intelligence: tier targets read failed", error);
+            return null;
+          },
         )
-      : [];
+      : null;
+  const tierTable: TierTableData =
+    view !== "products" || !productItems || productItems.tooMany
+      ? null
+      : !productItems.tiersRead
+        ? { kind: "unread", what: "The approved tiers" }
+        : tierTargets == null
+          ? { kind: "unread", what: "The tier targets" }
+          : {
+              kind: "rows",
+              rows: tierSummary(productItems.items, tierTargets, productItems),
+              daysCovered: productItems.daysCovered,
+              periodDays: productItems.periodDays,
+            };
   // The worklist always judges the trailing 30 days, whatever period is shown.
   const worklist = view === "worklist" ? await readWorklist(storeId, now) : null;
   const worklistFlash =
@@ -412,7 +423,7 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
       ) : null}
       {view === "products" ? (
         <>
-          <TierTable rows={tierRows} />
+          <TierTable data={tierTable} />
           <ProductItems data={productItems} storeId={storeId} canDecide={canManageTargets} />
         </>
       ) : null}
@@ -507,7 +518,32 @@ function BrandSplitCard({
   );
 }
 
-function TierTable({ rows }: { rows: ReturnType<typeof tierSummary> }) {
+type TierTableData =
+  | null
+  | { kind: "unread"; what: string }
+  | {
+      kind: "rows";
+      rows: ReturnType<typeof tierSummary>;
+      daysCovered: number;
+      periodDays: number;
+    };
+
+function TierTable({ data }: { data: TierTableData }) {
+  if (!data) return null;
+  if (data.kind === "unread") {
+    return (
+      <Card>
+        <CardHeader>
+          <CardTitle className="text-base">By tier</CardTitle>
+          <CardDescription>
+            {data.what} could not be read, so the tier view is withheld. Reload the page to try
+            again.
+          </CardDescription>
+        </CardHeader>
+      </Card>
+    );
+  }
+  const { rows, daysCovered, periodDays } = data;
   if (rows.length === 0) return null;
   return (
     <Card>
@@ -516,8 +552,9 @@ function TierTable({ rows }: { rows: ReturnType<typeof tierSummary> }) {
         <CardDescription>
           Matched advertised products grouped by their approved tier, per currency, against the
           tier&apos;s target ROAS and break-even ROAS on the targets page. ROAS is
-          platform-reported; a verdict needs every day&apos;s conversion value and at least{" "}
-          {CLASSIFICATION_RULES.minConversions} conversions. Recommendation only.
+          platform-reported; a verdict needs every day&apos;s conversion value, at least{" "}
+          {CLASSIFICATION_RULES.minConversions} conversions and product-item imports for every day
+          of the period ({daysCovered} of {periodDays} days imported). Recommendation only.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -536,7 +573,7 @@ function TierTable({ rows }: { rows: ReturnType<typeof tierSummary> }) {
             {rows.map((r) => (
               <TR key={`${r.tier ?? "none"}|${r.currency}`}>
                 <TD>{r.tier ? TIERS[r.tier].label : "No approved tier"}</TD>
-                <TD className="text-right tabular-nums">{r.items}</TD>
+                <TD className="text-right tabular-nums">{r.products}</TD>
                 <TD className="text-right tabular-nums">{formatCurrency(r.spend, r.currency)}</TD>
                 <TD className="text-right tabular-nums">
                   {r.roas == null ? "Unknown" : `${r.roas.toFixed(2)}x`}

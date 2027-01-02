@@ -85,7 +85,7 @@ export type ValidTarget = {
 export function validateTargetInput(input: TargetInput): ValidTarget {
   if (!Object.hasOwn(TARGET_SCOPES, input.scope)) {
     throw new TargetValidationError(
-      "Choose whether the target is for the store, a platform or a campaign.",
+      "Choose whether the target is for the store, a platform, a campaign or a product tier.",
     );
   }
   const scope = input.scope as TargetScope;
