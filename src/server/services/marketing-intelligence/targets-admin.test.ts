@@ -17,18 +17,24 @@ type Row = {
   createdAt: Date;
 };
 
-const db = vi.hoisted(() => ({ rows: [] as Row[], audits: [] as string[] }));
+const db = vi.hoisted(() => ({
+  rows: [] as Row[],
+  audits: [] as string[],
+  accountCurrencies: ["CAD"] as string[],
+  raceOnce: false,
+}));
 
 const matches = (row: Row, where: Record<string, unknown>): boolean =>
   Object.entries(where).every(([key, cond]) => {
     const v = (row as Record<string, unknown>)[key];
     if (cond === null) return v === null;
     if (cond && typeof cond === "object" && !(cond instanceof Date)) {
-      const c = cond as { lte?: Date; gte?: Date; in?: unknown[]; not?: unknown };
+      const c = cond as { lte?: Date; gte?: Date; lt?: Date; in?: unknown[]; not?: unknown };
       if (c.in) return c.in.includes(v);
       if ("not" in c) return c.not === null ? v !== null : v !== c.not;
       if (c.lte && !((v as Date) <= c.lte)) return false;
       if (c.gte && !((v as Date) >= c.gte)) return false;
+      if (c.lt && !((v as Date) < c.lt)) return false;
       return true;
     }
     return v === cond;
@@ -73,7 +79,16 @@ vi.mock("@/server/db/client", () => {
         findMany: async ({ where }: { where: { userId: { in: string[] } } }) =>
           where.userId.in.filter((id) => id === "vid").map((userId) => ({ userId })),
       },
-      $transaction: async (fn: (tx: unknown) => unknown) => fn({ marketingTarget }),
+      adAccount: {
+        findMany: async () => db.accountCurrencies.map((currency) => ({ currency })),
+      },
+      $transaction: async (fn: (tx: unknown) => unknown) => {
+        if (db.raceOnce) {
+          db.raceOnce = false;
+          throw Object.assign(new Error("serialization failure"), { code: "P2034" });
+        }
+        return fn({ marketingTarget });
+      },
     },
   };
 });
@@ -109,6 +124,8 @@ const input = (over: Partial<TargetInput> = {}): TargetInput => ({
 beforeEach(() => {
   db.rows = [];
   db.audits = [];
+  db.accountCurrencies = ["CAD"];
+  db.raceOnce = false;
 });
 
 describe("validateTargetInput", () => {
@@ -157,9 +174,57 @@ describe("setMarketingTarget", () => {
     const a = db.rows.find((r) => r.id === first)!;
     const b = db.rows.find((r) => r.id === second)!;
     expect(a.supersededAt).not.toBeNull();
-    expect(b).toMatchObject({ value: 4, version: 2, supersededAt: null, createdById: "amy" });
-    expect(db.rows).toHaveLength(2);
+    expect(b).toMatchObject({ value: 4, version: 3, supersededAt: null, createdById: "amy" });
+    // The days before June keep the old target, as a trimmed copy.
+    const kept = db.rows.find((r) => r.id !== first && r.id !== second)!;
+    expect(kept).toMatchObject({ value: 3.5, version: 2, supersededAt: null, createdById: "amy" });
+    expect(kept.periodStart.toISOString().slice(0, 10)).toBe("2027-01-01");
+    expect(kept.periodEnd.toISOString().slice(0, 10)).toBe("2027-05-31");
     expect(db.audits).toEqual(["marketing.target_set", "marketing.target_set"]);
+  });
+
+  it("a target inside a longer one keeps the longer one before and after it", async () => {
+    await setMarketingTarget({ actorUserId: "amy", actorPermissions: ADMIN, input: input() });
+    await setMarketingTarget({
+      actorUserId: "amy",
+      actorPermissions: ADMIN,
+      input: input({ value: "5", periodStart: "2027-03-01", periodEnd: "2027-04-30" }),
+    });
+    const live = db.rows
+      .filter((r) => r.supersededAt === null)
+      .map((r) => [
+        r.periodStart.toISOString().slice(0, 10),
+        r.periodEnd.toISOString().slice(0, 10),
+        r.value,
+      ])
+      .sort();
+    expect(live).toEqual([
+      ["2027-01-01", "2027-02-28", 3.5],
+      ["2027-03-01", "2027-04-30", 5],
+      ["2027-05-01", "2027-12-31", 3.5],
+    ]);
+  });
+
+  it("a cost per acquisition is kept per currency and only in the accounts' currencies", async () => {
+    db.accountCurrencies = ["CAD", "USD"];
+    const cpa = (currency: string, value: string) =>
+      setMarketingTarget({
+        actorUserId: "amy",
+        actorPermissions: ADMIN,
+        input: input({ metric: "cpa", currency, value }),
+      });
+    await cpa("CAD", "40");
+    await cpa("USD", "30");
+    expect(db.rows.filter((r) => r.supersededAt === null)).toHaveLength(2);
+    await expect(cpa("XYZ", "10")).rejects.toThrow(/report in CAD, USD/);
+  });
+
+  it("a save that loses a race at the same moment is asked to retry", async () => {
+    db.raceOnce = true;
+    await expect(
+      setMarketingTarget({ actorUserId: "amy", actorPermissions: ADMIN, input: input() }),
+    ).rejects.toThrow(/same moment/);
+    expect(db.rows).toHaveLength(0);
   });
 
   it("leaves a target for other dates, another measure or another scope in force", async () => {

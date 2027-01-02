@@ -341,12 +341,18 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   most three years). A cost per acquisition needs its currency, and for a campaign the currency of
   its account.
 - **History:** `marketing-intelligence/targets-admin.ts` writes only `marketing_targets` and the
-  audit log (`marketing.target_set`, `marketing.target_retired`). Setting a target supersedes the
-  same scope and measure's targets whose dates overlap, with a new version; retiring one
-  supersedes it with nothing. Rows are never deleted, and the page shows the history.
+  audit log (`marketing.target_set`, `marketing.target_retired`). A new target replaces the same
+  scope and measure's target for the days it covers only: the overlapped row is superseded and its
+  days before and after are kept as trimmed copies (same value and author, a new version), so a
+  change planned from a later date leaves the current target in force until then. A cost per
+  acquisition is kept per currency, and only in a currency the covered accounts report in.
+  Retiring a target supersedes it with nothing. Each save reads and writes in one serializable
+  transaction, so two saves at the same moment cannot both stand. Rows are never deleted; targets
+  replaced, retired or simply ended are in the history.
 - **Super Admin work:** a target a Super Admin set is replaced or retired only by a Super Admin.
 - **Production step (owner-authorised with the instruction):** after the merge, run
   `pnpm auth:grant-marketing-targets` as a Render one-off job, first as a dry run, then with
   `--apply --i-understand-this-writes-to-production`. It creates the permission row and grants it
-  to the Super Admin and Admin roles, and nothing else. Until it runs, nobody in production holds the
+  to the Super Admin and Admin roles, and nothing else. Run it before any later run of `pnpm auth:create-admin-role`,
+  which would otherwise see a new grant for a role with members and refuse. Until it runs, nobody in production holds the
   permission, so the page and its sidebar entry stay hidden.

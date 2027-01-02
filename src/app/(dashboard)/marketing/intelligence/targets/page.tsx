@@ -121,10 +121,10 @@ export default async function MarketingTargetsPage({ searchParams }: Props) {
         <CardHeader>
           <CardTitle className="text-base">Set a target</CardTitle>
           <CardDescription>
-            A new target replaces any for the same scope and measure whose dates overlap; the
-            replaced one stays in the history. ROAS is a multiple (3 means 3x, platform-reported);
-            break-even ROAS is 1 ÷ contribution margin. A target a Super Admin set is replaced or
-            retired only by a Super Admin.
+            A new target replaces the same scope and measure&apos;s target for the days it covers;
+            the days before and after keep the old one, and the replaced row stays in the history.
+            ROAS is a multiple (3 means 3x, platform-reported); break-even ROAS is 1 ÷ contribution
+            margin. A target a Super Admin set is replaced or retired only by a Super Admin.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -245,7 +245,7 @@ export default async function MarketingTargetsPage({ searchParams }: Props) {
                     <TH>Dates</TH>
                     <TH>Set by</TH>
                     <TH>Note</TH>
-                    <TH>
+                    <TH className="relative">
                       <span className="sr-only">Actions</span>
                     </TH>
                   </TR>
@@ -302,7 +302,9 @@ export default async function MarketingTargetsPage({ searchParams }: Props) {
         <Card>
           <CardHeader>
             <CardTitle className="text-base">History</CardTitle>
-            <CardDescription>Targets replaced or retired, most recent first.</CardDescription>
+            <CardDescription>
+              Targets replaced, retired or ended, most recent first.
+            </CardDescription>
           </CardHeader>
           <CardContent>
             <div className="overflow-x-auto">
@@ -330,7 +332,7 @@ export default async function MarketingTargetsPage({ searchParams }: Props) {
                         {t.createdBy} (v{t.version})
                       </TD>
                       <TD className="whitespace-nowrap text-xs tabular-nums">
-                        {t.supersededAt ? iso(t.supersededAt) : ""}
+                        {t.supersededAt ? iso(t.supersededAt) : `${t.periodEnd} (ran out)`}
                       </TD>
                     </TR>
                   ))}

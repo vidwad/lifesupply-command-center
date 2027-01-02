@@ -72,7 +72,7 @@ export async function setTargetAction(form: FormData): Promise<void> {
       },
     });
     outcome = {
-      ok: "Target saved. It applies from its first day; any it overlapped is kept in the history.",
+      ok: "Target saved. It applies for its dates; the days before and after keep any target it overlapped, and the replaced row is in the history.",
     };
   } catch (error) {
     if (!(error instanceof TargetValidationError)) throw error;

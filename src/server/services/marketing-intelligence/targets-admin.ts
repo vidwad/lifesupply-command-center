@@ -153,20 +153,24 @@ export async function targetScopeOptions(storeId: string): Promise<{
 }
 
 /** The store's targets in force and its recent history, newest first. */
-export async function listStoreTargets(storeId: string) {
+export async function listStoreTargets(storeId: string, today: Date = new Date()) {
+  const todayDay = day(today.toISOString().slice(0, 10));
+  const measures = { in: Object.values(TARGET_METRICS) };
   const [current, past] = await Promise.all([
+    // In force now or planned: not replaced and not yet ended.
     prisma.marketingTarget.findMany({
-      where: { storeId, supersededAt: null, metric: { in: Object.values(TARGET_METRICS) } },
+      where: { storeId, supersededAt: null, periodEnd: { gte: todayDay }, metric: measures },
       orderBy: [{ periodStart: "desc" }, { createdAt: "desc" }],
       take: 200,
     }),
+    // History: replaced or retired, or simply ended.
     prisma.marketingTarget.findMany({
       where: {
         storeId,
-        supersededAt: { not: null },
-        metric: { in: Object.values(TARGET_METRICS) },
+        metric: measures,
+        OR: [{ supersededAt: { not: null } }, { periodEnd: { lt: todayDay } }],
       },
-      orderBy: { supersededAt: "desc" },
+      orderBy: [{ periodEnd: "desc" }, { createdAt: "desc" }],
       take: 50,
     }),
   ]);
@@ -185,12 +189,12 @@ export async function listStoreTargets(storeId: string) {
     userIds.length
       ? prisma.user.findMany({
           where: { id: { in: userIds } },
-          select: { id: true, name: true, email: true },
+          select: { id: true, name: true },
         })
       : Promise.resolve([]),
   ]);
   const campaignName = new Map(campaigns.map((c) => [c.id, c.name]));
-  const userName = new Map(users.map((u) => [u.id, u.name ?? u.email]));
+  const userName = new Map(users.map((u) => [u.id, u.name ?? "A user with no name"]));
   const shape = (r: (typeof rows)[number]) => ({
     id: r.id,
     scope: r.scope,
@@ -216,8 +220,15 @@ export async function listStoreTargets(storeId: string) {
 }
 
 /**
- * Sets a target, superseding the same scope and metric's targets whose dates
- * overlap. Returns the new target's id.
+ * Sets a target. The same scope and measure's targets whose dates overlap are
+ * superseded, and the days of theirs the new target does not cover are kept
+ * as trimmed copies (same value, same author, a new version), so planning a
+ * change from a later date leaves the current target in force until then.
+ * Returns the new target's id.
+ *
+ * Every read the decision rests on happens inside one serializable
+ * transaction, so two saves at the same moment cannot both stand: one fails
+ * and is asked to retry.
  */
 export async function setMarketingTarget(args: {
   actorUserId: string;
@@ -238,81 +249,150 @@ export async function setMarketingTarget(args: {
         `This campaign's account reports in ${campaign.adAccount.currency}; give the cost per acquisition in that currency.`,
       );
     }
+  } else if (t.currency) {
+    // A cost per acquisition applies only to accounts in its currency, so one
+    // in a currency none of the store's accounts reports in would never apply.
+    const accounts = await prisma.adAccount.findMany({
+      where: { storeId: t.storeId, ...(t.scope === "channel" ? { platform: t.scopeRef! } : {}) },
+      select: { currency: true },
+    });
+    const currencies = [...new Set(accounts.map((a) => a.currency.toUpperCase()))];
+    if (!currencies.includes(t.currency)) {
+      throw new TargetValidationError(
+        currencies.length
+          ? `The accounts this target covers report in ${currencies.join(", ")}; give the cost per acquisition in one of those.`
+          : "No advertising account is recorded for this yet, so a cost per acquisition would never apply.",
+      );
+    }
   }
+  // A cost per acquisition is kept per currency: a store with CAD and USD
+  // accounts holds one of each.
   const sameKey = {
     storeId: t.storeId,
     scope: t.scope,
     scopeRef: t.scopeRef,
     metric: t.metric,
+    ...(t.currency ? { currency: t.currency } : {}),
   };
-  const overlapping = await prisma.marketingTarget.findMany({
-    where: {
-      ...sameKey,
-      supersededAt: null,
-      periodStart: { lte: day(t.periodEnd) },
-      periodEnd: { gte: day(t.periodStart) },
-    },
-    select: {
-      id: true,
-      createdById: true,
-      version: true,
-      value: true,
-      periodStart: true,
-      periodEnd: true,
-    },
-  });
-  if (
-    !(await mayChangeWorkOf(
-      args.actorPermissions,
-      overlapping.map((r) => r.createdById),
-    ))
-  ) {
-    throw new TargetValidationError(
-      "A Super Admin set a target these dates overlap, so only a Super Admin can replace it.",
-    );
-  }
-  const latest = await prisma.marketingTarget.findFirst({
-    where: sameKey,
-    orderBy: { version: "desc" },
-    select: { version: true },
-  });
+  const start = day(t.periodStart);
+  const end = day(t.periodEnd);
   const now = new Date();
-  const created = await prisma.$transaction(async (tx) => {
-    if (overlapping.length) {
-      const superseded = await tx.marketingTarget.updateMany({
-        where: { id: { in: overlapping.map((r) => r.id) }, supersededAt: null },
-        data: { supersededAt: now },
-      });
-      // Someone else replaced or retired one meanwhile: start again from
-      // what is in force rather than stack a second current target.
-      if (superseded.count !== overlapping.length) {
+
+  const result = await prisma
+    .$transaction(
+      async (tx) => {
+        const overlapping = await tx.marketingTarget.findMany({
+          where: {
+            ...sameKey,
+            supersededAt: null,
+            periodStart: { lte: end },
+            periodEnd: { gte: start },
+          },
+          select: {
+            id: true,
+            createdById: true,
+            value: true,
+            currency: true,
+            comment: true,
+            periodStart: true,
+            periodEnd: true,
+          },
+        });
+        if (
+          !(await mayChangeWorkOf(
+            args.actorPermissions,
+            overlapping.map((r) => r.createdById),
+          ))
+        ) {
+          throw new TargetValidationError(
+            "A Super Admin set a target these dates overlap, so only a Super Admin can replace it.",
+          );
+        }
+        const latest = await tx.marketingTarget.findFirst({
+          where: sameKey,
+          orderBy: { version: "desc" },
+          select: { version: true },
+        });
+        let version = latest?.version ?? 0;
+        if (overlapping.length) {
+          const superseded = await tx.marketingTarget.updateMany({
+            where: { id: { in: overlapping.map((r) => r.id) }, supersededAt: null },
+            data: { supersededAt: now },
+          });
+          if (superseded.count !== overlapping.length) {
+            throw new TargetValidationError(
+              "These targets changed a moment ago. Look again and retry.",
+            );
+          }
+        }
+        const kept: { from: string; to: string; value: number }[] = [];
+        for (const old of overlapping) {
+          const pieces = [
+            old.periodStart < start
+              ? { periodStart: old.periodStart, periodEnd: new Date(start.getTime() - DAY_MS) }
+              : null,
+            old.periodEnd > end
+              ? { periodStart: new Date(end.getTime() + DAY_MS), periodEnd: old.periodEnd }
+              : null,
+          ].filter((piece): piece is { periodStart: Date; periodEnd: Date } => piece != null);
+          for (const piece of pieces) {
+            version += 1;
+            await tx.marketingTarget.create({
+              data: {
+                ...sameKey,
+                value: old.value,
+                currency: old.currency,
+                comment: old.comment,
+                createdById: old.createdById,
+                version,
+                ...piece,
+              },
+              select: { id: true },
+            });
+            kept.push({
+              from: piece.periodStart.toISOString().slice(0, 10),
+              to: piece.periodEnd.toISOString().slice(0, 10),
+              value: Number(old.value),
+            });
+          }
+        }
+        version += 1;
+        const created = await tx.marketingTarget.create({
+          data: {
+            ...sameKey,
+            value: t.value,
+            currency: t.currency,
+            periodStart: start,
+            periodEnd: end,
+            version,
+            comment: t.comment,
+            createdById: args.actorUserId,
+          },
+          select: { id: true },
+        });
+        return { id: created.id, overlapping, kept };
+      },
+      { isolationLevel: "Serializable" },
+    )
+    .catch((error: unknown) => {
+      if (error instanceof TargetValidationError) throw error;
+      // P2034: a concurrent save won the serializable race.
+      if ((error as { code?: string })?.code === "P2034") {
         throw new TargetValidationError(
-          "These targets changed a moment ago. Look again and retry.",
+          "Someone saved a target here at the same moment. Look again and retry.",
         );
       }
-    }
-    return tx.marketingTarget.create({
-      data: {
-        ...sameKey,
-        value: t.value,
-        currency: t.currency,
-        periodStart: day(t.periodStart),
-        periodEnd: day(t.periodEnd),
-        version: (latest?.version ?? 0) + 1,
-        comment: t.comment,
-        createdById: args.actorUserId,
-      },
-      select: { id: true },
+      throw error;
     });
-  });
+
   await writeAudit({
     actorUserId: args.actorUserId,
     action: "marketing.target_set",
     entityType: "MarketingTarget",
-    entityId: created.id,
-    beforeData: overlapping.length
+    entityId: result.id,
+    beforeData: result.overlapping.length
       ? {
-          superseded: overlapping.map((r) => ({
+          superseded: result.overlapping.map((r) => ({
             id: r.id,
             value: Number(r.value),
             periodStart: r.periodStart.toISOString().slice(0, 10),
@@ -320,9 +400,9 @@ export async function setMarketingTarget(args: {
           })),
         }
       : undefined,
-    afterData: { ...t },
+    afterData: { ...t, keptFromSuperseded: result.kept },
   });
-  return created.id;
+  return result.id;
 }
 
 /** Retires a target: it stops applying and keeps its row. */
@@ -339,10 +419,16 @@ export async function retireMarketingTarget(args: {
       supersededAt: true,
       metric: true,
       value: true,
+      currency: true,
       scope: true,
+      scopeRef: true,
+      periodStart: true,
+      periodEnd: true,
     },
   });
-  if (!row) throw new TargetValidationError("That target no longer exists.");
+  if (!row || !Object.values(TARGET_METRICS).includes(row.metric as never)) {
+    throw new TargetValidationError("That target no longer exists.");
+  }
   if (row.supersededAt) throw new TargetValidationError("That target no longer applies.");
   if (!(await mayChangeWorkOf(args.actorPermissions, [row.createdById]))) {
     throw new TargetValidationError(
@@ -359,6 +445,14 @@ export async function retireMarketingTarget(args: {
     action: "marketing.target_retired",
     entityType: "MarketingTarget",
     entityId: row.id,
-    beforeData: { metric: row.metric, value: Number(row.value), scope: row.scope },
+    beforeData: {
+      metric: row.metric,
+      value: Number(row.value),
+      currency: row.currency,
+      scope: row.scope,
+      scopeRef: row.scopeRef,
+      periodStart: row.periodStart.toISOString().slice(0, 10),
+      periodEnd: row.periodEnd.toISOString().slice(0, 10),
+    },
   });
 }
