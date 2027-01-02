@@ -315,8 +315,8 @@ describe("the publish service is gated, logged and single-shot", () => {
     // Super Admin receives it through ALL_PERMISSION_KEYS; the Admin role names
     // it once, on its own line, and no other role block may.
     expect(occurrences).toHaveLength(1);
-    expect(seed).toContain(
-      "Admin: [...PRODUCT_MANAGER_PERMISSIONS, PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE],",
+    expect(seed.replace(/\s+/g, " ")).toContain(
+      "Admin: [ ...PRODUCT_MANAGER_PERMISSIONS, PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE,",
     );
   });
 });

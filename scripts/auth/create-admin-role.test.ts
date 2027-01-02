@@ -13,12 +13,13 @@ import { adminRoleWanted, isProductionEnvironment, planAdminRole } from "./creat
 const code = () => readFileSync(join(__dirname, "create-admin-role.ts"), "utf8");
 
 describe("the Admin role's permissions", () => {
-  it("are the Product Manager's plus the Product Studio store permission, and nothing else", () => {
+  it("are the Product Manager's plus the Product Studio store permission and the marketing targets, and nothing else", () => {
     const admin = new Set(ROLE_PERMISSIONS.Admin);
     const manager = new Set(ROLE_PERMISSIONS["Product Manager"]);
     for (const key of manager) expect(admin.has(key), key).toBe(true);
     expect([...admin].filter((key) => !manager.has(key))).toEqual([
       PERMISSIONS.PRODUCTS_APPROVE_BIGCOMMERCE_UPDATE,
+      PERMISSIONS.MARKETING_MANAGE_TARGETS,
     ]);
   });
 
@@ -30,6 +31,8 @@ describe("the Admin role's permissions", () => {
       PERMISSIONS.ADMIN_MANAGE_ROLES,
       PERMISSIONS.ADMIN_MANAGE_SYSTEM_SETTINGS,
       PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS,
+      // The targets permission opens its page only; the rest of Marketing stays closed.
+      PERMISSIONS.MARKETING_VIEW,
     ]) {
       expect(admin.has(key), key).toBe(false);
     }
@@ -41,7 +44,7 @@ describe("what the script grants", () => {
     expect([...adminRoleWanted()]).toEqual([...ROLE_PERMISSIONS.Admin]);
     expect(adminRoleWanted()).not.toContain(PERMISSIONS.PRICING_WRITEBACK_BIGCOMMERCE);
     expect(adminRoleWanted()).not.toContain(PERMISSIONS.ADMIN_MANAGE_ROLES);
-    expect(adminRoleWanted().length).toBe(ROLE_PERMISSIONS["Product Manager"].length + 1);
+    expect(adminRoleWanted().length).toBe(ROLE_PERMISSIONS["Product Manager"].length + 2);
     expect(code()).toContain("const wanted = adminRoleWanted();");
   });
 

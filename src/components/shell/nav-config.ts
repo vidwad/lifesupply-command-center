@@ -1,4 +1,5 @@
 import {
+  Crosshair,
   BarChart3,
   Bot,
   Boxes,
@@ -168,6 +169,12 @@ export const PRIMARY_NAV: NavItem[] = [
     permission: PERMISSIONS.MARKETING_VIEW,
   },
   {
+    label: "Marketing targets",
+    href: "/marketing/intelligence/targets",
+    icon: Crosshair,
+    permission: PERMISSIONS.MARKETING_MANAGE_TARGETS,
+  },
+  {
     label: "Analytics",
     href: "/analytics",
     icon: LineChart,
@@ -269,7 +276,10 @@ const GROUP_HREFS: ReadonlyArray<readonly [label: string, hrefs: readonly string
     ],
   ],
   ["Fulfillment", ["/suppliers"]],
-  ["Marketing & Analytics", ["/marketing", "/marketing/intelligence", "/analytics"]],
+  [
+    "Marketing & Analytics",
+    ["/marketing", "/marketing/intelligence", "/marketing/intelligence/targets", "/analytics"],
+  ],
   ["Finance & Growth", ["/financials", "/investors", "/opportunities"]],
   ["Intelligence", ["/ai-analyst", "/reports"]],
   ["Workflow", ["/tasks", "/approvals"]],

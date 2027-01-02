@@ -674,7 +674,14 @@ describe("boundaries", () => {
       ].map((m) => m[1]);
       for (const model of writes) {
         expect(
-          ["adAccount", "adCampaign", "marketingImportRun", "adCampaignDaily", "adConversionDaily"],
+          [
+            "adAccount",
+            "adCampaign",
+            "marketingImportRun",
+            "adCampaignDaily",
+            "adConversionDaily",
+            "marketingTarget",
+          ],
           `${file}: ${model}`,
         ).toContain(model);
       }

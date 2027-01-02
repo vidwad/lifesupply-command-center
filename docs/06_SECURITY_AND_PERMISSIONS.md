@@ -90,6 +90,12 @@ which stay with the Super Admin. The role is created in production by
 `pnpm auth:create-admin-role` (dry run by default), from the seed's `ROLE_PERMISSIONS.Admin`;
 the owner assigns it to people from Admin → Users.
 
+Since January 1, 2027 (owner instruction) the Admin role, like the Super Admin, also holds
+`marketing.manage_targets`: setting and retiring the Marketing Intelligence targets the campaign
+classifications judge against (docs/49 §12). It opens the targets page only, not the rest of
+Marketing (`marketing.view`), and a target a Super Admin set is replaced or retired only by a Super
+Admin. It is added in production by `pnpm auth:grant-marketing-targets` (dry run by default).
+
 **A Super Admin's work stays theirs (owner decisions, 2026-12-31: "Admin should not be able to
 delete or change any Super Admin settings", applied to every role but Super Admin, Product Managers
 included).** In Product Studio, no one but a Super Admin may:
