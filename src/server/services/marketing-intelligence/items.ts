@@ -31,7 +31,9 @@ export const MAX_ITEM_ROWS = 100_000;
 export type ItemMatch =
   | { kind: "matched"; method: "mapping" | "sku" | "variant_id"; productId: string }
   | { kind: "suggested"; method: "product_id"; productId: string }
-  | { kind: "ambiguous"; candidates: number }
+  | { kind: "ambiguous"; candidates: number; productIds: string[] }
+  /** A person reviewed it and recorded that it is not a store product. */
+  | { kind: "dismissed" }
   | { kind: "unmatched" };
 
 export type ItemPerformance = {
@@ -65,8 +67,13 @@ export type Candidate = {
 };
 
 /** Pure: the match for one item from any confirmed mapping and its candidates. */
-export function matchItem(mapped: string | undefined, candidates: readonly Candidate[]): ItemMatch {
+export function matchItem(
+  mapped: string | undefined,
+  candidates: readonly Candidate[],
+  dismissed = false,
+): ItemMatch {
   if (mapped) return { kind: "matched", method: "mapping", productId: mapped };
+  if (dismissed) return { kind: "dismissed" };
   const allChecked = candidates.filter((c) => c.method !== "product_id");
   // A live product outranks a retired twin with the same SKU (the duplicate
   // drafts of docs/46 §5.5.3); a retired match alone still counts, and still
@@ -81,7 +88,9 @@ export function matchItem(mapped: string | undefined, candidates: readonly Candi
       productId: products[0]!,
     };
   }
-  if (products.length > 1) return { kind: "ambiguous", candidates: products.length };
+  if (products.length > 1) {
+    return { kind: "ambiguous", candidates: products.length, productIds: products };
+  }
   const suggested = [
     ...new Set(candidates.filter((c) => c.method === "product_id").map((c) => c.productId)),
   ];
@@ -89,7 +98,7 @@ export function matchItem(mapped: string | undefined, candidates: readonly Candi
     return { kind: "suggested", method: "product_id", productId: suggested[0]! };
   }
   return suggested.length > 1
-    ? { kind: "ambiguous", candidates: suggested.length }
+    ? { kind: "ambiguous", candidates: suggested.length, productIds: suggested }
     : { kind: "unmatched" };
 }
 
@@ -196,12 +205,15 @@ export async function storeItemPerformance(input: {
   }
 
   const itemIds = [...new Set([...byItem.values()].map((i) => i.itemId))];
-  const { mapped, candidates } = await itemCandidates(input.storeId, itemIds);
+  const { mapped, dismissed, candidates } = await itemCandidates(input.storeId, itemIds);
   const matchKey = (platform: string, itemId: string) => `${platform}|${itemId}`;
   const matches = new Map<string, ItemMatch>();
   for (const item of byItem.values()) {
     const key = matchKey(item.platform, item.itemId);
-    matches.set(key, matchItem(mapped.get(key), candidates.get(item.itemId) ?? []));
+    matches.set(
+      key,
+      matchItem(mapped.get(key), candidates.get(item.itemId) ?? [], dismissed.has(key)),
+    );
   }
   const productIds = [
     ...new Set(
@@ -256,30 +268,45 @@ export async function storeItemPerformance(input: {
 async function itemCandidates(
   storeId: string,
   itemIds: readonly string[],
-): Promise<{ mapped: Map<string, string>; candidates: Map<string, Candidate[]> }> {
+): Promise<{
+  mapped: Map<string, string>;
+  dismissed: Set<string>;
+  candidates: Map<string, Candidate[]>;
+}> {
   const mapped = new Map<string, string>();
+  const dismissed = new Set<string>();
   const candidates = new Map<string, Candidate[]>();
-  if (itemIds.length === 0) return { mapped, candidates };
+  if (itemIds.length === 0) return { mapped, dismissed, candidates };
   const push = (itemId: string, c: Candidate) =>
     candidates.set(itemId, [...(candidates.get(itemId) ?? []), c]);
   const today = new Date(new Date().toISOString().slice(0, 10) + "T00:00:00Z");
+  const latest = new Map<string, { productId: string | null }>();
 
   for (const ids of chunks(itemIds)) {
     const mappings = await prisma.adItemMapping.findMany({
       where: {
         storeId,
         itemId: { in: ids },
-        status: "mapped",
+        status: { in: ["mapped", "unmapped"] },
         effectiveTo: null,
         effectiveFrom: { lte: today },
       },
-      select: { platform: true, itemId: true, productId: true },
+      select: { platform: true, itemId: true, productId: true, status: true, reviewedById: true },
       orderBy: { effectiveFrom: "asc" },
     });
-    // The latest effective mapping for an item on a platform wins.
+    // The latest effective decision for an item on a platform wins (rows
+    // come oldest first, so a later one overwrites an earlier one).
     for (const m of mappings) {
-      if (m.productId) mapped.set(`${m.platform}|${m.itemId}`, m.productId);
+      const key = `${m.platform}|${m.itemId}`;
+      if (m.status === "mapped" && m.productId) latest.set(key, { productId: m.productId });
+      else if (m.status === "unmapped" && m.reviewedById) latest.set(key, { productId: null });
     }
+  }
+
+  for (const [key, decision] of latest) {
+    // A person recorded "not a store product" when the product id is null.
+    if (decision.productId) mapped.set(key, decision.productId);
+    else dismissed.add(key);
   }
 
   // SKUs, retired products included, so a SKU match always blocks the id rule.
@@ -335,5 +362,5 @@ async function itemCandidates(
       });
     }
   }
-  return { mapped, candidates };
+  return { mapped, dismissed, candidates };
 }

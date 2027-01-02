@@ -391,7 +391,9 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           classifications={classifications ?? { read: false, byCampaign: new Map() }}
         />
       ) : null}
-      {view === "products" ? <ProductItems data={productItems} /> : null}
+      {view === "products" ? (
+        <ProductItems data={productItems} storeId={storeId} canDecide={canManageTargets} />
+      ) : null}
       {view === "worklist" && worklist ? (
         <Worklist
           storeId={storeId}
@@ -490,7 +492,15 @@ const ITEM_MATCH_LABEL: Record<string, string> = {
 };
 const ITEMS_SHOWN = 200;
 
-function ProductItems({ data }: { data: Awaited<ReturnType<typeof storeItemPerformance>> | null }) {
+function ProductItems({
+  data,
+  storeId,
+  canDecide,
+}: {
+  data: Awaited<ReturnType<typeof storeItemPerformance>> | null;
+  storeId: string;
+  canDecide: boolean;
+}) {
   if (!data) {
     return (
       <Card>
@@ -512,6 +522,8 @@ function ProductItems({ data }: { data: Awaited<ReturnType<typeof storeItemPerfo
   const spendByCurrency = new Map<string, { total: number; matched: number }>();
   for (const item of data.items) {
     const held = spendByCurrency.get(item.currency) ?? { total: 0, matched: 0 };
+    // An item a person recorded as not a store product leaves the share.
+    if (item.match.kind === "dismissed") continue;
     held.total += item.spend;
     if (item.match.kind === "matched") held.matched += item.spend;
     spendByCurrency.set(item.currency, held);
@@ -527,6 +539,18 @@ function ProductItems({ data }: { data: Awaited<ReturnType<typeof storeItemPerfo
           unmatched or ambiguous item is shown as such, and a bare product id is only a suggestion.
           ROAS is platform-reported. Product-item imports cover {data.daysCovered} of the
           period&apos;s {data.periodDays} days.
+          {canDecide ? (
+            <>
+              {" "}
+              <Link
+                href={`/marketing/intelligence/item-mappings?store=${storeId}`}
+                className="underline"
+              >
+                Place unmatched items
+              </Link>
+              .
+            </>
+          ) : null}
           {[...spendByCurrency].map(([currency, s]) =>
             s.total > 0
               ? ` ${Math.round((s.matched / s.total) * 100)}% of ${currency} item spend is matched to a product.`
@@ -599,7 +623,9 @@ function ProductItems({ data }: { data: Awaited<ReturnType<typeof storeItemPerfo
                             <span className="block text-xs text-muted-foreground">
                               {item.match.kind === "ambiguous"
                                 ? `Ambiguous: ${item.match.candidates} products match`
-                                : "Not matched to a product"}
+                                : item.match.kind === "dismissed"
+                                  ? "Not a store product (reviewed)"
+                                  : "Not matched to a product"}
                             </span>
                           </>
                         )}
