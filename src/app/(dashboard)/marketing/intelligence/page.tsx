@@ -30,15 +30,11 @@ import {
 } from "@/server/services/marketing-intelligence/overview";
 import { PERIOD_PRESETS, resolvePeriod } from "@/server/services/marketing-intelligence/period";
 import {
-  classifyCampaign,
   CLASSIFICATION_RULES,
   type Classification,
 } from "@/server/services/marketing-intelligence/classify";
+import { classifyStoreCampaigns } from "@/server/services/marketing-intelligence/classify-store";
 import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
-import {
-  storeTargetsInForce,
-  targetsForCampaign,
-} from "@/server/services/marketing-intelligence/targets";
 import { listIntelligenceStores } from "@/server/services/product-intelligence";
 import {
   displayFigure,
@@ -128,6 +124,7 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
   const user = await requirePermission(PERMISSIONS.MARKETING_VIEW);
   const canImport = user.permissions.includes(PERMISSIONS.ADMIN_MANAGE_INTEGRATIONS);
   const canManageTargets = user.permissions.includes(PERMISSIONS.MARKETING_MANAGE_TARGETS);
+  const canExport = user.permissions.includes(PERMISSIONS.ANALYTICS_EXPORT);
   const params = await searchParams;
   const now = new Date();
 
@@ -226,6 +223,18 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
               >
                 Targets
               </Link>
+            ) : null}
+            {canExport && view === "campaigns" ? (
+              <a
+                href={`/api/exports/marketing/campaigns?${new URLSearchParams({
+                  store: storeId,
+                  period: period.preset,
+                  ...(period.preset === "custom" ? { from: period.from, to: period.to } : {}),
+                }).toString()}`}
+                className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
+              >
+                Export CSV
+              </a>
             ) : null}
             <Link
               href="/products/intelligence"
@@ -517,51 +526,6 @@ function Overview({
       </Card>
     </div>
   );
-}
-
-/**
- * Each campaign's classification over the trailing 30 days, keyed by its id.
- * Reads the window's figures (the shown ones when the period is that window)
- * and the targets in force; a failed read leaves campaigns unclassified with
- * the reason, never guessed.
- */
-async function classifyStoreCampaigns(
-  storeId: string,
-  now: Date,
-  period: { from: string; to: string },
-  shown: Awaited<ReturnType<typeof storeAdPerformance>>,
-): Promise<{ read: boolean; byCampaign: Map<string, Classification> }> {
-  const window = resolvePeriod({ period: "30d" }, now);
-  const out = new Map<string, Classification>();
-  try {
-    const [accounts, targets] = await Promise.all([
-      window.from === period.from && window.to === period.to
-        ? Promise.resolve(shown)
-        : storeAdPerformance({ storeId, from: window.from, to: window.to }),
-      storeTargetsInForce({ storeId, from: window.from, to: window.to }),
-    ]);
-    for (const account of accounts) {
-      for (const campaign of account.campaigns) {
-        out.set(
-          campaign.adCampaignId,
-          classifyCampaign({
-            campaign,
-            windowDaysCovered: account.daysCovered,
-            rowsRejected: account.rowsRejected,
-            targets: targetsForCampaign(targets, {
-              adCampaignId: campaign.adCampaignId,
-              platform: account.platform,
-              currency: account.currency,
-            }),
-          }),
-        );
-      }
-    }
-    return { read: true, byCampaign: out };
-  } catch (error) {
-    console.warn("marketing-intelligence: campaign classification read failed", error);
-    return { read: false, byCampaign: out };
-  }
 }
 
 function Campaigns({
