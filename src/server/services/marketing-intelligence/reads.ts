@@ -27,7 +27,7 @@ export type CampaignFigures = {
   /** Days that carried impressions and clicks: fewer than `days` means those sums are partial. */
   daysWithImpressions: number;
   daysWithClicks: number;
-  /** Campaign-days with a reported conversions figure; fewer than `days` makes ROAS partial. */
+  /** Campaign-days with both reported conversions and their value; fewer than `days` makes ROAS partial. */
   daysWithConversions: number;
   /** The platform's reported conversions; null when the imports held none. */
   conversions: number | null;
@@ -159,8 +159,11 @@ export function summariseCampaigns(
     figures.conversionValue = add(figures.conversionValue, n(fact.conversionValue));
     // Counted against the spend days: a conversion on a day with no spend row
     // is still in the totals, but does not stand in for a spend day's figure.
+    // A day counts only with both figures, so ROAS, ACoS and cost per
+    // conversion are never taken over a value summed from part of the days.
     if (
-      (fact.conversions != null || fact.conversionValue != null) &&
+      fact.conversions != null &&
+      fact.conversionValue != null &&
       spendDays.has(campaignDayKey(fact))
     ) {
       figures.daysWithConversions += 1;

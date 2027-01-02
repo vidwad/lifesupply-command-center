@@ -23,8 +23,12 @@ const campaign = (over: Partial<CampaignFigures> = {}): CampaignFigures => ({
   ...over,
 });
 
-const classify = (c: Partial<CampaignFigures>, targets: CampaignTargets = NO_TARGETS, days = 30) =>
-  classifyCampaign({ campaign: campaign(c), windowDaysCovered: days, targets });
+const classify = (
+  c: Partial<CampaignFigures>,
+  targets: CampaignTargets = NO_TARGETS,
+  days = 30,
+  rowsRejected = 0,
+) => classifyCampaign({ campaign: campaign(c), windowDaysCovered: days, rowsRejected, targets });
 
 describe("classifyCampaign (D-6)", () => {
   it("classifies only on complete data", () => {
@@ -37,6 +41,20 @@ describe("classifyCampaign (D-6)", () => {
     expect(classify({ daysWithClicks: 29 }).kind).toBe("not_classified");
     expect(classify({ conversions: null }).kind).toBe("not_classified");
     expect(classify({ daysWithConversions: 20 }).kind).toBe("not_classified");
+  });
+
+  it("rejected rows in the window's imports leave every campaign unclassified", () => {
+    expect(
+      classify({ conversions: 0, conversionValue: 0, clicks: 60 }, NO_TARGETS, 30, 2),
+    ).toMatchObject({ kind: "not_classified", reason: expect.stringMatching(/rejected 2 rows/) });
+  });
+
+  it("exactly 20% above target is a scale candidate despite floating point", () => {
+    // 1.5 x 1.2 is 1.7999999999999998 in floating point.
+    expect(
+      classify({ conversionValue: 900, spend: 500 }, { roas: 1.5, breakEvenRoas: null, cpa: null })
+        .kind,
+    ).toBe("scale_candidate");
   });
 
   it("wasted spend: 30 clicks with no conversion, or twice the target CPA", () => {

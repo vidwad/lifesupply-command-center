@@ -59,7 +59,7 @@ export function targetsForCampaign(
   };
 }
 
-/** The store's target rows in force at any point of the window (inclusive days). */
+/** The store's target rows in force on the window's last day. */
 export async function storeTargetsInForce(input: {
   storeId: string;
   from: string;
@@ -70,9 +70,12 @@ export async function storeTargetsInForce(input: {
       storeId: input.storeId,
       supersededAt: null,
       metric: { in: Object.values(TARGET_METRICS) },
+      // In force on the window's last day: a target that ended inside the
+      // window no longer applies to it.
       periodStart: { lte: new Date(input.to + "T00:00:00Z") },
-      periodEnd: { gte: new Date(input.from + "T00:00:00Z") },
+      periodEnd: { gte: new Date(input.to + "T00:00:00Z") },
     },
+    orderBy: [{ version: "desc" }, { createdAt: "desc" }],
     select: {
       scope: true,
       scopeRef: true,

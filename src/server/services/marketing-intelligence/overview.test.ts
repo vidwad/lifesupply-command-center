@@ -447,6 +447,33 @@ describe("re-check fixes (2026-12-31)", () => {
     expect(summary.campaigns[0]!.daysWithConversions).toBe(0);
   });
 
+  it("a day with conversions but no value does not count, so ROAS is never partial-summed", () => {
+    const day = (d: string, value: number | null) => ({
+      adCampaignId: "c1",
+      date: new Date(d),
+      conversionAction: "reported_total",
+      conversions: 3,
+      conversionValue: value,
+      run: confirmed,
+    });
+    const spend = (d: string) => ({
+      adCampaignId: "c1",
+      date: new Date(d),
+      spend: 10,
+      impressions: 100,
+      clicks: 5,
+      run: confirmed,
+    });
+    const summary = summariseCampaigns(
+      [campaign],
+      [spend("2026-12-01"), spend("2026-12-02")],
+      [day("2026-12-01", 90), day("2026-12-02", null)],
+    );
+    const c = summary.campaigns[0]!;
+    expect(c.daysWithConversions).toBe(1);
+    expect(campaignRatios(c).roas).toBe("partial");
+  });
+
   it("coverage comes from the imports' date spans, so a paused weekend is covered", () => {
     const spans = [
       { from: new Date("2026-11-01T00:00:00Z"), to: new Date("2026-11-15T00:00:00Z") },

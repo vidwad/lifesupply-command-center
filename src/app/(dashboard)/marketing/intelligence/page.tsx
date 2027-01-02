@@ -308,7 +308,10 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
         <Overview platforms={platforms} blended={blended} canImport={canImport} />
       ) : null}
       {view === "campaigns" ? (
-        <Campaigns accounts={accounts} classifications={classifications ?? new Map()} />
+        <Campaigns
+          accounts={accounts}
+          classifications={classifications ?? { read: false, byCampaign: new Map() }}
+        />
       ) : null}
       {view === "health" ? <Health rows={health} /> : null}
     </div>
@@ -518,7 +521,7 @@ async function classifyStoreCampaigns(
   now: Date,
   period: { from: string; to: string },
   shown: Awaited<ReturnType<typeof storeAdPerformance>>,
-): Promise<Map<string, Classification>> {
+): Promise<{ read: boolean; byCampaign: Map<string, Classification> }> {
   const window = resolvePeriod({ period: "30d" }, now);
   const out = new Map<string, Classification>();
   try {
@@ -535,6 +538,7 @@ async function classifyStoreCampaigns(
           classifyCampaign({
             campaign,
             windowDaysCovered: account.daysCovered,
+            rowsRejected: account.rowsRejected,
             targets: targetsForCampaign(targets, {
               adCampaignId: campaign.adCampaignId,
               platform: account.platform,
@@ -544,10 +548,11 @@ async function classifyStoreCampaigns(
         );
       }
     }
-  } catch {
-    // Left empty: every campaign shows "Not classified" with the reason below.
+    return { read: true, byCampaign: out };
+  } catch (error) {
+    console.warn("marketing-intelligence: campaign classification read failed", error);
+    return { read: false, byCampaign: out };
   }
-  return out;
 }
 
 function Campaigns({
@@ -555,7 +560,7 @@ function Campaigns({
   classifications,
 }: {
   accounts: Awaited<ReturnType<typeof storeAdPerformance>>;
-  classifications: Map<string, Classification>;
+  classifications: { read: boolean; byCampaign: Map<string, Classification> };
 }) {
   if (accounts.length === 0) {
     return (
@@ -582,10 +587,9 @@ function Campaigns({
               {account.conversionBasis.filter((b) => b !== "reported_total").length
                 ? `; actions also imported: ${account.conversionBasis.filter((b) => b !== "reported_total").join(", ")}`
                 : ""}
-              . ROAS is conversion value over spend, platform-reported. &quot;Last{" "}
-              {CLASSIFICATION_RULES.windowDays} days&quot; classifies each campaign over the
-              trailing {CLASSIFICATION_RULES.windowDays} days whatever period is shown; it
-              recommends only and changes nothing in the ad account.
+              . ROAS is conversion value over spend, platform-reported. The classification judges
+              each campaign over the trailing {CLASSIFICATION_RULES.windowDays} days whatever period
+              is shown; it recommends only and changes nothing in the ad account.
             </CardDescription>
           </CardHeader>
           <CardContent>
@@ -608,7 +612,7 @@ function Campaigns({
                       <TH className="text-right">Conv. value</TH>
                       <TH className="text-right">ROAS</TH>
                       <TH className="text-right">Days</TH>
-                      <TH>Last {CLASSIFICATION_RULES.windowDays} days</TH>
+                      <TH>Classification (last {CLASSIFICATION_RULES.windowDays} days)</TH>
                     </TR>
                   </THead>
                   <TBody>
@@ -664,10 +668,12 @@ function Campaigns({
                           <TD className="min-w-48">
                             <ClassificationCell
                               value={
-                                classifications.get(c.adCampaignId) ?? {
+                                classifications.byCampaign.get(c.adCampaignId) ?? {
                                   kind: "not_classified",
                                   label: "Not classified",
-                                  reason: `No figures for the last ${CLASSIFICATION_RULES.windowDays} days could be read`,
+                                  reason: classifications.read
+                                    ? `No activity in the last ${CLASSIFICATION_RULES.windowDays} days`
+                                    : `The last ${CLASSIFICATION_RULES.windowDays} days could not be read just now`,
                                 }
                               }
                             />

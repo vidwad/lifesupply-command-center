@@ -312,8 +312,10 @@ classifications, the FX convention and the roles).
   conversions), below break-even, below target, on track, scale candidate (20% or more above
   target), no target set. Each label carries the rule and the figures it applied to.
 - It classifies only on complete data: every day of the window inside the account's confirmed
-  imports, and clicks and conversions reported for every day with spend; anything less is "not
-  classified" with the reason. ROAS is the platform-reported figure, labelled so.
+  imports, no rows rejected by those imports (a rejected row can be one campaign's day while the
+  day still counts as covered), and clicks, conversions and their value reported for every day
+  with spend; anything less is "not classified" with the reason. ROAS is the platform-reported
+  figure, labelled so. A target counts when it is in force on the window's last day.
 - `marketing-intelligence/targets.ts` reads the targets in force from `marketing_targets`
   (`roas`, `break_even_roas`, `cpa`): the campaign's own, else its platform's, else the store's,
   newest version first; a cost-per-acquisition target only in the account's currency. No page

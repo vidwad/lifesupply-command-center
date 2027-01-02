@@ -82,6 +82,8 @@ export function classifyCampaign(input: {
   campaign: CampaignFigures;
   /** Days of the window inside the account's confirmed spend imports. */
   windowDaysCovered: number;
+  /** Rows the confirmed spend imports for the window rejected. */
+  rowsRejected: number;
   targets: CampaignTargets;
 }): Classification {
   const R = CLASSIFICATION_RULES;
@@ -94,6 +96,14 @@ export function classifyCampaign(input: {
       `The imports cover ${input.windowDaysCovered} of the last ${R.windowDays} days`,
     );
   }
+  // A rejected row may be this campaign's day while the day still counts as
+  // covered, so a verdict could rest on part of the window.
+  if (input.rowsRejected > 0) {
+    return make(
+      "not_classified",
+      `The imports for these ${R.windowDays} days rejected ${input.rowsRejected} row${input.rowsRejected === 1 ? "" : "s"} (Data Health)`,
+    );
+  }
   if (c.spend == null || c.spend <= 0) {
     return make("not_classified", `No spend in the last ${R.windowDays} days`);
   }
@@ -101,7 +111,10 @@ export function classifyCampaign(input: {
     return make("not_classified", "Clicks are not reported for every day with spend");
   }
   if (c.conversions == null || c.daysWithConversions < c.days) {
-    return make("not_classified", "Conversions are not reported for every day with spend");
+    return make(
+      "not_classified",
+      "Conversions and their value are not reported for every day with spend",
+    );
   }
 
   if (c.conversions === 0) {
@@ -140,7 +153,8 @@ export function classifyCampaign(input: {
     );
   }
   if (t.roas != null) {
-    if (roas >= t.roas * (1 + R.scaleAboveTarget)) {
+    // Compared as a ratio with a small tolerance, so exactly 20% above is in.
+    if (roas / t.roas >= 1 + R.scaleAboveTarget - 1e-9) {
       return make(
         "scale_candidate",
         `Platform-reported ROAS ${x(roas)} is ${Math.round(R.scaleAboveTarget * 100)}% or more above target ${x(t.roas)}`,
