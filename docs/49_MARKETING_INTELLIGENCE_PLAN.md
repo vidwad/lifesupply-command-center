@@ -356,3 +356,19 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   to the Super Admin and Admin roles, and nothing else. Run it before any later run of `pnpm auth:create-admin-role`,
   which would otherwise see a new grant for a role with members and refuse. Until it runs, nobody in production holds the
   permission, so the page and its sidebar entry stay hidden.
+
+## 13. MI-04c: the campaigns export (coded January 1, 2027)
+
+- **Where:** "Export CSV" on the campaigns view, `/api/exports/marketing/campaigns`, for the store
+  and period shown. It needs `marketing.view` and `analytics.export`: the marketing roles export
+  (D-9), and the Marketing Manager role already holds both, so no new permission is needed.
+- **What:** one row per campaign, in its account's currency, never added across accounts: the
+  platform's spend, impressions, clicks, conversions and value (platform-reported, labelled so),
+  CTR, CPC and ROAS, the day counts that show how complete each row is, and the classification
+  over the trailing 30 days with its reason. A figure the imports do not hold is blank, never
+  zero; a ratio over partly reported days is "partial".
+- **Shared with the screen:** `marketing-intelligence/classify-store.ts` classifies a store's
+  campaigns for both the view and the export, so they always agree; `export.ts` holds the columns.
+- **Safety:** cells go through the shared CSV writer, which neutralises formula injection (a
+  campaign name from a platform is untrusted text); each export writes a
+  `marketing.campaigns_exported` audit row with the store, dates and row count. Reads only.
