@@ -495,8 +495,8 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   stays the source of campaign and store totals.
 - **Matching to products** (`marketing-intelligence/items.ts`, reads only), in this order: a
   confirmed mapping in `ad_item_mappings` for the item on that platform; else the item id equals a
-  product's or variant's SKU (ignoring case), retired products included so a retired SKU never falls
-  through; else "product id-variant id" where that variant belongs to that BigCommerce product
+  product's or variant's SKU (ignoring case), a live product outranking a retired twin with the
+  same SKU, and retired products included so a retired SKU never falls through; else "product id-variant id" where that variant belongs to that BigCommerce product
   (checked against the product's own variants). Two or more products at the SKU or checked-variant
   step make it ambiguous. An item id that is only a product id, or a pair that does not check out,
   is shown as a suggestion and not counted as matched; anything else is unmatched. A review queue

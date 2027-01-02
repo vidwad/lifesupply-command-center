@@ -57,12 +57,22 @@ export type ItemPerformance = {
   } | null;
 };
 
-export type Candidate = { productId: string; method: "sku" | "variant_id" | "product_id" };
+export type Candidate = {
+  productId: string;
+  method: "sku" | "variant_id" | "product_id";
+  /** False for a product the store no longer lists. */
+  live?: boolean;
+};
 
 /** Pure: the match for one item from any confirmed mapping and its candidates. */
 export function matchItem(mapped: string | undefined, candidates: readonly Candidate[]): ItemMatch {
   if (mapped) return { kind: "matched", method: "mapping", productId: mapped };
-  const checked = candidates.filter((c) => c.method !== "product_id");
+  const allChecked = candidates.filter((c) => c.method !== "product_id");
+  // A live product outranks a retired twin with the same SKU (the duplicate
+  // drafts of docs/46 §5.5.3); a retired match alone still counts, and still
+  // blocks the product-id rule.
+  const live = allChecked.filter((c) => c.live !== false);
+  const checked = live.length ? live : allChecked;
   const products = [...new Set(checked.map((c) => c.productId))];
   if (products.length === 1) {
     return {
@@ -137,10 +147,21 @@ export async function storeItemPerformance(input: {
       dateFrom: { lte: new Date(input.to + "T00:00:00Z") },
       dateTo: { gte: new Date(input.from + "T00:00:00Z") },
     },
-    select: { dateFrom: true, dateTo: true },
+    select: { id: true, dateFrom: true, dateTo: true, rowsRejected: true },
   });
+  // An import that rejected rows covers only the days it holds rows for.
+  const heldByRun = new Map<string, Set<number>>();
+  for (const f of facts) {
+    const held = heldByRun.get(f.importRun.id) ?? new Set<number>();
+    held.add(f.date.getTime());
+    heldByRun.set(f.importRun.id, held);
+  }
   const daysCovered = daysCoveredBySpans(
-    spans.map((r) => ({ from: r.dateFrom, to: r.dateTo })),
+    spans.map((r) => ({
+      from: r.dateFrom,
+      to: r.dateTo,
+      ...(r.rowsRejected > 0 ? { heldDays: heldByRun.get(r.id) ?? new Set<number>() } : {}),
+    })),
     input.from,
     input.to,
   );
@@ -267,22 +288,24 @@ async function itemCandidates(
     const [bySku, variantsBySku] = await Promise.all([
       prisma.product.findMany({
         where: { storeId, sku: { in: ids, mode: "insensitive" } },
-        select: { id: true, sku: true },
+        select: { id: true, sku: true, deletedAt: true },
       }),
       prisma.productVariant.findMany({
         where: { product: { storeId }, sku: { in: ids, mode: "insensitive" } },
-        select: { productId: true, sku: true },
+        select: { productId: true, sku: true, product: { select: { deletedAt: true } } },
       }),
     ]);
     // The database ignores case; this exact lower-case comparison keeps only
     // true matches.
     for (const p of bySku) {
       const id = p.sku ? lower.get(p.sku.toLowerCase()) : undefined;
-      if (id) push(id, { productId: p.id, method: "sku" });
+      if (id) push(id, { productId: p.id, method: "sku", live: p.deletedAt == null });
     }
     for (const v of variantsBySku) {
       const id = lower.get(v.sku.toLowerCase());
-      if (id) push(id, { productId: v.productId, method: "sku" });
+      if (id) {
+        push(id, { productId: v.productId, method: "sku", live: v.product.deletedAt == null });
+      }
     }
   }
 

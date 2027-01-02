@@ -83,6 +83,18 @@ describe("matchItem", () => {
     expect(matchItem(undefined, [])).toEqual({ kind: "unmatched" });
   });
 
+  it("a live product outranks a retired twin with the same SKU; a retired match alone counts", () => {
+    expect(
+      matchItem(undefined, [
+        { productId: "live", method: "sku", live: true },
+        { productId: "retired", method: "sku", live: false },
+      ]),
+    ).toMatchObject({ kind: "matched", productId: "live" });
+    expect(
+      matchItem(undefined, [{ productId: "retired", method: "sku", live: false }]),
+    ).toMatchObject({ kind: "matched", productId: "retired" });
+  });
+
   it("a bare product id is only a suggestion; a checked variant matches; SKU outranks an id", () => {
     expect(matchItem(undefined, [{ productId: "p1", method: "product_id" }])).toEqual({
       kind: "suggested",
