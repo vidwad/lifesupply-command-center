@@ -24,6 +24,8 @@ export type AdReportRow = {
   campaignName: string;
   campaignType: string | null;
   campaignStatus: string | null;
+  /** The product item (Shopping, Performance Max), when the report is by item. */
+  itemId: string | null;
   accountId: string | null;
   currency: string | null;
   spend: number | null;
@@ -48,8 +50,12 @@ export type AdReportParse =
   | { ok: false; error: string }
   | {
       ok: true;
-      /** campaign_daily: spend by campaign and day; conversion_daily: conversions by action, no spend. */
-      grain: "campaign_daily" | "conversion_daily";
+      /**
+       * campaign_daily: spend by campaign and day; conversion_daily:
+       * conversions by action, no spend; item_daily: spend and conversions by
+       * campaign, day and product item (Shopping, Performance Max).
+       */
+      grain: "campaign_daily" | "conversion_daily" | "item_daily";
       headerLine: number;
       /** The platform the column names point to, when they do. */
       platformHint: AdPlatform | null;
@@ -77,6 +83,14 @@ const COLUMNS = {
   conversions: ["conversions", "conv."],
   conversionValue: ["conv. value", "conversion value", "conversions value", "revenue"],
   conversionAction: ["conversion action", "conversion name", "goal"],
+  itemId: [
+    "item id",
+    "itemid",
+    "product item id",
+    "merchant product id",
+    "merchantproductid",
+    "offer id",
+  ],
 } as const;
 type Column = keyof typeof COLUMNS;
 
@@ -256,6 +270,14 @@ export function parseAdReport(
   if (!byAction && columns.spend == null) {
     return { ok: false, error: "The report has no Cost or Spend column." };
   }
+  const byItem = columns.itemId != null;
+  if (byItem && byAction) {
+    return {
+      ok: false,
+      error:
+        "The report is split by both product item and conversion action. Export items with their Conversions total, without the action split.",
+    };
+  }
 
   const cell = (row: string[], column: Column): string | undefined => {
     const index = columns[column];
@@ -402,12 +424,18 @@ export function parseAdReport(
       continue;
     }
 
-    const key = `${campaignId}|${date}|${action ?? ""}`;
+    const itemId = byItem ? (cell(row, "itemId") ?? "").trim() : null;
+    if (byItem && (!itemId || itemId === "--")) {
+      rejects.push({ line, reason: "No item id" });
+      continue;
+    }
+
+    const key = `${campaignId}|${date}|${action ?? ""}|${itemId ?? ""}`;
     const earlier = seen.get(key);
     if (earlier != null) {
       return {
         ok: false,
-        error: `Lines ${earlier} and ${line} are the same campaign and day${action ? " and action" : ""}. The report must have one row for each; export it without other segments (device, network, hour).`,
+        error: `Lines ${earlier} and ${line} are the same campaign and day${action ? " and action" : ""}${itemId ? " and item" : ""}. The report must have one row for each; export it without other segments (device, network, hour).`,
       };
     }
     seen.set(key, line);
@@ -419,6 +447,7 @@ export function parseAdReport(
       campaignName: (cell(row, "campaignName") ?? "").trim() || campaignId,
       campaignType: (cell(row, "campaignType") ?? "").trim() || null,
       campaignStatus: (cell(row, "campaignStatus") ?? "").trim() || null,
+      itemId,
       accountId: (cell(row, "accountId") ?? "").trim() || null,
       currency: (cell(row, "currency") ?? "").trim().toUpperCase() || null,
       spend,
@@ -432,7 +461,7 @@ export function parseAdReport(
 
   return {
     ok: true,
-    grain: byAction ? "conversion_daily" : "campaign_daily",
+    grain: byItem ? "item_daily" : byAction ? "conversion_daily" : "campaign_daily",
     headerLine: headerIndex + 1,
     platformHint: platformOfHeader(lines[headerIndex] ?? []),
     hasAccountColumn: columns.accountId != null,

@@ -128,6 +128,7 @@ export async function storeDataHealth(
         where: { status: { in: ["confirmed", "pending"] } },
         select: {
           status: true,
+          grain: true,
           dateFrom: true,
           dateTo: true,
           confirmedAt: true,
@@ -151,8 +152,20 @@ export async function storeDataHealth(
       continue;
     }
     for (const account of mine) {
-      const confirmed = account.importRuns.filter((r) => r.status === "confirmed");
-      const pending = account.importRuns.length - confirmed.length;
+      // Freshness and the dates held come from the campaign reports only:
+      // spend, and everything built on it, is as current as they are.
+      // Conversion-only and product-item imports are counted apart.
+      const allConfirmed = account.importRuns.filter((r) => r.status === "confirmed");
+      const confirmed = allConfirmed.filter((r) => r.grain === "campaign_daily");
+      const itemRuns = allConfirmed.filter((r) => r.grain === "item_daily");
+      const conversionRuns = allConfirmed.filter((r) => r.grain === "conversion_daily");
+      const itemTo =
+        itemRuns
+          .map((r) => iso(r.dateTo))
+          .filter(Boolean)
+          .sort()
+          .at(-1) ?? null;
+      const pending = account.importRuns.length - allConfirmed.length;
       const from =
         confirmed
           .map((r) => iso(r.dateFrom))
@@ -169,7 +182,7 @@ export async function storeDataHealth(
           .map((r) => r.confirmedAt)
           .filter((d): d is Date => d != null)
           .sort((a, b) => b.getTime() - a.getTime())[0] ?? null;
-      const rejected = confirmed.reduce((sum, r) => sum + r.rowsRejected, 0);
+      const rejected = allConfirmed.reduce((sum, r) => sum + r.rowsRejected, 0);
       rows.push({
         key: `${platform}:${account.id}`,
         label: `${PLATFORM_LABEL[platform]} ${account.name ?? account.externalId}`,
@@ -177,8 +190,14 @@ export async function storeDataHealth(
         detail: [
           "Imported from the platform's exports (no connector yet)",
           confirmed.length
-            ? `${confirmed.length} import${confirmed.length === 1 ? "" : "s"} confirmed`
-            : "no import confirmed",
+            ? `${confirmed.length} campaign import${confirmed.length === 1 ? "" : "s"} confirmed`
+            : "no campaign import confirmed",
+          conversionRuns.length
+            ? `${conversionRuns.length} conversion import${conversionRuns.length === 1 ? "" : "s"}`
+            : null,
+          itemRuns.length
+            ? `${itemRuns.length} product-item import${itemRuns.length === 1 ? "" : "s"}, through ${itemTo}`
+            : null,
           pending ? `${pending} awaiting confirmation` : null,
           rejected ? `${rejected} rows rejected across imports` : null,
         ]

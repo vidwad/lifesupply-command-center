@@ -42,6 +42,7 @@ import {
   type BudgetRow,
 } from "@/server/services/marketing-intelligence/budget";
 import { BRAND_CLASSES, brandSplit } from "@/server/services/marketing-intelligence/brand";
+import { storeItemPerformance } from "@/server/services/marketing-intelligence/items";
 import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
 import {
   buildWorklist,
@@ -70,6 +71,7 @@ export const dynamic = "force-dynamic";
 const VIEWS = {
   overview: "Overview",
   campaigns: "Channels & Campaigns",
+  products: "Products",
   worklist: "Worklist",
   health: "Data Health",
 } as const;
@@ -185,7 +187,7 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
   const periodStart = new Date(period.from + "T00:00:00Z");
   const periodEnd = new Date(Date.parse(period.to + "T00:00:00Z") + 86_400_000);
   const [accounts, health, salesRead] = await Promise.all([
-    view === "health" || view === "worklist"
+    view === "health" || view === "worklist" || view === "products"
       ? Promise.resolve([])
       : storeAdPerformance({ storeId, from: period.from, to: period.to }),
     view === "health" || view === "overview" ? storeDataHealth(storeId, now) : Promise.resolve([]),
@@ -217,6 +219,15 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
   // whatever period is shown, so a label means the same on every visit.
   const classifications =
     view === "campaigns" ? await classifyStoreCampaigns(storeId, now, period, accounts) : null;
+  const productItems =
+    view === "products"
+      ? await storeItemPerformance({ storeId, from: period.from, to: period.to }).catch(
+          (error: unknown) => {
+            console.warn("marketing-intelligence: product-item read failed", error);
+            return null;
+          },
+        )
+      : null;
   // The worklist always judges the trailing 30 days, whatever period is shown.
   const worklist = view === "worklist" ? await readWorklist(storeId, now) : null;
   const worklistFlash =
@@ -380,6 +391,7 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
           classifications={classifications ?? { read: false, byCampaign: new Map() }}
         />
       ) : null}
+      {view === "products" ? <ProductItems data={productItems} /> : null}
       {view === "worklist" && worklist ? (
         <Worklist
           storeId={storeId}
@@ -465,6 +477,157 @@ function BrandSplitCard({
               })}
             </TBody>
           </DataTable>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+const ITEM_MATCH_LABEL: Record<string, string> = {
+  mapping: "by a confirmed mapping",
+  sku: "by SKU",
+  variant_id: "by product and variant id (checked)",
+};
+const ITEMS_SHOWN = 200;
+
+function ProductItems({ data }: { data: Awaited<ReturnType<typeof storeItemPerformance>> | null }) {
+  if (!data) {
+    return (
+      <Card>
+        <CardContent className="py-4 text-sm text-muted-foreground">
+          Product-item figures could not be read just now.
+        </CardContent>
+      </Card>
+    );
+  }
+  if (data.tooMany) {
+    return (
+      <Card>
+        <CardContent className="py-4 text-sm text-muted-foreground">
+          Too many product-item rows for this period. Choose a shorter period.
+        </CardContent>
+      </Card>
+    );
+  }
+  const spendByCurrency = new Map<string, { total: number; matched: number }>();
+  for (const item of data.items) {
+    const held = spendByCurrency.get(item.currency) ?? { total: 0, matched: 0 };
+    held.total += item.spend;
+    if (item.match.kind === "matched") held.matched += item.spend;
+    spendByCurrency.set(item.currency, held);
+  }
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Advertised products</CardTitle>
+        <CardDescription>
+          Shopping and Performance Max figures by product item, from product-item imports. They are
+          a breakdown of campaign spend, never added to it. Each item is matched to a product by a
+          confirmed mapping, its SKU, or the store&apos;s product and variant ids (checked); an
+          unmatched or ambiguous item is shown as such, and a bare product id is only a suggestion.
+          ROAS is platform-reported. Product-item imports cover {data.daysCovered} of the
+          period&apos;s {data.periodDays} days.
+          {[...spendByCurrency].map(([currency, s]) =>
+            s.total > 0
+              ? ` ${Math.round((s.matched / s.total) * 100)}% of ${currency} item spend is matched to a product.`
+              : "",
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {data.items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No product-item figures for this period. Import a Shopping or Performance Max report
+            that includes the Item ID column.
+          </p>
+        ) : (
+          <>
+            <DataTable>
+              <THead>
+                <TR>
+                  <TH>Product</TH>
+                  <TH>Platform</TH>
+                  <TH className="text-right">Spend</TH>
+                  <TH className="text-right">Conv. value</TH>
+                  <TH className="text-right">ROAS</TH>
+                  <TH className="text-right">Item-days</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {data.items.slice(0, ITEMS_SHOWN).map((item) => {
+                  const roasText =
+                    item.conversionValue == null
+                      ? "Unknown"
+                      : item.daysWithValue < item.days
+                        ? "Partial days"
+                        : item.spend > 0
+                          ? `${(item.conversionValue / item.spend).toFixed(2)}x`
+                          : "N/A";
+                  return (
+                    <TR key={`${item.platform}|${item.currency}|${item.itemId}`}>
+                      <TD className="[overflow-wrap:anywhere]">
+                        {item.product && item.match.kind === "suggested" ? (
+                          <>
+                            <span className="font-medium">Item {item.itemId}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              Suggested (by product id, not confirmed):{" "}
+                              <Link href={`/products/${item.product.id}`} className="underline">
+                                {item.product.name}
+                              </Link>
+                            </span>
+                          </>
+                        ) : item.product ? (
+                          <>
+                            <Link
+                              href={`/products/${item.product.id}`}
+                              className="font-medium hover:underline"
+                            >
+                              {item.product.name}
+                            </Link>
+                            <span className="block text-xs text-muted-foreground">
+                              {item.product.removed ? "Removed from the store · " : ""}
+                              {item.product.tier ? `Tier ${item.product.tier} · ` : ""}
+                              item {item.itemId}, matched{" "}
+                              {item.match.kind === "matched"
+                                ? ITEM_MATCH_LABEL[item.match.method]
+                                : ""}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="font-medium">Item {item.itemId}</span>
+                            <span className="block text-xs text-muted-foreground">
+                              {item.match.kind === "ambiguous"
+                                ? `Ambiguous: ${item.match.candidates} products match`
+                                : "Not matched to a product"}
+                            </span>
+                          </>
+                        )}
+                      </TD>
+                      <TD className="text-xs">
+                        {PLATFORM_LABEL[item.platform] ?? item.platform} ({item.currency})
+                      </TD>
+                      <TD className="text-right tabular-nums">
+                        {formatCurrency(item.spend, item.currency)}
+                      </TD>
+                      <TD className="text-right tabular-nums">
+                        {item.conversionValue == null
+                          ? "Unknown"
+                          : formatCurrency(item.conversionValue, item.currency)}
+                      </TD>
+                      <TD className="text-right tabular-nums">{roasText}</TD>
+                      <TD className="text-right tabular-nums">{item.days}</TD>
+                    </TR>
+                  );
+                })}
+              </TBody>
+            </DataTable>
+            {data.items.length > ITEMS_SHOWN ? (
+              <p className="mt-2 text-xs text-muted-foreground">
+                Showing the {ITEMS_SHOWN} items with the most spend of {data.items.length}.
+              </p>
+            ) : null}
+          </>
         )}
       </CardContent>
     </Card>

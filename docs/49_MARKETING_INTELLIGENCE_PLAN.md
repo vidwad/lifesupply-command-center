@@ -480,3 +480,34 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
 - **Where tiers show:** the approved tier under each product on Product Intelligence. Targets by
   tier, and tiers in the campaign classifications once figures are at product grain (MI-03), come
   next.
+
+## 19. MI-03a: product-item imports and the Products view (coded January 2, 2027)
+
+- **Import:** a Google Ads or Microsoft Advertising report with an Item ID column (Shopping and
+  Performance Max "products" reports; also "Product item ID", "Merchant product ID" or "Offer ID")
+  is read as product-item grain: spend, impressions, clicks, conversions and value by campaign, day
+  and item. It goes through the same preview, confirmation, supersede and reversal as a campaign
+  report, with the same refusals (another account's file, another currency, decimal commas,
+  ambiguous dates). A row with no item id is rejected; the same item twice for a campaign and day,
+  or items split by conversion action, refuses the file.
+- **Never double counted:** item figures are a breakdown of campaign figures, so they are kept only
+  in `ad_item_daily` and never added to campaign spend or reported conversions. The campaign report
+  stays the source of campaign and store totals.
+- **Matching to products** (`marketing-intelligence/items.ts`, reads only), in this order: a
+  confirmed mapping in `ad_item_mappings` for the item on that platform; else the item id equals a
+  product's or variant's SKU (ignoring case), a live product outranking a retired twin with the
+  same SKU, and retired products included so a retired SKU never falls through; else "product id-variant id" where that variant belongs to that BigCommerce product
+  (checked against the product's own variants). Two or more products at the SKU or checked-variant
+  step make it ambiguous. An item id that is only a product id, or a pair that does not check out,
+  is shown as a suggestion and not counted as matched; anything else is unmatched. A review queue
+  for confirming mappings comes next.
+- **Products view:** on the Marketing Intelligence screen, the period's advertised items by spend
+  (up to 200 shown), each with its product and approved tier when matched, platform, spend,
+  platform-reported conversion value and ROAS (withheld as "partial days" unless every item-day
+  reports conversions and value), and the share of item spend matched to a product. A period
+  holding more than 100,000 item rows asks for a shorter period. The view says how many of the period's days the
+  product-item imports cover, marks products the store no longer lists, and shows ROAS as
+  "Unknown" when the imports hold no conversion value.
+- **Data Health:** an account's freshness and the dates it holds come from its campaign reports
+  only; conversion and product-item imports are listed apart, so an item import never makes
+  campaign spend look current. The import page names each run's kind.

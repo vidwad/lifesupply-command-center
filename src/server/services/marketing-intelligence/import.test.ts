@@ -19,6 +19,7 @@ const db = vi.hoisted(() => ({
   marketingImportRun: [] as Row[],
   adCampaignDaily: [] as Row[],
   adConversionDaily: [] as Row[],
+  adItemDaily: [] as Row[],
   audit: [] as Row[],
   seq: 0,
 }));
@@ -39,8 +40,17 @@ vi.mock("@/server/db/client", () => {
         return run != null && matches(run, cond as Row);
       }
       if (key === "OR") return (cond as Row[]).some((c) => matches(row, c));
-      if ((key === "daily" || key === "conversions") && cond && typeof cond === "object") {
-        const facts = key === "daily" ? db.adCampaignDaily : db.adConversionDaily;
+      if (
+        (key === "daily" || key === "conversions" || key === "items") &&
+        cond &&
+        typeof cond === "object"
+      ) {
+        const facts =
+          key === "daily"
+            ? db.adCampaignDaily
+            : key === "items"
+              ? db.adItemDaily
+              : db.adConversionDaily;
         const some = (cond as { some: Row }).some;
         return facts.some((f) => f.adCampaignId === row.id && matches(f, some));
       }
@@ -90,7 +100,7 @@ vi.mock("@/server/db/client", () => {
         rows()
           .filter((r) => matches(r, where))
           .map((r) =>
-            name === "adCampaignDaily" || name === "adConversionDaily"
+            name === "adCampaignDaily" || name === "adConversionDaily" || name === "adItemDaily"
               ? withRun(r)
               : name === "adAccount"
                 ? { ...r, campaigns: db.adCampaign.filter((c) => c.adAccountId === r.id) }
@@ -132,6 +142,7 @@ vi.mock("@/server/db/client", () => {
     marketingImportRun: table("marketingImportRun"),
     adCampaignDaily: table("adCampaignDaily"),
     adConversionDaily: table("adConversionDaily"),
+    adItemDaily: table("adItemDaily"),
     $transaction: async (fn: (tx: unknown) => unknown) => fn(prisma),
   };
   return { prisma };
@@ -165,6 +176,7 @@ beforeEach(() => {
     "marketingImportRun",
     "adCampaignDaily",
     "adConversionDaily",
+    "adItemDaily",
     "audit",
   ] as const) {
     db[key].length = 0;
@@ -682,11 +694,92 @@ describe("boundaries", () => {
             "adConversionDaily",
             "marketingTarget",
             "productTier",
+            "adItemDaily",
+            "adItemMapping",
           ],
           `${file}: ${model}`,
         ).toContain(model);
       }
       expect(code, file).not.toMatch(/\.(delete|deleteMany)\(/);
     }
+  });
+});
+
+describe("product-item reports (MI-03a)", () => {
+  const ITEMS = (cost = "4.00") =>
+    Buffer.from(
+      [
+        "Day,Campaign ID,Campaign,Item ID,Currency code,Cost,Impr.,Clicks,Conversions,Conv. value",
+        `2026-11-01,111,Shopping A,SKU-1,CAD,${cost},60,6,1,50`,
+        "2026-11-01,111,Shopping A,SKU-2,CAD,2.00,40,4,0,0",
+      ].join("\n"),
+    );
+
+  it("keeps item figures in their own table, never in campaign spend or conversions", async () => {
+    const acct = await account();
+    const staged = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: acct,
+      fileName: "items.csv",
+      bytes: ITEMS(),
+    });
+    if (!staged.ok) throw new Error(staged.error);
+    expect(staged.preview.grain).toBe("item_daily");
+    expect(db.adItemDaily).toHaveLength(2);
+    expect(db.adCampaignDaily).toHaveLength(0);
+    expect(db.adConversionDaily).toHaveLength(0);
+    expect(db.marketingImportRun[0]).toMatchObject({
+      grain: "item_daily",
+      source: "google_ads_item_csv",
+    });
+  });
+
+  it("confirming an item import leaves campaign totals and covered days unchanged", async () => {
+    const acct = await account();
+    const campaign = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: acct,
+      fileName: "campaign.csv",
+      bytes: REPORT("10.00"),
+    });
+    if (!campaign.ok) throw new Error(campaign.error);
+    await confirmAdImport({ actorUserId: "u1", runId: campaign.runId });
+    const read = () =>
+      storeAdPerformance({ storeId: "store1", from: "2026-11-01", to: "2026-11-30" });
+    const before = await read();
+
+    const items = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: acct,
+      fileName: "items.csv",
+      bytes: ITEMS(),
+    });
+    if (!items.ok) throw new Error(items.error);
+    await confirmAdImport({ actorUserId: "u1", runId: items.runId });
+    const after = await read();
+
+    expect(after[0]!.totals).toEqual(before[0]!.totals);
+    expect(after[0]!.daysCovered).toBe(before[0]!.daysCovered);
+    expect(after[0]!.totals.spend).toBe(15);
+  });
+
+  it("a later item file supersedes the same item-days in the preview", async () => {
+    const acct = await account();
+    const first = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: acct,
+      fileName: "a.csv",
+      bytes: ITEMS(),
+    });
+    if (!first.ok) throw new Error(first.error);
+    await confirmAdImport({ actorUserId: "u1", runId: first.runId });
+    const second = await stageAdImport({
+      actorUserId: "u1",
+      adAccountId: acct,
+      fileName: "b.csv",
+      bytes: ITEMS("9.00"),
+    });
+    if (!second.ok) throw new Error(second.error);
+    expect(second.preview.supersedes).toMatchObject({ keys: 2, spendBefore: 6, spendAfter: 11 });
   });
 });
