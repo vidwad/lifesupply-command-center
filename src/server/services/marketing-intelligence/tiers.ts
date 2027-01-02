@@ -128,6 +128,31 @@ export async function decideTier(args: {
   const superseded = await prisma
     .$transaction(
       async (tx) => {
+        // Everything the decision rests on is read first, so a refusal
+        // writes nothing.
+        const earlier =
+          args.decision === "approve"
+            ? await tx.productTier.findMany({
+                where: {
+                  productId: proposal.productId,
+                  status: "approved",
+                  id: { not: proposal.id },
+                },
+                select: { id: true, proposedById: true, decidedById: true },
+              })
+            : [];
+        // A tier a Super Admin proposed or approved is replaced only by a
+        // Super Admin (owner decisions, 2026-12-31 and 2027-01-01).
+        if (
+          !(await mayChangeWorkOf(
+            args.actorPermissions,
+            earlier.flatMap((e) => [e.proposedById, e.decidedById]),
+          ))
+        ) {
+          throw new TierError(
+            "A Super Admin set this product's current tier, so only a Super Admin can replace it.",
+          );
+        }
         const decided = await tx.productTier.updateMany({
           where: { id: proposal.id, status: "proposed" },
           data: {
@@ -140,15 +165,6 @@ export async function decideTier(args: {
         if (decided.count !== 1) {
           throw new TierError("That proposal was decided or replaced a moment ago.");
         }
-        if (args.decision !== "approve") return [] as string[];
-        const earlier = await tx.productTier.findMany({
-          where: {
-            productId: proposal.productId,
-            status: "approved",
-            id: { not: proposal.id },
-          },
-          select: { id: true },
-        });
         if (earlier.length) {
           await tx.productTier.updateMany({
             where: { id: { in: earlier.map((e) => e.id) }, status: "approved" },

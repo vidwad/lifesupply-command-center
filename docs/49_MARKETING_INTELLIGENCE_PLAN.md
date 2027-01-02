@@ -469,6 +469,14 @@ Owner instruction, January 1, 2027: build the targets page with its own permissi
   the product's earlier approved tier. Rows are never deleted, each step is audited
   (`marketing.tier_proposed`, `_approved`, `_rejected`), and each write runs in a serializable
   transaction. `marketing-intelligence/tiers.ts` writes only `product_tiers` and the audit log.
+- **Super Admin work and permission:** a product's current tier that a Super Admin proposed or
+  approved is replaced only by a Super Admin, as for targets (§12). The page uses
+  `marketing.manage_targets`, held today by Super Admin and Admin only, which matches D-9 ("tiers
+  stay with Admin"); if a marketing manager role is later given that permission, tiers move to a
+  permission of their own first.
+- **Deciding:** pressing Enter in the note never approves (a disabled first button absorbs it), each
+  decision button names its product for screen readers, and buttons disable themselves while
+  sending.
 - **Where tiers show:** the approved tier under each product on Product Intelligence. Targets by
   tier, and tiers in the campaign classifications once figures are at product grain (MI-03), come
   next.

@@ -139,6 +139,20 @@ describe("deciding", () => {
     expect(db.rows.find((r) => r.id === vid)!.status).toBe("approved");
   });
 
+  it("a tier a Super Admin set is replaced only by a Super Admin", async () => {
+    const vid = await propose("vid", SUPER, "A");
+    await decide("vid", SUPER, vid, "approve");
+    const amy = await propose("amy", ADMIN, "D");
+    await expect(decide("bob", ADMIN, amy, "approve")).rejects.toThrow(
+      /only a Super Admin can replace it/,
+    );
+    // Nothing changed: the Super Admin's tier still stands and the proposal is still open.
+    expect(db.rows.find((r) => r.id === vid)!.status).toBe("approved");
+    expect(db.rows.find((r) => r.id === amy)!.status).toBe("proposed");
+    await decide("vid", SUPER, amy, "approve");
+    expect(db.rows.find((r) => r.id === vid)!.status).toBe("superseded");
+  });
+
   it("a Super Admin's proposal is decided only by a Super Admin", async () => {
     const vid = await propose("vid", SUPER, "A");
     await expect(decide("amy", ADMIN, vid, "approve")).rejects.toThrow(/only a Super Admin/);

@@ -145,12 +145,27 @@ export default async function ProductTiersPage({ searchParams }: Props) {
                           placeholder="Note (needed to reject)"
                           className={`${input} w-48`}
                         />
-                        <button type="submit" name="decision" value="approve" className={small}>
+                        {/* Enter in the note must not approve: a disabled first
+                            submit button makes Enter submit nothing. */}
+                        <button type="submit" disabled hidden aria-hidden="true" tabIndex={-1} />
+                        <PendingSubmitButton
+                          name="decision"
+                          value="approve"
+                          pendingLabel="Saving…"
+                          className={small}
+                          ariaLabel={`Approve tier ${p.tier} for ${p.product.name}`}
+                        >
                           Approve
-                        </button>
-                        <button type="submit" name="decision" value="reject" className={small}>
+                        </PendingSubmitButton>
+                        <PendingSubmitButton
+                          name="decision"
+                          value="reject"
+                          pendingLabel="Saving…"
+                          className={small}
+                          ariaLabel={`Reject tier ${p.tier} for ${p.product.name}`}
+                        >
                           Reject
-                        </button>
+                        </PendingSubmitButton>
                       </form>
                     )}
                   </li>
