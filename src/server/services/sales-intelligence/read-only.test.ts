@@ -116,6 +116,8 @@ describe("no outbound call exists", () => {
       "@/server/db/client",
       "@/server/services/orders/sale-rule",
       "./policy",
+      // The net-sales expressions, shared with the customer split (MI-03c).
+      "./net-sales",
     ]);
     const specifiers = [...allCode.matchAll(/from\s+["']([^"']+)["']/g)].map((m) => m[1]);
     expect(specifiers.length).toBeGreaterThan(0);
