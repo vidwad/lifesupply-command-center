@@ -41,6 +41,7 @@ import {
   budgetsInForce,
   type BudgetRow,
 } from "@/server/services/marketing-intelligence/budget";
+import { BRAND_CLASSES, brandSplit } from "@/server/services/marketing-intelligence/brand";
 import { storeAdPerformance } from "@/server/services/marketing-intelligence/reads";
 import {
   buildWorklist,
@@ -256,6 +257,14 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
                 Targets
               </Link>
             ) : null}
+            {canManageTargets ? (
+              <Link
+                href={`/marketing/intelligence/campaign-labels?store=${storeId}`}
+                className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
+              >
+                Labels
+              </Link>
+            ) : null}
             {canExport && view === "campaigns" ? (
               <a
                 href={`/api/exports/marketing/campaigns?${new URLSearchParams({
@@ -356,6 +365,8 @@ export default async function MarketingIntelligencePage({ searchParams }: Props)
 
       {view === "overview" ? (
         <Overview
+          accounts={accounts}
+          periodDays={periodDays}
           platforms={platforms}
           blended={blended}
           canImport={canImport}
@@ -394,6 +405,70 @@ async function readWorklist(storeId: string, now: Date) {
     console.warn("marketing-intelligence: worklist read failed", error);
     return { window, read: false, accounts: 0, items: [] as WorklistItem[], tasks: new Map() };
   }
+}
+
+function BrandSplitCard({
+  accounts,
+  periodDays,
+}: {
+  accounts: Awaited<ReturnType<typeof storeAdPerformance>>;
+  periodDays: number;
+}) {
+  const rows = brandSplit(accounts, STORE_CURRENCY, periodDays);
+  const unknown = rows.find((r) => r.brandClass === "unknown");
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="text-base">Brand and non-brand</CardTitle>
+        <CardDescription>
+          Spend and platform-reported ROAS by campaign label, for accounts in {STORE_CURRENCY}.
+          Brand campaigns mostly reach people already looking for the store, so their ROAS runs
+          high; non-brand shows what advertising finds.
+          {unknown
+            ? ` ${unknown.campaigns} campaign${unknown.campaigns === 1 ? " is" : "s are"} not labelled yet.`
+            : ""}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No campaigns in {STORE_CURRENCY}.</p>
+        ) : (
+          <DataTable>
+            <THead>
+              <TR>
+                <TH>Label</TH>
+                <TH className="text-right">Campaigns</TH>
+                <TH className="text-right">Spend</TH>
+                <TH className="text-right">ROAS (platform-reported)</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {rows.map((r) => {
+                const spend = shownFigure(r.spend, "currency", STORE_CURRENCY);
+                const roasShown = shownFigure(r.roas, "multiple", STORE_CURRENCY);
+                return (
+                  <TR key={r.brandClass}>
+                    <TD>{BRAND_CLASSES[r.brandClass]}</TD>
+                    <TD className="text-right tabular-nums">{r.campaigns}</TD>
+                    <TD className="text-right tabular-nums">{spend.text}</TD>
+                    <TD
+                      className={
+                        roasShown.available
+                          ? "text-right tabular-nums"
+                          : "text-right text-xs text-muted-foreground"
+                      }
+                    >
+                      {roasShown.text}
+                    </TD>
+                  </TR>
+                );
+              })}
+            </TBody>
+          </DataTable>
+        )}
+      </CardContent>
+    </Card>
+  );
 }
 
 function Worklist({
@@ -541,12 +616,16 @@ const withNote = (figure: Figure, note: string): Figure =>
   figure.kind === "value" ? { ...figure, notes: [...figure.notes, note] } : figure;
 
 function Overview({
+  accounts,
+  periodDays,
   platforms,
   blended,
   canImport,
   budgets,
   period,
 }: {
+  accounts: Awaited<ReturnType<typeof storeAdPerformance>>;
+  periodDays: number;
   platforms: PlatformFigures[];
   blended: ReturnType<typeof storeBlended>;
   canImport: boolean;
@@ -643,6 +722,8 @@ function Overview({
           />
         </CardContent>
       </Card>
+
+      {accounts.length ? <BrandSplitCard accounts={accounts} periodDays={periodDays} /> : null}
 
       <Card>
         <CardHeader>

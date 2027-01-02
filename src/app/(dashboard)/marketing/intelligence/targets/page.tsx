@@ -76,14 +76,22 @@ export default async function MarketingTargetsPage({ searchParams }: Props) {
         description={`The targets the campaign classifications judge against, over the trailing ${CLASSIFICATION_RULES.windowDays} days (a campaign's own target first, then its platform's, then the store's; a target counts when it is in force on the window's last day), and the media budgets the overview compares spend with, pro rata by day.`}
         breadcrumb="Marketing Intelligence"
         actions={
-          canSeeScreen ? (
+          <div className="flex flex-wrap gap-2">
             <Link
-              href="/marketing/intelligence?view=campaigns"
+              href={`/marketing/intelligence/campaign-labels?store=${storeId}`}
               className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
             >
-              Back to campaigns
+              Campaign labels
             </Link>
-          ) : null
+            {canSeeScreen ? (
+              <Link
+                href="/marketing/intelligence?view=campaigns"
+                className="inline-flex items-center rounded-md border border-input bg-background px-3 py-2 text-sm font-medium hover:bg-accent"
+              >
+                Back to campaigns
+              </Link>
+            ) : null}
+          </div>
         }
       />
 
